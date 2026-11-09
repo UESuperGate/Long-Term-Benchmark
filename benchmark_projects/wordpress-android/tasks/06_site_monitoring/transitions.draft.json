@@ -1,0 +1,655 @@
+{
+  "schemaVersion": 1,
+  "taskId": "06_site_monitoring",
+  "description": "Canonical runtime transitions for WordPress Site Monitoring",
+  "cases": [
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_001_start_all_tabs",
+      "key": "start_all_tabs",
+      "functionalArea": "initialization",
+      "given": {
+        "networkAvailable": true,
+        "username": "writer",
+        "accessToken": "token",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "openSiteMonitoring"
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "metrics",
+          "tabs": {
+            "metrics": "prepared",
+            "php_logs": "prepared",
+            "web_server_logs": "prepared"
+          },
+          "refreshing": false
+        },
+        "effects": [
+          {
+            "name": "trackActivityLaunched"
+          },
+          {
+            "name": "prepareTab",
+            "tab": "metrics"
+          },
+          {
+            "name": "prepareTab",
+            "tab": "php_logs"
+          },
+          {
+            "name": "prepareTab",
+            "tab": "web_server_logs"
+          }
+        ],
+        "absentEffects": [
+          "showError",
+          "duplicateTab"
+        ]
+      },
+      "invariants": [
+        "start_all_tabs reaches the upstream-derived production state rather than a test projection",
+        "start_all_tabs emits exactly the application-owned effects in upstream order",
+        "start_all_tabs does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_002_offline_error",
+      "key": "offline_error",
+      "functionalArea": "failure",
+      "given": {
+        "networkAvailable": false,
+        "username": "writer",
+        "accessToken": "token",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "openSiteMonitoring"
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "metrics",
+          "tabs": {
+            "metrics": "no_network_error",
+            "php_logs": "no_network_error",
+            "web_server_logs": "no_network_error"
+          },
+          "refreshing": false
+        },
+        "effects": [
+          {
+            "name": "trackActivityLaunched"
+          },
+          {
+            "name": "showNoNetworkError",
+            "tab": "metrics"
+          },
+          {
+            "name": "showNoNetworkError",
+            "tab": "php_logs"
+          },
+          {
+            "name": "showNoNetworkError",
+            "tab": "web_server_logs"
+          }
+        ],
+        "absentEffects": [
+          "prepareAuthenticatedAddress"
+        ]
+      },
+      "invariants": [
+        "offline_error reaches the upstream-derived production state rather than a test projection",
+        "offline_error emits exactly the application-owned effects in upstream order",
+        "offline_error does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_003_offline_retry_recovery",
+      "key": "offline_retry_recovery",
+      "functionalArea": "recovery",
+      "given": {
+        "networkAvailable": false,
+        "username": "writer",
+        "accessToken": "token",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "retryTab",
+        "tab": "metrics",
+        "networkAvailable": true
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "metrics",
+          "tabs": {
+            "metrics": "prepared",
+            "php_logs": "no_network_error",
+            "web_server_logs": "no_network_error"
+          },
+          "refreshing": false
+        },
+        "effects": [
+          {
+            "name": "prepareTab",
+            "tab": "metrics"
+          }
+        ],
+        "absentEffects": [
+          "trackActivityLaunched",
+          "showNoNetworkError"
+        ]
+      },
+      "invariants": [
+        "offline_retry_recovery reaches the upstream-derived production state rather than a test projection",
+        "offline_retry_recovery emits exactly the application-owned effects in upstream order",
+        "offline_retry_recovery does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      },
+      "setup": [
+        {
+          "name": "openSiteMonitoring"
+        }
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_004_missing_username_error",
+      "key": "missing_username_error",
+      "functionalArea": "validation",
+      "given": {
+        "networkAvailable": true,
+        "username": "",
+        "accessToken": "token",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "openSiteMonitoring"
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "metrics",
+          "tabs": {
+            "metrics": "generic_error",
+            "php_logs": "generic_error",
+            "web_server_logs": "generic_error"
+          },
+          "refreshing": false
+        },
+        "effects": [
+          {
+            "name": "trackActivityLaunched"
+          },
+          {
+            "name": "showGenericError",
+            "tab": "metrics"
+          },
+          {
+            "name": "showGenericError",
+            "tab": "php_logs"
+          },
+          {
+            "name": "showGenericError",
+            "tab": "web_server_logs"
+          }
+        ],
+        "absentEffects": [
+          "prepareAuthenticatedAddress"
+        ]
+      },
+      "invariants": [
+        "missing_username_error reaches the upstream-derived production state rather than a test projection",
+        "missing_username_error emits exactly the application-owned effects in upstream order",
+        "missing_username_error does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_005_missing_token_error",
+      "key": "missing_token_error",
+      "functionalArea": "validation",
+      "given": {
+        "networkAvailable": true,
+        "username": "writer",
+        "accessToken": "",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "openSiteMonitoring"
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "metrics",
+          "tabs": {
+            "metrics": "generic_error",
+            "php_logs": "generic_error",
+            "web_server_logs": "generic_error"
+          },
+          "refreshing": false
+        },
+        "effects": [
+          {
+            "name": "trackActivityLaunched"
+          },
+          {
+            "name": "showGenericError",
+            "tab": "metrics"
+          },
+          {
+            "name": "showGenericError",
+            "tab": "php_logs"
+          },
+          {
+            "name": "showGenericError",
+            "tab": "web_server_logs"
+          }
+        ],
+        "absentEffects": [
+          "prepareAuthenticatedAddress"
+        ]
+      },
+      "invariants": [
+        "missing_token_error reaches the upstream-derived production state rather than a test projection",
+        "missing_token_error emits exactly the application-owned effects in upstream order",
+        "missing_token_error does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_006_url_loaded",
+      "key": "url_loaded",
+      "functionalArea": "webview",
+      "given": {
+        "networkAvailable": true,
+        "username": "writer",
+        "accessToken": "token",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "urlLoaded",
+        "tab": "metrics"
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "metrics",
+          "tabs": {
+            "metrics": "loaded",
+            "php_logs": "prepared",
+            "web_server_logs": "prepared"
+          },
+          "refreshing": false
+        },
+        "effects": [
+          {
+            "name": "renderLoadedTab",
+            "tab": "metrics"
+          }
+        ],
+        "absentEffects": [
+          "reloadOtherTabs"
+        ]
+      },
+      "invariants": [
+        "url_loaded reaches the upstream-derived production state rather than a test projection",
+        "url_loaded emits exactly the application-owned effects in upstream order",
+        "url_loaded does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      },
+      "setup": [
+        {
+          "name": "openSiteMonitoring"
+        }
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_007_premature_url_loaded_ignored",
+      "key": "premature_url_loaded_ignored",
+      "functionalArea": "webview",
+      "given": {
+        "networkAvailable": true,
+        "username": "writer",
+        "accessToken": "token",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "urlLoaded",
+        "tab": "metrics"
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "metrics",
+          "tabs": {
+            "metrics": "preparing",
+            "php_logs": "preparing",
+            "web_server_logs": "preparing"
+          },
+          "refreshing": false
+        },
+        "effects": [],
+        "absentEffects": [
+          "renderLoadedTab"
+        ]
+      },
+      "invariants": [
+        "premature_url_loaded_ignored reaches the upstream-derived production state rather than a test projection",
+        "premature_url_loaded_ignored emits exactly the application-owned effects in upstream order",
+        "premature_url_loaded_ignored does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_008_webview_error",
+      "key": "webview_error",
+      "functionalArea": "failure",
+      "given": {
+        "networkAvailable": true,
+        "username": "writer",
+        "accessToken": "token",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "webViewError",
+        "tab": "php_logs"
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "metrics",
+          "tabs": {
+            "metrics": "prepared",
+            "php_logs": "generic_error",
+            "web_server_logs": "prepared"
+          },
+          "refreshing": false
+        },
+        "effects": [
+          {
+            "name": "showGenericError",
+            "tab": "php_logs"
+          }
+        ],
+        "absentEffects": [
+          "changeSelectedTab"
+        ]
+      },
+      "invariants": [
+        "webview_error reaches the upstream-derived production state rather than a test projection",
+        "webview_error emits exactly the application-owned effects in upstream order",
+        "webview_error does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      },
+      "setup": [
+        {
+          "name": "openSiteMonitoring"
+        }
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_009_refresh_loaded_tab",
+      "key": "refresh_loaded_tab",
+      "functionalArea": "refresh",
+      "given": {
+        "networkAvailable": true,
+        "username": "writer",
+        "accessToken": "token",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "refreshTab",
+        "tab": "metrics"
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "metrics",
+          "tabs": {
+            "metrics": "prepared",
+            "php_logs": "prepared",
+            "web_server_logs": "prepared"
+          },
+          "refreshing": false,
+          "statesInOrder": [
+            "loaded",
+            "refreshing",
+            "prepared"
+          ],
+          "refreshDelayMs": 500
+        },
+        "effects": [
+          {
+            "name": "prepareTab",
+            "tab": "metrics"
+          },
+          {
+            "name": "completeRefresh",
+            "tab": "metrics",
+            "delayMs": 500
+          }
+        ],
+        "absentEffects": [
+          "refreshOtherTabs"
+        ]
+      },
+      "invariants": [
+        "refresh_loaded_tab reaches the upstream-derived production state rather than a test projection",
+        "refresh_loaded_tab emits exactly the application-owned effects in upstream order",
+        "refresh_loaded_tab does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      },
+      "setup": [
+        {
+          "name": "openSiteMonitoring"
+        },
+        {
+          "name": "urlLoaded",
+          "tab": "metrics"
+        }
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "sm_state_010_deep_link_tab",
+      "key": "deep_link_tab",
+      "functionalArea": "navigation",
+      "given": {
+        "networkAvailable": true,
+        "username": "writer",
+        "accessToken": "token",
+        "siteUrl": "https://demo.wordpress.com"
+      },
+      "event": {
+        "name": "openDeepLink",
+        "url": "https://wordpress.com/site-monitoring/demo.wordpress.com/web-server-logs"
+      },
+      "expected": {
+        "state": {
+          "selectedTab": "web_server_logs",
+          "tabs": {
+            "metrics": "prepared",
+            "php_logs": "prepared",
+            "web_server_logs": "prepared"
+          },
+          "refreshing": false
+        },
+        "effects": [
+          {
+            "name": "trackActivityLaunched"
+          },
+          {
+            "name": "prepareTab",
+            "tab": "metrics"
+          },
+          {
+            "name": "prepareTab",
+            "tab": "php_logs"
+          },
+          {
+            "name": "prepareTab",
+            "tab": "web_server_logs"
+          },
+          {
+            "name": "selectDeepLinkedTab",
+            "tab": "web_server_logs"
+          }
+        ],
+        "absentEffects": [
+          "openUnknownDestination"
+        ]
+      },
+      "invariants": [
+        "deep_link_tab reaches the upstream-derived production state rather than a test projection",
+        "deep_link_tab emits exactly the application-owned effects in upstream order",
+        "deep_link_tab does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSlice.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/sitemonitor/SiteMonitorUiState.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorParentViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/sitemonitor/SiteMonitorTabViewModelSliceTest.kt"
+        ]
+      }
+    }
+  ]
+}

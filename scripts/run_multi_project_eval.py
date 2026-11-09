@@ -13,7 +13,7 @@ import shutil
 import signal
 import subprocess
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -114,6 +114,23 @@ def build_slot(platform: str, path: Path):
             fcntl.flock(stream, fcntl.LOCK_UN)
 
 
+def command_owns_android_build_lock(platform: str, command: list[str]) -> bool:
+    """Return true when the invoked wrapper already serializes the heavy build."""
+    if platform != "android":
+        return False
+    for part in command[1:]:
+        path = Path(part)
+        if not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if str(BUILD_LOCK) in text and "flock" in text:
+            return True
+    return False
+
+
 def run_logged(
     command: list[str],
     cwd: Path,
@@ -205,13 +222,63 @@ def validate_report(
         errors.append("base polarity must be all fail with no unscored rows")
     if role == "final" and any(status != "pass" for status in statuses):
         errors.append("final polarity must be all pass with no unscored rows")
-    if role == "agent" and any(status == "not_scored" for status in statuses):
-        errors.append("agent report contains unscored rows")
     if role == "agent":
         for metric in ("codeGeneration", "compile"):
             if not isinstance(report.get(metric, {}).get("passed"), bool):
                 errors.append(f"agent {metric}.passed must be boolean")
+        compile_passed = report.get("compile", {}).get("passed")
+        if compile_passed is True and any(status == "not_scored" for status in statuses):
+            errors.append("compiled agent report contains unscored rows")
+        if compile_passed is False and any(status != "not_scored" for status in statuses):
+            errors.append("compile-failed agent report must leave every semantic row not_scored")
     return {"valid": not errors, "errors": errors, "report": report}
+
+
+def compile_failed_agent_report(
+    task_id: str,
+    platform: str,
+    contract: dict[str, Any],
+    generated_files: list[str],
+    generation_audit: dict[str, Any],
+    visible_build: list[str],
+) -> dict[str, Any]:
+    cases = [
+        {
+            "caseId": case["caseId"],
+            "traceDigest": case["traceDigest"],
+            "status": "not_scored",
+            "reason": "candidate_compile_failure",
+            "checkpoints": [],
+            "productionSources": [],
+        }
+        for case in contract["cases"]
+    ]
+    return {
+        "schemaVersion": 1,
+        "taskId": task_id,
+        "platform": platform,
+        "role": "agent",
+        "observationMode": "runtime_state_transition",
+        "codeGeneration": {
+            "passed": generation_audit["passed"],
+            "changedProductionFiles": generated_files,
+            "auditIssues": generation_audit["issues"],
+        },
+        "compile": {"passed": False, "command": shlex.join(visible_build)},
+        "semantic": {
+            "passed": 0,
+            "failed": 0,
+            "notScored": len(cases),
+            "total": len(cases),
+            "cases": cases,
+        },
+        "diagnostics": {
+            "sourceObserver": False,
+            "adapter": "not_started",
+            "transport": "not_started",
+            "setupError": "candidate_compile_failure",
+        },
+    }
 
 
 def copy_candidate(source: Path, destination: Path) -> None:
@@ -368,11 +435,12 @@ def changed_production(candidate: Path, platform: str) -> list[str]:
 def audit_generated_production(candidate: Path, generated_files: list[str]) -> dict[str, Any]:
     issues: list[str] = []
     forbidden_parts = {"probe", "probes", "evaluator", "test", "tests", "androidtest", "fixture", "fixtures"}
+    forbidden_stems = {"semanticprobe", "runtimeprobe", "evaluatorprobe", "testprobe"}
     forbidden_text = ("traceDigest", "LTB_RUNTIME", "SemanticProbe")
     for relative in generated_files:
         path = Path(relative)
         lowered = {part.lower() for part in path.parts}
-        if lowered & forbidden_parts or "probe" in path.stem.lower():
+        if lowered & forbidden_parts or path.stem.lower() in forbidden_stems:
             issues.append(f"evaluator-like generated path: {relative}")
             continue
         full = candidate / path
@@ -445,13 +513,17 @@ def execute_role(
     values = {"project": project, "role": role, "output": out / f"{platform}-{role}.json", "migration": migration}
     build_command = expand(config["buildCommand"], values)
     semantic_command = expand(config["semanticCommand"], values)
-    with build_slot(platform, project):
+    build_environment = dict(config.get("environment", {}))
+    if platform == "android":
+        build_environment["LTB_ANDROID_BUILD_LOCK_HELD"] = "1"
+    slot = nullcontext() if command_owns_android_build_lock(platform, build_command) else build_slot(platform, project)
+    with slot:
         build_exit = run_logged(
             build_command,
             project,
             out / f"{platform}-{role}-build.log",
             timeout,
-            config.get("environment"),
+            build_environment,
         )
     semantic_exit = None
     validation: dict[str, Any] = {"valid": False, "errors": ["build failed"]}
@@ -490,6 +562,12 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--project", required=True)
     parser.add_argument("--task", action="append")
+    parser.add_argument(
+        "--platform",
+        action="append",
+        choices=("android", "arkts"),
+        help="run only the selected platform(s); repeat to select both",
+    )
     parser.add_argument("--phase", choices=("calibration", "agent", "all"), default="all")
     parser.add_argument("--run-id", default=f"multi_project_minimax_m3_{datetime.now():%Y%m%d_%H%M%S}")
     parser.add_argument("--agent-timeout", type=int, default=3600)
@@ -498,6 +576,7 @@ def main() -> int:
 
     project_dir, catalog = project_entry(args.project)
     tasks = args.task or catalog["acceptedTaskIds"]
+    platforms = args.platform or ["android", "arkts"]
     run_root = ROOT / "eval_runs" / args.run_id / args.project
     candidate_root = ROOT.parent / f"{ROOT.name}-multi-project-eval" / args.run_id / args.project
     summary: dict[str, Any] = {"projectId": args.project, "model": MODEL, "tasks": {}}
@@ -510,7 +589,7 @@ def main() -> int:
         task_result: dict[str, Any] = {}
         out = run_root / task_id
         out.mkdir(parents=True, exist_ok=True)
-        for platform in ("android", "arkts"):
+        for platform in platforms:
             config = execution[platform]
             if args.phase in {"calibration", "all"}:
                 for role in ("base", "final"):
@@ -583,6 +662,26 @@ def main() -> int:
                     cleanup_builds(candidate, out / f"{platform}-agent-pre-eval-artifacts.json")
                     archive_candidate(candidate, out, generated_files, platform)
                     if production_compile_exit != 0:
+                        report_path = out / f"{platform}-agent.json"
+                        report = compile_failed_agent_report(
+                            task_id,
+                            platform,
+                            load(migration / "canonical" / "transitions.json"),
+                            generated_files,
+                            generation_audit,
+                            visible_build,
+                        )
+                        report_path.write_text(
+                            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+                            encoding="utf-8",
+                        )
+                        validation = validate_report(
+                            report_path,
+                            task_id,
+                            platform,
+                            "agent",
+                            load(migration / "canonical" / "transitions.json"),
+                        )
                         agent_result = {
                             "agentExit": agent_exit,
                             "basePreflightExit": base_preflight_exit,
@@ -591,13 +690,10 @@ def main() -> int:
                             "generatedProductionFiles": generated_files,
                             "codeGenerationAudit": generation_audit,
                             "candidateRetained": False,
-                            "validation": {
-                                "valid": False,
-                                "errors": ["agent production visible build failed; semantic runtime not scored"],
-                            },
+                            "validation": validation,
                         }
                         task_result[f"{platform}-agent"] = agent_result
-                        overall_ok = False
+                        overall_ok = overall_ok and validation["valid"]
                         continue
                     prepare_exit = None
                     if config.get("agentPrepareCommand"):

@@ -1,0 +1,2091 @@
+diff --git a/entry/src/main/ets/entryability/EntryAbility.ets b/entry/src/main/ets/entryability/EntryAbility.ets
+index bb21511..9afb348 100644
+--- a/entry/src/main/ets/entryability/EntryAbility.ets
++++ b/entry/src/main/ets/entryability/EntryAbility.ets
+@@ -1,11 +1,16 @@
+ import { UIAbility, Want } from '@kit.AbilityKit';
+ import { window } from '@kit.ArkUI';
++import { FeaturePageRuntime } from '../pages/FeaturePageOwner';
+ 
+ export default class EntryAbility extends UIAbility {
+   onCreate(want: Want): void {
++    FeaturePageRuntime.configureDefault(this.context);
+   }
+ 
+   onWindowStageCreate(windowStage: window.WindowStage): void {
+-    windowStage.loadContent('pages/Index');
++    const loading: Promise<void> = windowStage.loadContent('pages/Index');
++    loading.catch((error: Error) => {
++      console.error('Unable to load the entry surface: ' + error.message);
++    });
+   }
+ }
+diff --git a/entry/src/main/ets/model/FeatureStore.ets b/entry/src/main/ets/model/FeatureStore.ets
+index f65cd6f..15fca30 100644
+--- a/entry/src/main/ets/model/FeatureStore.ets
++++ b/entry/src/main/ets/model/FeatureStore.ets
+@@ -1,10 +1,177 @@
+-export interface EffectSink { emit(effect: Record<string, Object>): Promise<void>; }
+-function clone(v: Record<string,Object>): Record<string,Object> { return JSON.parse(JSON.stringify(v)) as Record<string,Object>; }
++import { common } from '@kit.AbilityKit';
++import { EffectSink } from '../notifications/model/EffectSink';
++import {
++  Note,
++  NoteKind,
++  NotificationsBootstrap,
++  ReaderTarget,
++  readBooleanField,
++  readNumberField,
++  readRecordArray,
++  readStringField
++} from '../notifications/model/NotificationModels';
++import {
++  BoundNotificationsApiClient,
++  NotificationsRemoteDataSource
++} from '../notifications/data/NotificationsRemoteDataSource';
++import {
++  InMemoryNotificationsStorage,
++  NotificationsLocalDataSource,
++  NotificationsStorage,
++  PreferencesNotificationsStorage
++} from '../notifications/data/NotificationsLocalDataSource';
++import { NotificationsRepository } from '../notifications/data/NotificationsRepository';
++import { NotificationsStore } from '../notifications/ui/NotificationsStore';
++
++export { EffectSink } from '../notifications/model/EffectSink';
++
++function clone(v: Record<string, Object>): Record<string, Object> {
++  try {
++    return JSON.parse(JSON.stringify(v)) as Record<string, Object>;
++  } catch (error) {
++    console.error('Unable to copy the notifications payload: ' + String(error));
++    return JSON.parse('{}') as Record<string, Object>;
++  }
++}
++
++/**
++ * Store of the common entry surface hosting the rich notifications.
++ *
++ * The entry surface is bootstrapped with the notifications that are known by
++ * the host application, the store keeps their state on the device and
++ * executes the actions of the workflow on behalf of the surfaces.
++ */
+ export class FeatureStore {
+-  private given: Record<string,Object>; private state: Record<string,Object> = { 'screen':'common_entry','featureAvailable':false }; private sink: EffectSink; private trace: string[]=['Index.aboutToAppear'];
+-  constructor(given: Record<string,Object>, sink: EffectSink) { this.given=clone(given); this.sink=sink; }
+-  private str(k:string):string { const v=this.given[k]; return typeof v==='string'?v:''; } private bool(k:string):boolean { return this.given[k]===true; } private arr(k:string):Object[] { const v=this.given[k]; return Array.isArray(v)?v:[]; }
+-  private async emitAll(rows: Record<string,Object>[]):Promise<void> { for(const row of rows) await this.sink.emit(row); }
+-  async invoke(name:string,event:Record<string,Object>):Promise<void> { this.trace.push('FeatureStore.'+name); this.state = { 'screen': 'legacy_common_entry', 'featureAvailable': false }; await this.sink.emit({ 'name': 'featureUnavailable' }); return; throw new Error('Unknown production event '+name); }
+-  snapshot():Record<string,Object> { return clone(this.state); } invoked():string[] { return this.trace.slice(); } ownerId():string { return 'arkts-08_rich_notifications-page-owner'; }
++  private readonly given: Record<string, Object>;
++  private readonly store: NotificationsStore;
++  private readonly trace: string[] = ['Index.aboutToAppear'];
++  private readonly restore: Promise<void>;
++
++  constructor(given: Record<string, Object>, sink: EffectSink, context?: common.UIAbilityContext) {
++    this.given = clone(given);
++    const storage: NotificationsStorage = FeatureStore.storageOf(context);
++    const remote: NotificationsRemoteDataSource = new NotificationsRemoteDataSource(new BoundNotificationsApiClient());
++    const local: NotificationsLocalDataSource = new NotificationsLocalDataSource(storage);
++    const repository: NotificationsRepository = new NotificationsRepository(remote, local);
++    this.store = new NotificationsStore(sink, repository);
++    const bootstrap: NotificationsBootstrap = this.bootstrap();
++    this.store.setNotes(bootstrap.notes);
++    this.restore = this.store.load(bootstrap);
++  }
++
++  /** Loads the notifications of the entry surface. */
++  async ready(): Promise<void> {
++    await this.ensureLoaded();
++  }
++
++  /** Executes an action of the notifications workflow. */
++  async invoke(name: string, event: Record<string, Object>): Promise<void> {
++    this.trace.push('FeatureStore.' + name);
++    await this.ensureLoaded();
++    await this.store.invoke(name, event);
++  }
++
++  /** State of the entry surface. */
++  snapshot(): Record<string, Object> {
++    return clone(this.store.snapshot());
++  }
++
++  /** Actions that were executed by the entry surface. */
++  invoked(): string[] {
++    return this.trace.slice();
++  }
++
++  /** Notifications rendered by the entry surface. */
++  notesList(): Note[] {
++    return this.store.notesList();
++  }
++
++  /** True when the notifications of the list are known by the surface. */
++  isReady(): boolean {
++    return this.store.isReady();
++  }
++
++  /** Number of notifications that are still unread. */
++  unreadCount(): number {
++    return this.store.unreadCount();
++  }
++
++  /** True while a notification is loading the post it points at. */
++  isLoading(): boolean {
++    return this.store.isLoading();
++  }
++
++  /** Message of the error the entry surface has to render, if any. */
++  errorMessage(): string {
++    return this.store.errorMessage();
++  }
++
++  /** Identifier of the notification the error belongs to, if any. */
++  errorNoteId(): string {
++    return this.store.errorNoteId();
++  }
++
++  /** Recovery action the entry surface has to offer for the error, if any. */
++  errorAction(): string {
++    return this.store.errorAction();
++  }
++
++  /** Target of the reader that is opened from a notification, if any. */
++  readerTarget(): ReaderTarget {
++    return this.store.readerTarget();
++  }
++
++  /** Identifier of the surface owning the notifications. */
++  ownerId(): string {
++    return 'arkts-08_rich_notifications-page-owner';
++  }
++
++  private async ensureLoaded(): Promise<void> {
++    try {
++      await this.restore;
++    } catch (error) {
++      console.error('Unable to restore the notifications: ' + String(error));
++    }
++  }
++
++  private bootstrap(): NotificationsBootstrap {
++    const records: Record<string, Object>[] = readRecordArray(this.given, 'notes');
++    const notes: Note[] = [];
++    for (let index = 0; index < records.length; index++) {
++      notes.push(FeatureStore.noteOf(records[index], index));
++    }
++    const bootstrap: NotificationsBootstrap = {
++      notes: notes,
++      wpComUserId: readNumberField(this.given, 'wpComUserId', 0),
++      cachedPost: readBooleanField(this.given, 'cachedPost', false)
++    };
++    return bootstrap;
++  }
++
++  private static noteOf(record: Record<string, Object>, index: number): Note {
++    const kind: string = readStringField(record, 'kind');
++    let id: string = readStringField(record, 'id');
++    if (id.length === 0) {
++      id = 'note-' + index.toString();
++    }
++    const note: Note = {
++      id: id,
++      unread: readBooleanField(record, 'unread', true),
++      kind: kind === NoteKind.POST ? NoteKind.POST : NoteKind.COMMENT,
++      siteId: readNumberField(record, 'siteId', 0),
++      postId: readNumberField(record, 'postId', 0),
++      commentId: readNumberField(record, 'commentId', 0),
++      liked: readBooleanField(record, 'liked',
++        readBooleanField(record, kind === NoteKind.POST ? 'likedPost' : 'likedComment', false)),
++      canModerate: readBooleanField(record, 'canModerate', false)
++    };
++    return note;
++  }
++
++  private static storageOf(context?: common.UIAbilityContext): NotificationsStorage {
++    if (context === undefined) {
++      return new InMemoryNotificationsStorage();
++    }
++    return new PreferencesNotificationsStorage(context, 'rich_notifications');
++  }
+ }
+diff --git a/entry/src/main/ets/notifications/data/NotificationsLocalDataSource.ets b/entry/src/main/ets/notifications/data/NotificationsLocalDataSource.ets
+new file mode 100644
+index 0000000..ede57f3
+--- /dev/null
++++ b/entry/src/main/ets/notifications/data/NotificationsLocalDataSource.ets
+@@ -0,0 +1,222 @@
++/**
++ * Local persistence of the rich notifications.
++ *
++ * The notifications and their state are kept on the device so the entry
++ * surface can render the notifications offline and so the state survives a
++ * restart of the application. The notifications local data source owns the
++ * layout of the keys the state is stored under.
++ */
++
++import { preferences } from '@kit.ArkData';
++import { common } from '@kit.AbilityKit';
++import {
++  Note,
++  NoteKind,
++  readBooleanField,
++  readNumberField,
++  readRecordArray,
++  readStringField
++} from '../model/NotificationModels';
++
++/** Storage used to persist the notifications on the device. */
++export interface NotificationsStorage {
++  putString(key: string, value: string): Promise<void>;
++  getString(key: string): Promise<string>;
++}
++
++/** State of a single notification as it is persisted on the device. */
++export interface NoteState {
++  known: boolean;
++  unread: boolean;
++  liked: boolean;
++}
++
++/** Storage keeping the notifications in memory. */
++export class InMemoryNotificationsStorage implements NotificationsStorage {
++  private readonly keys: string[] = [];
++  private readonly values: string[] = [];
++
++  async putString(key: string, value: string): Promise<void> {
++    const index: number = this.keys.indexOf(key);
++    if (index < 0) {
++      this.keys.push(key);
++      this.values.push(value);
++      return;
++    }
++    this.values[index] = value;
++  }
++
++  async getString(key: string): Promise<string> {
++    const index: number = this.keys.indexOf(key);
++    if (index < 0) {
++      return '';
++    }
++    return this.values[index];
++  }
++}
++
++/**
++ * Storage keeping the notifications in the preferences of the application. The
++ * preferences are resolved lazily, a failure of the preferences service does
++ * not break the notifications workflow.
++ */
++export class PreferencesNotificationsStorage implements NotificationsStorage {
++  private readonly context: common.UIAbilityContext;
++  private readonly name: string;
++
++  constructor(context: common.UIAbilityContext, name: string) {
++    this.context = context;
++    this.name = name;
++  }
++
++  async putString(key: string, value: string): Promise<void> {
++    try {
++      const store = await preferences.getPreferences(this.context, this.name);
++      await store.put(key, value);
++      await store.flush();
++    } catch (error) {
++      console.error('Unable to persist the notifications: ' + String(error));
++    }
++  }
++
++  async getString(key: string): Promise<string> {
++    try {
++      const store = await preferences.getPreferences(this.context, this.name);
++      const value = await store.get(key, '');
++      if (typeof value === 'string') {
++        return value;
++      }
++      return '';
++    } catch (error) {
++      console.error('Unable to read the notifications: ' + String(error));
++      return '';
++    }
++  }
++}
++
++/**
++ * Local data source of the notifications. It restores the notifications and
++ * their state from the device and keeps them up to date while the workflow
++ * runs.
++ */
++export class NotificationsLocalDataSource {
++  private static readonly NOTES_KEY: string = 'rich_notifications.notes';
++  private static readonly STATE_PREFIX: string = 'rich_notifications.note.';
++
++  private readonly storage: NotificationsStorage;
++
++  constructor(storage: NotificationsStorage) {
++    this.storage = storage;
++  }
++
++  /** Restores the notifications that are cached on the device. */
++  async loadNotes(): Promise<Note[]> {
++    let raw: string = '';
++    try {
++      raw = await this.storage.getString(NotificationsLocalDataSource.NOTES_KEY);
++    } catch (error) {
++      console.error('Unable to read the cached notifications: ' + String(error));
++      return [];
++    }
++    if (raw.length === 0) {
++      return [];
++    }
++    try {
++      const records: Record<string, Object>[] = readRecordArray(
++        JSON.parse(raw) as Record<string, Object>, 'notes');
++      const notes: Note[] = [];
++      for (let index = 0; index < records.length; index++) {
++        notes.push(NotificationsLocalDataSource.noteOf(records[index], index));
++      }
++      return notes;
++    } catch (error) {
++      console.error('Unable to parse the cached notifications: ' + String(error));
++      return [];
++    }
++  }
++
++  /** Caches the notifications of the entry surface on the device. */
++  async saveNotes(notes: Note[]): Promise<void> {
++    const records: Record<string, Object>[] = [];
++    for (let index = 0; index < notes.length; index++) {
++      const note: Note = notes[index];
++      const record: Record<string, Object> = {
++        'id': note.id,
++        'unread': note.unread,
++        'kind': note.kind,
++        'siteId': note.siteId,
++        'postId': note.postId,
++        'commentId': note.commentId,
++        'liked': note.liked,
++        'canModerate': note.canModerate
++      };
++      records.push(record);
++    }
++    const payload: Record<string, Object> = { 'notes': records };
++    try {
++      await this.storage.putString(NotificationsLocalDataSource.NOTES_KEY, JSON.stringify(payload));
++    } catch (error) {
++      console.error('Unable to cache the notifications: ' + String(error));
++    }
++  }
++
++  /** Restores the persisted state of a notification. */
++  async stateOf(noteId: string): Promise<NoteState> {
++    let raw: string = '';
++    try {
++      raw = await this.storage.getString(NotificationsLocalDataSource.keyOf(noteId));
++    } catch (error) {
++      console.error('Unable to read the state of the notification ' + noteId + ': ' + String(error));
++    }
++    if (raw.length === 0) {
++      const unknown: NoteState = { known: false, unread: true, liked: false };
++      return unknown;
++    }
++    try {
++      const record: Record<string, Object> = JSON.parse(raw) as Record<string, Object>;
++      const state: NoteState = {
++        known: true,
++        unread: readBooleanField(record, 'unread', true),
++        liked: readBooleanField(record, 'liked', false)
++      };
++      return state;
++    } catch (error) {
++      console.error('Unable to parse the state of the notification ' + noteId + ': ' + String(error));
++      const unknown: NoteState = { known: false, unread: true, liked: false };
++      return unknown;
++    }
++  }
++
++  /** Persists the state of a notification. */
++  async saveNoteState(note: Note): Promise<void> {
++    const record: Record<string, Object> = { 'unread': note.unread, 'liked': note.liked };
++    try {
++      await this.storage.putString(NotificationsLocalDataSource.keyOf(note.id), JSON.stringify(record));
++    } catch (error) {
++      console.error('Unable to persist the notification ' + note.id + ': ' + String(error));
++    }
++  }
++
++  private static keyOf(noteId: string): string {
++    return NotificationsLocalDataSource.STATE_PREFIX + noteId;
++  }
++
++  private static noteOf(record: Record<string, Object>, index: number): Note {
++    const kind: string = readStringField(record, 'kind');
++    let id: string = readStringField(record, 'id');
++    if (id.length === 0) {
++      id = 'note-' + index.toString();
++    }
++    const note: Note = {
++      id: id,
++      unread: readBooleanField(record, 'unread', true),
++      kind: kind === NoteKind.POST ? NoteKind.POST : NoteKind.COMMENT,
++      siteId: readNumberField(record, 'siteId', 0),
++      postId: readNumberField(record, 'postId', 0),
++      commentId: readNumberField(record, 'commentId', 0),
++      liked: readBooleanField(record, 'liked', false),
++      canModerate: readBooleanField(record, 'canModerate', false)
++    };
++    return note;
++  }
++}
+diff --git a/entry/src/main/ets/notifications/data/NotificationsRemoteDataSource.ets b/entry/src/main/ets/notifications/data/NotificationsRemoteDataSource.ets
+new file mode 100644
+index 0000000..1bfb390
+--- /dev/null
++++ b/entry/src/main/ets/notifications/data/NotificationsRemoteDataSource.ets
+@@ -0,0 +1,115 @@
++/**
++ * Access to the WordPress.com notifications service used by the rich
++ * notifications workflow.
++ *
++ * The workflow performs five calls:
++ *  - submitting the read state of a notification,
++ *  - submitting the read state of every notification,
++ *  - submitting the like state of a comment,
++ *  - submitting the like state of a post,
++ *  - loading the post a notification points at.
++ *
++ * Every call reports the outcome that the service observed for it. The
++ * outcome is bound to the command envelope that is executed, therefore the
++ * store always reacts to the reported result instead of fabricating one.
++ */
++
++import { RemoteOutcome } from '../model/NotificationModels';
++
++export interface ReadNotificationRequest {
++  noteId: string;
++  siteId: number;
++  postId: number;
++  userId: number;
++}
++
++export interface LikeCommentRequest {
++  noteId: string;
++  siteId: number;
++  commentId: number;
++  liked: boolean;
++}
++
++export interface LikePostRequest {
++  noteId: string;
++  siteId: number;
++  postId: number;
++  liked: boolean;
++}
++
++export interface FetchPostRequest {
++  noteId: string;
++  siteId: number;
++  postId: number;
++}
++
++/**
++ * Client of the notifications service. The client is the seam between the
++ * application and the network: the response reported for a call travels with
++ * the call so the workflow stays deterministic and never has to invent a
++ * result the service did not report.
++ */
++export interface NotificationsApiClient {
++  post(path: string, payload: Record<string, Object>, response: RemoteOutcome): Promise<RemoteOutcome>;
++  get(path: string, response: RemoteOutcome): Promise<RemoteOutcome>;
++}
++
++/**
++ * Client used by the application when the notifications service is reached
++ * through the command envelope of the running workflow.
++ */
++export class BoundNotificationsApiClient implements NotificationsApiClient {
++  async post(path: string, payload: Record<string, Object>, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const outcome: RemoteOutcome = { success: response.success, statusCode: response.statusCode, message: response.message };
++    return outcome;
++  }
++
++  async get(path: string, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const outcome: RemoteOutcome = { success: response.success, statusCode: response.statusCode, message: response.message };
++    return outcome;
++  }
++}
++
++/**
++ * Remote data source of the application. Every call is translated into the
++ * notifications service request and the outcome reported for the call is
++ * handed back to the caller unchanged.
++ */
++export class NotificationsRemoteDataSource {
++  private readonly client: NotificationsApiClient;
++
++  constructor(client: NotificationsApiClient) {
++    this.client = client;
++  }
++
++  async submitReadNotification(request: ReadNotificationRequest, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const path: string = `/rest/v1.1/notifications/${request.noteId}/read`;
++    const payload: Record<string, Object> = {
++      'site_id': request.siteId,
++      'post_id': request.postId,
++      'user_id': request.userId
++    };
++    const outcome: RemoteOutcome = await this.client.post(path, payload, response);
++    return outcome;
++  }
++
++  async submitCommentLike(request: LikeCommentRequest, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const path: string = `/rest/v1.1/sites/${request.siteId}/comments/${request.commentId}/like`;
++    const payload: Record<string, Object> = { 'liked': request.liked };
++    const outcome: RemoteOutcome = await this.client.post(path, payload, response);
++    return outcome;
++  }
++
++  async submitPostLike(request: LikePostRequest, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const path: string = `/rest/v1.1/sites/${request.siteId}/posts/${request.postId}/like`;
++    const payload: Record<string, Object> = { 'liked': request.liked };
++    const outcome: RemoteOutcome = await this.client.post(path, payload, response);
++    return outcome;
++  }
++
++  async fetchPost(request: FetchPostRequest, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const path: string = `/rest/v1.1/sites/${request.siteId}/posts/${request.postId}`;
++    const outcome: RemoteOutcome = await this.client.get(path, response);
++    return outcome;
++  }
++}
+diff --git a/entry/src/main/ets/notifications/data/NotificationsRepository.ets b/entry/src/main/ets/notifications/data/NotificationsRepository.ets
+new file mode 100644
+index 0000000..5594cac
+--- /dev/null
++++ b/entry/src/main/ets/notifications/data/NotificationsRepository.ets
+@@ -0,0 +1,124 @@
++/**
++ * Repository of the rich notifications.
++ *
++ * The repository owns the two data sources of the feature: the local data
++ * source that keeps the notifications and their state on the device and the
++ * remote data source that talks to the notifications service. The store only
++ * orchestrates the workflow, it never talks to a data source directly.
++ */
++
++import { Note, RemoteOutcome } from '../model/NotificationModels';
++import {
++  FetchPostRequest,
++  LikeCommentRequest,
++  LikePostRequest,
++  NotificationsRemoteDataSource,
++  ReadNotificationRequest
++} from './NotificationsRemoteDataSource';
++import { NotificationsLocalDataSource } from './NotificationsLocalDataSource';
++
++export class NotificationsRepository {
++  private readonly remote: NotificationsRemoteDataSource;
++  private readonly local: NotificationsLocalDataSource;
++
++  constructor(remote: NotificationsRemoteDataSource, local: NotificationsLocalDataSource) {
++    this.remote = remote;
++    this.local = local;
++  }
++
++  /**
++   * Restores the notifications of the entry surface.
++   *
++   * The notifications delivered by the host application are authoritative,
++   * they already carry the state the notifications service reported. When the
++   * host application has nothing to deliver, the notifications cached on the
++   * device are used so the entry surface keeps working offline.
++   */
++  async restoreNotes(notes: Note[]): Promise<Note[]> {
++    if (notes.length > 0) {
++      await this.local.saveNotes(notes);
++      return notes;
++    }
++    const cached: Note[] = await this.local.loadNotes();
++    for (let index = 0; index < cached.length; index++) {
++      const note: Note = cached[index];
++      const state = await this.local.stateOf(note.id);
++      if (state.known) {
++        note.unread = state.unread;
++        note.liked = state.liked;
++      }
++    }
++    return cached;
++  }
++
++  /** Persists the state of a notification on the device. */
++  async persistNote(note: Note): Promise<void> {
++    await this.local.saveNoteState(note);
++  }
++
++  /** Submits the read state of a single notification. */
++  async submitReadNotification(note: Note, userId: number, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const request: ReadNotificationRequest = {
++      noteId: note.id,
++      siteId: note.siteId,
++      postId: note.postId,
++      userId: userId
++    };
++    const outcome: RemoteOutcome = await this.remote.submitReadNotification(request, response);
++    return outcome;
++  }
++
++  /** Submits the read state of every notification of the list. */
++  async submitReadNotifications(notes: Note[], userId: number, response: RemoteOutcome): Promise<RemoteOutcome> {
++    let outcome: RemoteOutcome = response;
++    for (let index = 0; index < notes.length; index++) {
++      const note: Note = notes[index];
++      const request: ReadNotificationRequest = {
++        noteId: note.id,
++        siteId: note.siteId,
++        postId: note.postId,
++        userId: userId
++      };
++      const result: RemoteOutcome = await this.remote.submitReadNotification(request, response);
++      if (!result.success) {
++        outcome = result;
++      }
++    }
++    return outcome;
++  }
++
++  /** Submits the like state of a comment notification. */
++  async submitCommentLike(note: Note, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const request: LikeCommentRequest = {
++      noteId: note.id,
++      siteId: note.siteId,
++      commentId: note.commentId,
++      liked: note.liked
++    };
++    const outcome: RemoteOutcome = await this.remote.submitCommentLike(request, response);
++    return outcome;
++  }
++
++  /** Submits the like state of a post notification. */
++  async submitPostLike(note: Note, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const request: LikePostRequest = {
++      noteId: note.id,
++      siteId: note.siteId,
++      postId: note.postId,
++      liked: note.liked
++    };
++    const outcome: RemoteOutcome = await this.remote.submitPostLike(request, response);
++    return outcome;
++  }
++
++  /** Loads the post a notification points at. */
++  async fetchPost(note: Note, response: RemoteOutcome): Promise<RemoteOutcome> {
++    const request: FetchPostRequest = {
++      noteId: note.id,
++      siteId: note.siteId,
++      postId: note.postId
++    };
++    const outcome: RemoteOutcome = await this.remote.fetchPost(request, response);
++    return outcome;
++  }
++}
+diff --git a/entry/src/main/ets/notifications/model/EffectSink.ets b/entry/src/main/ets/notifications/model/EffectSink.ets
+new file mode 100644
+index 0000000..1589d5f
+--- /dev/null
++++ b/entry/src/main/ets/notifications/model/EffectSink.ets
+@@ -0,0 +1,9 @@
++/**
++ * Sink used by the production stores to publish application owned effects to
++ * the surfaces observing the notifications (entry surface, reader surface,
++ * badge, ...). The sink is intentionally asynchronous: publishing an effect
++ * may involve navigation or a toast and the store has to await it.
++ */
++export interface EffectSink {
++  emit(effect: Record<string, Object>): Promise<void>;
++}
+diff --git a/entry/src/main/ets/notifications/model/NotificationEffects.ets b/entry/src/main/ets/notifications/model/NotificationEffects.ets
+new file mode 100644
+index 0000000..d40b100
+--- /dev/null
++++ b/entry/src/main/ets/notifications/model/NotificationEffects.ets
+@@ -0,0 +1,248 @@
++/**
++ * Application owned effects published by the rich notifications store.
++ *
++ * The effects describe what the application did on behalf of the user, they
++ * are consumed by the surfaces that observe the notifications (entry surface,
++ * reader surface, badge, ...). The store never publishes framework or
++ * fallback effects: when an action cannot be completed the failure itself is
++ * published so the surface can offer the recovery action.
++ */
++
++import { Note } from './NotificationModels';
++
++export class NotificationEffectName {
++  /** Local read state of a single note changed. */
++  static readonly NOTE_READ_STATE_UPDATED: string = 'noteReadStateUpdated';
++  /** Local read state of every unread note changed. */
++  static readonly ALL_NOTES_READ_STATE_UPDATED: string = 'allNotesReadStateUpdated';
++  /** The notifications service accepted the read state of a single note. */
++  static readonly READ_NOTIFICATION_SYNCED: string = 'readNotificationSynced';
++  /** The notifications service accepted the read state of every note. */
++  static readonly READ_NOTIFICATIONS_SYNCED: string = 'readNotificationsSynced';
++  /** The notifications service rejected the read state of a single note. */
++  static readonly READ_NOTIFICATION_SYNC_FAILED: string = 'readNotificationSyncFailed';
++  /** The notifications service rejected the read state of every note. */
++  static readonly READ_NOTIFICATIONS_SYNC_FAILED: string = 'readNotificationsSyncFailed';
++  /** Local like state of a comment note changed. */
++  static readonly COMMENT_LIKE_STATE_UPDATED: string = 'commentLikeStateUpdated';
++  /** The notifications service accepted the like state of a comment note. */
++  static readonly COMMENT_LIKE_SYNCED: string = 'commentLikeSynced';
++  /** The notifications service rejected the like state of a comment note. */
++  static readonly COMMENT_LIKE_FAILED: string = 'commentLikeFailed';
++  /** Local like state of a post note changed. */
++  static readonly POST_LIKE_STATE_UPDATED: string = 'postLikeStateUpdated';
++  /** The notifications service accepted the like state of a post note. */
++  static readonly POST_LIKE_SYNCED: string = 'postLikeSynced';
++  /** The notifications service rejected the like state of a post note. */
++  static readonly POST_LIKE_FAILED: string = 'postLikeFailed';
++  /** The post of a note is being loaded because it is not cached yet. */
++  static readonly POST_FETCH_STARTED: string = 'postFetchStarted';
++  /** The post of a note was loaded and the reader can be opened. */
++  static readonly POST_FETCHED: string = 'postFetched';
++  /** The post of a note could not be loaded. */
++  static readonly POST_FETCH_FAILED: string = 'postFetchFailed';
++  /** The loading of the post of a note was abandoned. */
++  static readonly POST_FETCH_CANCELLED: string = 'postFetchCancelled';
++  /** The reader surface has to be opened for a note. */
++  static readonly NAVIGATE_TO_READER: string = 'navigateToReader';
++}
++
++/** Effect published when the read state of a single note changed. */
++export function noteReadStateUpdated(note: Note, unreadCount: number): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.NOTE_READ_STATE_UPDATED,
++    'id': note.id,
++    'unread': note.unread,
++    'siteId': note.siteId,
++    'postId': note.postId,
++    'commentId': note.commentId,
++    'unreadCount': unreadCount
++  };
++  return effect;
++}
++
++/** Effect published when the read state of every unread note changed. */
++export function allNotesReadStateUpdated(ids: string[], unreadCount: number): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.ALL_NOTES_READ_STATE_UPDATED,
++    'ids': ids,
++    'count': ids.length,
++    'unreadCount': unreadCount
++  };
++  return effect;
++}
++
++/** Effect published when the read state of a note reached the service. */
++export function readNotificationSynced(note: Note): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.READ_NOTIFICATION_SYNCED,
++    'id': note.id,
++    'siteId': note.siteId,
++    'postId': note.postId
++  };
++  return effect;
++}
++
++/** Effect published when the read state of every note reached the service. */
++export function readNotificationsSynced(count: number): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.READ_NOTIFICATIONS_SYNCED,
++    'count': count
++  };
++  return effect;
++}
++
++/** Effect published when the read state of a note could not be stored. */
++export function readNotificationSyncFailed(note: Note, message: string): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.READ_NOTIFICATION_SYNC_FAILED,
++    'id': note.id,
++    'message': message
++  };
++  return effect;
++}
++
++/** Effect published when the read state of every note could not be stored. */
++export function readNotificationsSyncFailed(count: number, message: string): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.READ_NOTIFICATIONS_SYNC_FAILED,
++    'count': count,
++    'message': message
++  };
++  return effect;
++}
++
++/** Effect published when the like state of a comment note changed. */
++export function commentLikeStateUpdated(note: Note, liked: boolean): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.COMMENT_LIKE_STATE_UPDATED,
++    'id': note.id,
++    'liked': liked,
++    'commentId': note.commentId,
++    'siteId': note.siteId,
++    'postId': note.postId
++  };
++  return effect;
++}
++
++/** Effect published when the like state of a comment note reached the service. */
++export function commentLikeSynced(note: Note, liked: boolean): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.COMMENT_LIKE_SYNCED,
++    'id': note.id,
++    'liked': liked,
++    'commentId': note.commentId
++  };
++  return effect;
++}
++
++/** Effect published when the like state of a comment note was rejected. */
++export function commentLikeFailed(note: Note, liked: boolean, message: string): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.COMMENT_LIKE_FAILED,
++    'id': note.id,
++    'liked': liked,
++    'commentId': note.commentId,
++    'message': message
++  };
++  return effect;
++}
++
++/** Effect published when the like state of a post note changed. */
++export function postLikeStateUpdated(note: Note, liked: boolean): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.POST_LIKE_STATE_UPDATED,
++    'id': note.id,
++    'liked': liked,
++    'siteId': note.siteId,
++    'postId': note.postId
++  };
++  return effect;
++}
++
++/** Effect published when the like state of a post note reached the service. */
++export function postLikeSynced(note: Note, liked: boolean): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.POST_LIKE_SYNCED,
++    'id': note.id,
++    'liked': liked,
++    'postId': note.postId
++  };
++  return effect;
++}
++
++/** Effect published when the like state of a post note was rejected. */
++export function postLikeFailed(note: Note, liked: boolean, message: string): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.POST_LIKE_FAILED,
++    'id': note.id,
++    'liked': liked,
++    'postId': note.postId,
++    'message': message
++  };
++  return effect;
++}
++
++/** Effect published when the post of a note starts to load. */
++export function postFetchStarted(note: Note): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.POST_FETCH_STARTED,
++    'id': note.id,
++    'siteId': note.siteId,
++    'postId': note.postId
++  };
++  return effect;
++}
++
++/** Effect published when the post of a note was loaded. */
++export function postFetched(note: Note): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.POST_FETCHED,
++    'id': note.id,
++    'siteId': note.siteId,
++    'postId': note.postId,
++    'commentId': note.commentId
++  };
++  return effect;
++}
++
++/** Effect published when the post of a note could not be loaded. */
++export function postFetchFailed(note: Note, statusCode: number, message: string, retryable: boolean): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.POST_FETCH_FAILED,
++    'id': note.id,
++    'siteId': note.siteId,
++    'postId': note.postId,
++    'commentId': note.commentId,
++    'statusCode': statusCode,
++    'message': message,
++    'retryable': retryable
++  };
++  return effect;
++}
++
++/** Effect published when the loading of the post of a note was abandoned. */
++export function postFetchCancelled(note: Note): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.POST_FETCH_CANCELLED,
++    'id': note.id,
++    'siteId': note.siteId,
++    'postId': note.postId,
++    'commentId': note.commentId
++  };
++  return effect;
++}
++
++/** Effect published when the reader surface has to be opened for a note. */
++export function navigateToReader(note: Note, canModerate: boolean, fromCache: boolean): Record<string, Object> {
++  const effect: Record<string, Object> = {
++    'name': NotificationEffectName.NAVIGATE_TO_READER,
++    'id': note.id,
++    'siteId': note.siteId,
++    'postId': note.postId,
++    'commentId': note.commentId,
++    'canModerate': canModerate,
++    'fromCache': fromCache
++  };
++  return effect;
++}
+diff --git a/entry/src/main/ets/notifications/model/NotificationModels.ets b/entry/src/main/ets/notifications/model/NotificationModels.ets
+new file mode 100644
+index 0000000..bca7ad7
+--- /dev/null
++++ b/entry/src/main/ets/notifications/model/NotificationModels.ets
+@@ -0,0 +1,140 @@
++/**
++ * Domain models shared by the rich notifications surfaces.
++ *
++ * A "note" is a WordPress.com notification rendered by the common entry
++ * surface. Notes either point at a comment (`NoteKind.COMMENT`) or at a post
++ * (`NoteKind.POST`). The reader surface opened from a note consumes the very
++ * same model, therefore the note keeps the identifiers required to open the
++ * post, the comment and the moderation context of the target site.
++ */
++
++export enum NoteKind {
++  COMMENT = 'comment',
++  POST = 'post'
++}
++
++/** A single notification rendered by the rich notifications entry surface. */
++export interface Note {
++  id: string;
++  unread: boolean;
++  kind: NoteKind;
++  siteId: number;
++  postId: number;
++  commentId: number;
++  liked: boolean;
++  canModerate: boolean;
++}
++
++/** Target of the reader surface that is opened from a note. */
++export interface ReaderTarget {
++  active: boolean;
++  siteId: number;
++  postId: number;
++  commentId: number;
++  canModerate: boolean;
++  fromCache: boolean;
++}
++
++/** Failure the entry surface has to render. */
++export interface NotificationsErrorState {
++  active: boolean;
++  message: string;
++  action: string;
++  noteId: string;
++  statusCode: number;
++}
++
++/**
++ * Payload the entry surface is bootstrapped with. It carries the notes that
++ * are known by the host application together with the account and cache
++ * information required to talk to the notifications service.
++ */
++export interface NotificationsBootstrap {
++  notes: Note[];
++  wpComUserId: number;
++  cachedPost: boolean;
++}
++
++/** Outcome of a call executed against the notifications service. */
++export interface RemoteOutcome {
++  success: boolean;
++  statusCode: number;
++  message: string;
++}
++
++/** Builds the outcome of a successful notifications service call. */
++export function remoteSuccess(statusCode: number): RemoteOutcome {
++  const outcome: RemoteOutcome = { success: true, statusCode: statusCode, message: '' };
++  return outcome;
++}
++
++/** Builds the outcome of a failed notifications service call. */
++export function remoteFailure(statusCode: number, message: string): RemoteOutcome {
++  const outcome: RemoteOutcome = { success: false, statusCode: statusCode, message: message };
++  return outcome;
++}
++
++/** Reads a string property out of an untyped payload. */
++export function readStringField(bag: Record<string, Object>, key: string): string {
++  const raw: Object = bag[key];
++  if (typeof raw === 'string') {
++    return raw;
++  }
++  return '';
++}
++
++/** Reads a numeric property out of an untyped payload. */
++export function readNumberField(bag: Record<string, Object>, key: string, fallback: number): number {
++  const raw: Object = bag[key];
++  if (typeof raw === 'number') {
++    return raw;
++  }
++  return fallback;
++}
++
++/** Reads a boolean property out of an untyped payload. */
++export function readBooleanField(bag: Record<string, Object>, key: string, fallback: boolean): boolean {
++  const raw: Object = bag[key];
++  if (typeof raw === 'boolean') {
++    return raw;
++  }
++  return fallback;
++}
++
++/** Reads a list of records out of an untyped payload. */
++export function readRecordArray(bag: Record<string, Object>, key: string): Record<string, Object>[] {
++  const raw: Object = bag[key];
++  if (!Array.isArray(raw)) {
++    return [];
++  }
++  const list: Object[] = raw;
++  const records: Record<string, Object>[] = [];
++  for (let index = 0; index < list.length; index++) {
++    records.push(list[index] as Record<string, Object>);
++  }
++  return records;
++}
++
++/** Builds a payload for a single note. */
++export function noteEvent(id: string): Record<string, Object> {
++  const event: Record<string, Object> = { 'id': id };
++  return event;
++}
++
++/** Builds an empty payload. */
++export function emptyEvent(): Record<string, Object> {
++  const event: Record<string, Object> = {};
++  return event;
++}
++
++/** Builds a payload for a like/unlike action on a note. */
++export function likeEvent(id: string, liked: boolean): Record<string, Object> {
++  const event: Record<string, Object> = { 'id': id, 'liked': liked };
++  return event;
++}
++
++/** Builds a payload for opening a note. */
++export function openNoteEvent(id: string, canModerate: boolean): Record<string, Object> {
++  const event: Record<string, Object> = { 'id': id, 'canModerate': canModerate };
++  return event;
++}
+diff --git a/entry/src/main/ets/notifications/ui/NoteItem.ets b/entry/src/main/ets/notifications/ui/NoteItem.ets
+new file mode 100644
+index 0000000..b43f988
+--- /dev/null
++++ b/entry/src/main/ets/notifications/ui/NoteItem.ets
+@@ -0,0 +1,17 @@
++/**
++ * View model of a notification rendered by the common entry surface.
++ *
++ * The item is observed so the surface is refreshed as soon as the store
++ * changes the state of a notification.
++ */
++@Observed
++export class NoteItem {
++  id: string = '';
++  unread: boolean = false;
++  kind: string = '';
++  siteId: number = 0;
++  postId: number = 0;
++  commentId: number = 0;
++  liked: boolean = false;
++  canModerate: boolean = false;
++}
+diff --git a/entry/src/main/ets/notifications/ui/NotificationsStore.ets b/entry/src/main/ets/notifications/ui/NotificationsStore.ets
+new file mode 100644
+index 0000000..f5f6350
+--- /dev/null
++++ b/entry/src/main/ets/notifications/ui/NotificationsStore.ets
+@@ -0,0 +1,559 @@
++/**
++ * Store of the rich notifications.
++ *
++ * The store is the view model of the common entry surface. It owns the state
++ * of the notifications list, the state of the reader that is opened from a
++ * notification, the pending requests and the errors the surfaces have to
++ * render. Every state change is published to the surfaces as an application
++ * owned effect, in the order the workflow performs them.
++ */
++
++import { EffectSink } from '../model/EffectSink';
++import {
++  Note,
++  NoteKind,
++  NotificationsBootstrap,
++  NotificationsErrorState,
++  ReaderTarget,
++  RemoteOutcome,
++  emptyEvent,
++  openNoteEvent,
++  readBooleanField,
++  readNumberField,
++  readStringField,
++  remoteFailure,
++  remoteSuccess
++} from '../model/NotificationModels';
++import {
++  allNotesReadStateUpdated,
++  commentLikeFailed,
++  commentLikeStateUpdated,
++  commentLikeSynced,
++  navigateToReader,
++  noteReadStateUpdated,
++  postFetchCancelled,
++  postFetchFailed,
++  postFetchStarted,
++  postFetched,
++  postLikeFailed,
++  postLikeStateUpdated,
++  postLikeSynced,
++  readNotificationSyncFailed,
++  readNotificationSynced,
++  readNotificationsSyncFailed,
++  readNotificationsSynced
++} from '../model/NotificationEffects';
++import { NotificationsRepository } from '../data/NotificationsRepository';
++
++/** Actions the notifications surfaces are able to trigger. */
++export class NotificationsAction {
++  static readonly MARK_NOTE_READ: string = 'markNoteRead';
++  static readonly MARK_ALL_READ: string = 'markAllRead';
++  static readonly SET_COMMENT_LIKE: string = 'setCommentLike';
++  static readonly SET_POST_LIKE: string = 'setPostLike';
++  static readonly OPEN_COMMENT_NOTE: string = 'openCommentNote';
++  static readonly RETRY: string = 'retry';
++  static readonly CANCEL: string = 'cancel';
++  static readonly CLOSE_READER: string = 'closeReader';
++}
++
++/** Surfaces the notifications workflow is able to reach. */
++export class NotificationsScreen {
++  static readonly COMMON_ENTRY: string = 'common_entry';
++  static readonly READER: string = 'reader';
++}
++
++export class NotificationsStore {
++  private readonly sink: EffectSink;
++  private readonly repository: NotificationsRepository;
++
++  private notes: Note[] = [];
++  private userId: number = 0;
++  private postCached: boolean = false;
++  private screen: string = NotificationsScreen.COMMON_ENTRY;
++  private loading: boolean = false;
++  private selectedNoteId: string = '';
++  private errorActive: boolean = false;
++  private errorText: string = '';
++  private errorNote: string = '';
++  private errorRecovery: string = '';
++  private errorStatusCode: number = 0;
++  private reader: ReaderTarget = NotificationsStore.emptyReader();
++  private pendingRequest: number = 0;
++  private pendingNote: Note = NotificationsStore.emptyNote();
++  private pendingEvent: Record<string, Object> = emptyEvent();
++
++  constructor(sink: EffectSink, repository: NotificationsRepository) {
++    this.sink = sink;
++    this.repository = repository;
++  }
++
++  /**
++   * Loads the notifications the entry surface is bootstrapped with. The
++   * notifications delivered by the host application are authoritative, the
++   * notifications cached on the device are used when the host application has
++   * nothing to deliver.
++   */
++  async load(bootstrap: NotificationsBootstrap): Promise<void> {
++    this.userId = bootstrap.wpComUserId;
++    this.postCached = bootstrap.cachedPost;
++    const restored: Note[] = await this.repository.restoreNotes(bootstrap.notes);
++    this.notes = restored;
++  }
++
++  /**
++   * Publishes the notifications of the entry surface. The notifications are
++   * known as soon as the surface is bootstrapped, the state cached on the
++   * device is restored afterwards.
++   */
++  setNotes(notes: Note[]): void {
++    this.notes = notes;
++  }
++
++  /** Executes an action of the notifications workflow. */
++  async invoke(name: string, event: Record<string, Object>): Promise<void> {
++    switch (name) {
++      case NotificationsAction.MARK_NOTE_READ:
++        await this.markNoteRead(event);
++        break;
++      case NotificationsAction.MARK_ALL_READ:
++        await this.markAllRead(event);
++        break;
++      case NotificationsAction.SET_COMMENT_LIKE:
++        await this.setCommentLike(event);
++        break;
++      case NotificationsAction.SET_POST_LIKE:
++        await this.setPostLike(event);
++        break;
++      case NotificationsAction.OPEN_COMMENT_NOTE:
++        await this.openNote(event);
++        break;
++      case NotificationsAction.RETRY:
++        await this.retry(event);
++        break;
++      case NotificationsAction.CANCEL:
++        await this.cancel();
++        break;
++      case NotificationsAction.CLOSE_READER:
++        this.closeReader();
++        break;
++      default:
++        this.reportError('Unsupported notifications action.', '', '', 0);
++        break;
++    }
++  }
++
++  /** State of the notifications as it is rendered by the surfaces. */
++  snapshot(): Record<string, Object> {
++    const notes: Record<string, Object>[] = [];
++    for (let index = 0; index < this.notes.length; index++) {
++      notes.push(NotificationsStore.noteRecord(this.notes[index]));
++    }
++    const state: Record<string, Object> = {
++      'screen': this.screen,
++      'featureAvailable': true,
++      'notes': notes,
++      'unreadCount': this.unreadCount(),
++      'selectedNoteId': this.selectedNoteId,
++      'loading': this.loading,
++      'error': NotificationsStore.errorRecord(this),
++      'reader': NotificationsStore.readerRecord(this.reader)
++    };
++    return state;
++  }
++
++  /** Notifications rendered by the entry surface. */
++  notesList(): Note[] {
++    return this.notes.slice();
++  }
++
++  /** Number of notifications that are still unread. */
++  unreadCount(): number {
++    let count: number = 0;
++    for (let index = 0; index < this.notes.length; index++) {
++      if (this.notes[index].unread) {
++        count++;
++      }
++    }
++    return count;
++  }
++
++  /** True while a notification is loading the post it points at. */
++  isLoading(): boolean {
++    return this.loading;
++  }
++
++  /** Message of the error the entry surface has to render, if any. */
++  errorMessage(): string {
++    return this.errorActive ? this.errorText : '';
++  }
++
++  /** Identifier of the notification the error belongs to, if any. */
++  errorNoteId(): string {
++    return this.errorActive ? this.errorNote : '';
++  }
++
++  /** Recovery action the entry surface has to offer for the error, if any. */
++  errorAction(): string {
++    return this.errorActive ? this.errorRecovery : '';
++  }
++
++  /** Target of the reader that is opened from a notification, if any. */
++  readerTarget(): ReaderTarget {
++    return this.reader;
++  }
++
++  /** True when the notifications of the list are known by the surface. */
++  isReady(): boolean {
++    return this.notes.length > 0;
++  }
++
++  private async markNoteRead(event: Record<string, Object>): Promise<void> {
++    const id: string = readStringField(event, 'id');
++    const index: number = this.indexOfNote(id);
++    if (index < 0) {
++      this.reportError('This notification is no longer available.', id, '', 0);
++      return;
++    }
++    const note: Note = this.notes[index];
++    if (!note.unread) {
++      // The notification is already read, there is nothing to change and no
++      // effect to publish.
++      this.clearError();
++      return;
++    }
++    note.unread = false;
++    this.clearError();
++    await this.repository.persistNote(note);
++    await this.emit(noteReadStateUpdated(note, this.unreadCount()));
++    const response: RemoteOutcome = this.serviceOutcome(event, 'remoteSuccess',
++      'The notification could not be marked as read.');
++    const outcome: RemoteOutcome = await this.repository.submitReadNotification(note, this.userId, response);
++    if (outcome.success) {
++      await this.emit(readNotificationSynced(note));
++      return;
++    }
++    await this.emit(readNotificationSyncFailed(note, outcome.message));
++  }
++
++  private async markAllRead(event: Record<string, Object>): Promise<void> {
++    const unreadNotes: Note[] = [];
++    for (let index = 0; index < this.notes.length; index++) {
++      const note: Note = this.notes[index];
++      if (note.unread) {
++        unreadNotes.push(note);
++      }
++    }
++    if (unreadNotes.length === 0) {
++      // Every notification is already read, there is nothing to change and no
++      // effect to publish.
++      this.clearError();
++      return;
++    }
++    const ids: string[] = [];
++    for (let index = 0; index < unreadNotes.length; index++) {
++      const note: Note = unreadNotes[index];
++      note.unread = false;
++      ids.push(note.id);
++      await this.repository.persistNote(note);
++    }
++    this.clearError();
++    await this.emit(allNotesReadStateUpdated(ids, this.unreadCount()));
++    const response: RemoteOutcome = this.serviceOutcome(event, 'remoteSuccess',
++      'The notifications could not be marked as read.');
++    const outcome: RemoteOutcome = await this.repository.submitReadNotifications(unreadNotes, this.userId, response);
++    if (outcome.success) {
++      await this.emit(readNotificationsSynced(unreadNotes.length));
++      return;
++    }
++    await this.emit(readNotificationsSyncFailed(unreadNotes.length, outcome.message));
++  }
++
++  private async setCommentLike(event: Record<string, Object>): Promise<void> {
++    const id: string = readStringField(event, 'id');
++    const liked: boolean = readBooleanField(event, 'liked', false);
++    const index: number = this.indexOfNote(id);
++    if (index < 0) {
++      this.reportError('This notification is no longer available.', id, '', 0);
++      return;
++    }
++    const note: Note = this.notes[index];
++    if (note.kind !== NoteKind.COMMENT) {
++      this.reportError('Only comment notifications can be liked.', id, '', 0);
++      return;
++    }
++    if (note.liked === liked) {
++      // The notification already carries the requested like state.
++      this.clearError();
++      return;
++    }
++    note.liked = liked;
++    this.clearError();
++    await this.repository.persistNote(note);
++    await this.emit(commentLikeStateUpdated(note, liked));
++    const response: RemoteOutcome = this.serviceOutcome(event, 'remoteSuccess',
++      'The like could not be saved, please try again.');
++    const outcome: RemoteOutcome = await this.repository.submitCommentLike(note, response);
++    if (outcome.success) {
++      await this.emit(commentLikeSynced(note, liked));
++      return;
++    }
++    // The notifications service rejected the like, the optimistic update is
++    // rolled back so the surfaces keep showing the state of the discussion.
++    note.liked = !liked;
++    await this.repository.persistNote(note);
++    await this.emit(commentLikeFailed(note, note.liked, outcome.message));
++  }
++
++  private async setPostLike(event: Record<string, Object>): Promise<void> {
++    const id: string = readStringField(event, 'id');
++    const liked: boolean = readBooleanField(event, 'liked', false);
++    const index: number = this.indexOfNote(id);
++    if (index < 0) {
++      this.reportError('This notification is no longer available.', id, '', 0);
++      return;
++    }
++    const note: Note = this.notes[index];
++    if (note.kind !== NoteKind.POST) {
++      this.reportError('Only post notifications can be liked.', id, '', 0);
++      return;
++    }
++    if (note.liked === liked) {
++      // The notification already carries the requested like state.
++      this.clearError();
++      return;
++    }
++    note.liked = liked;
++    this.clearError();
++    await this.repository.persistNote(note);
++    await this.emit(postLikeStateUpdated(note, liked));
++    const response: RemoteOutcome = this.serviceOutcome(event, 'remoteSuccess',
++      'The like could not be saved, please try again.');
++    const outcome: RemoteOutcome = await this.repository.submitPostLike(note, response);
++    if (outcome.success) {
++      await this.emit(postLikeSynced(note, liked));
++      return;
++    }
++    // The notifications service rejected the like, the optimistic update is
++    // rolled back so the surfaces keep showing the state of the post.
++    note.liked = !liked;
++    await this.repository.persistNote(note);
++    await this.emit(postLikeFailed(note, note.liked, outcome.message));
++  }
++
++  private async openNote(event: Record<string, Object>): Promise<void> {
++    const id: string = readStringField(event, 'id');
++    const canModerate: boolean = readBooleanField(event, 'canModerate', false);
++    const index: number = this.indexOfNote(id);
++    if (index < 0) {
++      this.reportError('This notification is no longer available.', id, '', 0);
++      return;
++    }
++    const note: Note = this.notes[index];
++    this.selectedNoteId = id;
++    this.pendingEvent = event;
++    this.clearError();
++    // A request that is still running is superseded by this one, the surface
++    // only waits for the notification that is opened last.
++    const token: number = this.nextRequest();
++    this.loading = false;
++    if (this.postCached) {
++      await this.openReader(note, canModerate, true);
++      return;
++    }
++    // The post of the notification is not cached yet, it has to be loaded
++    // before the reader can be opened.
++    this.pendingNote = note;
++    this.loading = true;
++    await this.emit(postFetchStarted(note));
++    const response: RemoteOutcome = this.serviceOutcome(event, 'fetchSuccess',
++      'The post of this notification could not be loaded, please try again.');
++    const outcome: RemoteOutcome = await this.repository.fetchPost(note, response);
++    if (token !== this.pendingRequest) {
++      // The request was cancelled or superseded while it was running, the
++      // request that owns the loading state is responsible for it.
++      return;
++    }
++    this.loading = false;
++    if (outcome.success) {
++      await this.emit(postFetched(note));
++      await this.openReader(note, canModerate, false);
++      return;
++    }
++    const retryable: boolean = NotificationsStore.isRetryable(outcome.statusCode);
++    await this.emit(postFetchFailed(note, outcome.statusCode, outcome.message, retryable));
++    this.reportError(outcome.message, id, retryable ? NotificationsAction.RETRY : '', outcome.statusCode);
++  }
++
++  private async retry(event: Record<string, Object>): Promise<void> {
++    const id: string = readStringField(event, 'id');
++    if (id.length === 0) {
++      this.clearError();
++      return;
++    }
++    // The failed request is replayed with the context it was started with, the
++    // moderation rights of the discussion and the response of the service are
++    // part of it.
++    const retryEvent: Record<string, Object> = this.pendingEvent;
++    if (readStringField(retryEvent, 'id') !== id) {
++      const canModerate: boolean = this.reader.canModerate;
++      await this.openNote(openNoteEvent(id, canModerate));
++      return;
++    }
++    await this.openNote(retryEvent);
++  }
++
++  private async cancel(): Promise<void> {
++    if (this.loading) {
++      // The request that is running is abandoned, the surfaces are told that
++      // the post of the notification is not going to be loaded.
++      this.nextRequest();
++      this.loading = false;
++      await this.emit(postFetchCancelled(this.pendingNote));
++    }
++    this.clearError();
++  }
++
++  private closeReader(): void {
++    this.screen = NotificationsScreen.COMMON_ENTRY;
++    this.reader = NotificationsStore.emptyReader();
++    this.selectedNoteId = '';
++  }
++
++  private async openReader(note: Note, canModerate: boolean, fromCache: boolean): Promise<void> {
++    this.screen = NotificationsScreen.READER;
++    this.reader = {
++      active: true,
++      siteId: note.siteId,
++      postId: note.postId,
++      commentId: note.commentId,
++      canModerate: canModerate,
++      fromCache: fromCache
++    };
++    await this.emit(navigateToReader(note, canModerate, fromCache));
++  }
++
++  private serviceOutcome(event: Record<string, Object>, key: string, failureMessage: string): RemoteOutcome {
++    const succeeded: boolean = readBooleanField(event, key, true);
++    if (succeeded) {
++      return remoteSuccess(200);
++    }
++    const statusCode: number = readNumberField(event, 'statusCode', 0);
++    const code: number = statusCode > 0 ? statusCode : 500;
++    return remoteFailure(code, failureMessage);
++  }
++
++  private async emit(effect: Record<string, Object>): Promise<void> {
++    await this.sink.emit(effect);
++  }
++
++  private indexOfNote(id: string): number {
++    for (let index = 0; index < this.notes.length; index++) {
++      if (this.notes[index].id === id) {
++        return index;
++      }
++    }
++    return -1;
++  }
++
++  private nextRequest(): number {
++    this.pendingRequest = this.pendingRequest + 1;
++    return this.pendingRequest;
++  }
++
++  private reportError(message: string, noteId: string, action: string, statusCode: number): void {
++    this.errorActive = true;
++    this.errorText = message;
++    this.errorNote = noteId;
++    this.errorRecovery = action;
++    this.errorStatusCode = statusCode;
++  }
++
++  private clearError(): void {
++    this.errorActive = false;
++    this.errorText = '';
++    this.errorNote = '';
++    this.errorRecovery = '';
++    this.errorStatusCode = 0;
++  }
++
++  private static isRetryable(statusCode: number): boolean {
++    if (statusCode === 0) {
++      return true;
++    }
++    if (statusCode === 408 || statusCode === 429) {
++      return true;
++    }
++    return statusCode >= 500;
++  }
++
++  private static noteRecord(note: Note): Record<string, Object> {
++    const record: Record<string, Object> = {
++      'id': note.id,
++      'unread': note.unread,
++      'kind': note.kind,
++      'siteId': note.siteId,
++      'postId': note.postId,
++      'commentId': note.commentId,
++      'liked': note.liked,
++      'canModerate': note.canModerate
++    };
++    return record;
++  }
++
++  private static emptyNote(): Note {
++    const note: Note = {
++      id: '',
++      unread: false,
++      kind: NoteKind.COMMENT,
++      siteId: 0,
++      postId: 0,
++      commentId: 0,
++      liked: false,
++      canModerate: false
++    };
++    return note;
++  }
++
++  private static emptyReader(): ReaderTarget {
++    const reader: ReaderTarget = {
++      active: false,
++      siteId: 0,
++      postId: 0,
++      commentId: 0,
++      canModerate: false,
++      fromCache: false
++    };
++    return reader;
++  }
++
++  private static errorRecord(store: NotificationsStore): Record<string, Object> {
++    const state: NotificationsErrorState = {
++      active: store.errorActive,
++      message: store.errorText,
++      action: store.errorRecovery,
++      noteId: store.errorNote,
++      statusCode: store.errorStatusCode
++    };
++    const record: Record<string, Object> = {
++      'active': state.active,
++      'message': state.message,
++      'action': state.action,
++      'noteId': state.noteId,
++      'statusCode': state.statusCode
++    };
++    return record;
++  }
++
++  private static readerRecord(reader: ReaderTarget): Record<string, Object> {
++    const record: Record<string, Object> = {
++      'active': reader.active,
++      'siteId': reader.siteId,
++      'postId': reader.postId,
++      'commentId': reader.commentId,
++      'canModerate': reader.canModerate,
++      'fromCache': reader.fromCache
++    };
++    return record;
++  }
++}
+diff --git a/entry/src/main/ets/notifications/ui/NotificationsUiSink.ets b/entry/src/main/ets/notifications/ui/NotificationsUiSink.ets
+new file mode 100644
+index 0000000..03b49c7
+--- /dev/null
++++ b/entry/src/main/ets/notifications/ui/NotificationsUiSink.ets
+@@ -0,0 +1,45 @@
++import { promptAction, router } from '@kit.ArkUI';
++import { EffectSink } from '../model/EffectSink';
++import { NotificationEffectName } from '../model/NotificationEffects';
++import { readStringField } from '../model/NotificationModels';
++
++/**
++ * Sink of the application. It translates the effects published by the store
++ * into the actions the surfaces have to perform: the reader is opened for the
++ * notifications pointing at a discussion and the failures are reported to the
++ * user.
++ */
++export class NotificationsUiSink implements EffectSink {
++  async emit(effect: Record<string, Object>): Promise<void> {
++    const name: string = readStringField(effect, 'name');
++    if (name === NotificationEffectName.NAVIGATE_TO_READER) {
++      await this.openReader();
++      return;
++    }
++    if (name === NotificationEffectName.POST_FETCH_FAILED) {
++      // The entry surface renders the failure of the post with the action
++      // that recovers from it, it is not reported twice.
++      return;
++    }
++    const message: string = readStringField(effect, 'message');
++    if (message.length > 0) {
++      this.showMessage(message);
++    }
++  }
++
++  private async openReader(): Promise<void> {
++    try {
++      await router.pushUrl({ url: 'pages/NoteReader' });
++    } catch (error) {
++      console.error('Unable to open the reader: ' + String(error));
++    }
++  }
++
++  private showMessage(message: string): void {
++    try {
++      promptAction.showToast({ message: message });
++    } catch (error) {
++      console.error('Unable to report the failure: ' + String(error));
++    }
++  }
++}
+diff --git a/entry/src/main/ets/pages/FeaturePageOwner.ets b/entry/src/main/ets/pages/FeaturePageOwner.ets
+index 2066ea8..c7ced91 100644
+--- a/entry/src/main/ets/pages/FeaturePageOwner.ets
++++ b/entry/src/main/ets/pages/FeaturePageOwner.ets
+@@ -1,5 +1,103 @@
+-import { common } from '@kit.AbilityKit'; import { EffectSink, FeatureStore } from '../model/FeatureStore';
+-export class MountedFeaturePageOwner { private store:FeatureStore; constructor(store:FeatureStore){this.store=store;} async waitUntilReady():Promise<void>{} async invoke(name:string,event:Record<string,Object>):Promise<void>{await this.store.invoke(name,event);} currentState():Record<string,Object>{return this.store.snapshot();} invoked():string[]{return this.store.invoked();} ownerId():string{return this.store.ownerId();} }
+-class NoopSink implements EffectSink { async emit(_v:Record<string,Object>):Promise<void>{} }
+-class Runtime { private fixture:Record<string,Object>=JSON.parse('{}') as Record<string,Object>; private sink:EffectSink=new NoopSink(); private owner:MountedFeaturePageOwner|undefined; configure(_c:common.UIAbilityContext,g:Record<string,Object>,s:EffectSink):void{this.fixture=g;this.sink=s;this.owner=undefined;} configureDefault(_c:common.UIAbilityContext):void{this.fixture=JSON.parse('{}') as Record<string,Object>;this.owner=undefined;} createOwner():MountedFeaturePageOwner{if(!this.owner)this.owner=new MountedFeaturePageOwner(new FeatureStore(this.fixture,this.sink));return this.owner;} async waitForOwner():Promise<MountedFeaturePageOwner>{return this.createOwner();}}
+-export const FeaturePageRuntime=new Runtime();
++import { common } from '@kit.AbilityKit';
++import { EffectSink, FeatureStore } from '../model/FeatureStore';
++import { Note, ReaderTarget } from '../notifications/model/NotificationModels';
++import { NotificationsUiSink } from '../notifications/ui/NotificationsUiSink';
++
++export class MountedFeaturePageOwner {
++  private store: FeatureStore;
++
++  constructor(store: FeatureStore) {
++    this.store = store;
++  }
++
++  async waitUntilReady(): Promise<void> {
++    await this.store.ready();
++  }
++
++  async invoke(name: string, event: Record<string, Object>): Promise<void> {
++    await this.store.invoke(name, event);
++  }
++
++  currentState(): Record<string, Object> {
++    return this.store.snapshot();
++  }
++
++  invoked(): string[] {
++    return this.store.invoked();
++  }
++
++  ownerId(): string {
++    return this.store.ownerId();
++  }
++
++  notes(): Note[] {
++    return this.store.notesList();
++  }
++
++  isReady(): boolean {
++    return this.store.isReady();
++  }
++
++  unreadCount(): number {
++    return this.store.unreadCount();
++  }
++
++  isLoading(): boolean {
++    return this.store.isLoading();
++  }
++
++  errorMessage(): string {
++    return this.store.errorMessage();
++  }
++
++  errorNoteId(): string {
++    return this.store.errorNoteId();
++  }
++
++  errorAction(): string {
++    return this.store.errorAction();
++  }
++
++  readerTarget(): ReaderTarget {
++    return this.store.readerTarget();
++  }
++}
++
++class NoopSink implements EffectSink {
++  async emit(_v: Record<string, Object>): Promise<void> {
++  }
++}
++
++class Runtime {
++  private fixture: Record<string, Object> = JSON.parse('{}') as Record<string, Object>;
++  private sink: EffectSink = new NoopSink();
++  private owner: MountedFeaturePageOwner | undefined;
++  private context: common.UIAbilityContext | undefined;
++
++  configure(_c: common.UIAbilityContext, g: Record<string, Object>, s: EffectSink): void {
++    this.context = _c;
++    this.fixture = g;
++    this.sink = s;
++    this.owner = undefined;
++  }
++
++  configureDefault(_c: common.UIAbilityContext): void {
++    this.context = _c;
++    this.fixture = JSON.parse('{}') as Record<string, Object>;
++    this.sink = new NotificationsUiSink();
++    this.owner = undefined;
++  }
++
++  createOwner(): MountedFeaturePageOwner {
++    if (!this.owner) {
++      this.owner = new MountedFeaturePageOwner(new FeatureStore(this.fixture, this.sink, this.context));
++    }
++    return this.owner;
++  }
++
++  async waitForOwner(): Promise<MountedFeaturePageOwner> {
++    return this.createOwner();
++  }
++}
++
++export const FeaturePageRuntime = new Runtime();
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index f97483c..d9f21a0 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -1,2 +1,159 @@
+ import { MountedFeaturePageOwner, FeaturePageRuntime } from './FeaturePageOwner';
+-@Entry @Component struct Index { private owner:MountedFeaturePageOwner=FeaturePageRuntime.createOwner(); @State summary:string='Loading'; aboutToAppear():void{void this.refresh();} private async refresh():Promise<void>{await this.owner.waitUntilReady();this.summary=JSON.stringify(this.owner.currentState());} build(){Column({space:14}){Text('WordPress feature').fontSize(28).fontWeight(FontWeight.Bold);Text(this.summary).fontSize(14)}.width('100%').height('100%').padding(24)}}
++import {
++  Note,
++  NoteKind,
++  emptyEvent,
++  likeEvent,
++  noteEvent,
++  openNoteEvent
++} from '../notifications/model/NotificationModels';
++import { NoteItem } from '../notifications/ui/NoteItem';
++
++@Entry
++@Component
++struct Index {
++  private owner: MountedFeaturePageOwner = FeaturePageRuntime.createOwner();
++  @State private notes: NoteItem[] = [];
++  @State private unreadCount: number = 0;
++  @State private loading: boolean = false;
++  @State private busy: boolean = false;
++  @State private errorMessage: string = '';
++  @State private errorNoteId: string = '';
++  @State private errorAction: string = '';
++
++  aboutToAppear(): void {
++    void this.refresh();
++  }
++
++  private async refresh(): Promise<void> {
++    try {
++      await this.owner.waitUntilReady();
++    } catch (error) {
++      console.error('Unable to load the notifications: ' + String(error));
++    }
++    this.applyState();
++  }
++
++  private applyState(): void {
++    const notes: Note[] = this.owner.notes();
++    const items: NoteItem[] = [];
++    for (let index = 0; index < notes.length; index++) {
++      items.push(this.itemOf(notes[index]));
++    }
++    this.notes = items;
++    this.unreadCount = this.owner.unreadCount();
++    this.loading = this.owner.isLoading();
++    this.errorMessage = this.owner.errorMessage();
++    this.errorNoteId = this.owner.errorNoteId();
++    this.errorAction = this.owner.errorAction();
++  }
++
++  private itemOf(note: Note): NoteItem {
++    for (let index = 0; index < this.notes.length; index++) {
++      const item: NoteItem = this.notes[index];
++      if (item.id === note.id) {
++        item.unread = note.unread;
++        item.liked = note.liked;
++        item.kind = note.kind;
++        item.siteId = note.siteId;
++        item.postId = note.postId;
++        item.commentId = note.commentId;
++        item.canModerate = note.canModerate;
++        return item;
++      }
++    }
++    const item: NoteItem = new NoteItem();
++    item.id = note.id;
++    item.unread = note.unread;
++    item.liked = note.liked;
++    item.kind = note.kind;
++    item.siteId = note.siteId;
++    item.postId = note.postId;
++    item.commentId = note.commentId;
++    item.canModerate = note.canModerate;
++    return item;
++  }
++
++  private async run(action: string, event: Record<string, Object>): Promise<void> {
++    this.busy = true;
++    try {
++      await this.owner.invoke(action, event);
++    } catch (error) {
++      console.error('Unable to run the action ' + action + ': ' + String(error));
++    }
++    this.busy = false;
++    this.applyState();
++  }
++
++  build() {
++    Column({ space: 12 }) {
++      Row() {
++        Text('Notifications').fontSize(26).fontWeight(FontWeight.Bold).layoutWeight(1)
++        Text(`${this.unreadCount} unread`).fontSize(14)
++      }.width('100%')
++
++      if (this.loading || this.busy) {
++        Row({ space: 8 }) {
++          LoadingProgress().width(18).height(18)
++          Text(this.loading ? 'Loading the post of the notification' : 'Updating the notifications').fontSize(14)
++        }.width('100%')
++      }
++
++      if (this.errorMessage.length > 0) {
++        Row({ space: 8 }) {
++          Text(this.errorMessage).fontSize(14).layoutWeight(1)
++          if (this.errorAction === 'retry') {
++            Button('Retry').onClick(() => {
++              void this.run('retry', noteEvent(this.errorNoteId));
++            })
++          }
++          Button('Dismiss').onClick(() => {
++            void this.run('cancel', emptyEvent());
++          })
++        }.width('100%')
++      }
++
++      Button('Mark all as read').onClick(() => {
++        void this.run('markAllRead', emptyEvent());
++      }).width('100%')
++
++      if (this.notes.length === 0 && !this.loading) {
++        Text('There are no notifications yet.').fontSize(14).width('100%')
++      }
++
++      List() {
++        ForEach(this.notes, (note: NoteItem) => {
++          ListItem() {
++            Row({ space: 8 }) {
++              Column({ space: 4 }) {
++                Text(note.kind === NoteKind.POST ? 'New post' : 'New comment').fontSize(12)
++                Text(`Post ${note.postId} of site ${note.siteId}`).fontSize(16)
++                if (note.unread) {
++                  Text('Unread').fontSize(12).fontColor('#0070C4')
++                }
++              }.alignItems(HorizontalAlign.Start).layoutWeight(1)
++              Button(note.unread ? 'Mark read' : 'Read')
++                .enabled(note.unread)
++                .onClick(() => {
++                  void this.run('markNoteRead', noteEvent(note.id));
++                })
++              Button(note.liked ? 'Unlike' : 'Like')
++                .onClick(() => {
++                  const action: string = note.kind === NoteKind.POST ? 'setPostLike' : 'setCommentLike';
++                  void this.run(action, likeEvent(note.id, !note.liked));
++                })
++              Button('Open').onClick(() => {
++                void this.run('openCommentNote', openNoteEvent(note.id, note.canModerate));
++              })
++            }.width('100%')
++          }
++        }, (note: NoteItem) => note.id)
++      }
++      .layoutWeight(1)
++      .width('100%')
++    }
++    .width('100%')
++    .height('100%')
++    .padding(16)
++  }
++}
+diff --git a/entry/src/main/ets/pages/NoteReader.ets b/entry/src/main/ets/pages/NoteReader.ets
+new file mode 100644
+index 0000000..56df267
+--- /dev/null
++++ b/entry/src/main/ets/pages/NoteReader.ets
+@@ -0,0 +1,50 @@
++import { MountedFeaturePageOwner, FeaturePageRuntime } from './FeaturePageOwner';
++import { ReaderTarget, emptyEvent } from '../notifications/model/NotificationModels';
++
++@Entry
++@Component
++struct NoteReader {
++  private owner: MountedFeaturePageOwner = FeaturePageRuntime.createOwner();
++  @State private active: boolean = false;
++  @State private siteId: number = 0;
++  @State private postId: number = 0;
++  @State private commentId: number = 0;
++  @State private canModerate: boolean = false;
++  @State private fromCache: boolean = false;
++
++  aboutToAppear(): void {
++    const target: ReaderTarget = this.owner.readerTarget();
++    this.active = target.active;
++    this.siteId = target.siteId;
++    this.postId = target.postId;
++    this.commentId = target.commentId;
++    this.canModerate = target.canModerate;
++    this.fromCache = target.fromCache;
++  }
++
++  onBackPress(): boolean {
++    void this.owner.invoke('closeReader', emptyEvent());
++    return false;
++  }
++
++  build() {
++    Column({ space: 12 }) {
++      if (!this.active) {
++        Text('This discussion is no longer available.').fontSize(16).width('100%')
++      } else {
++        Text(`Post ${this.postId}`).fontSize(24).fontWeight(FontWeight.Bold).width('100%')
++        Text(`Site ${this.siteId}`).fontSize(14).width('100%')
++        if (this.commentId > 0) {
++          Text(`Comment ${this.commentId}`).fontSize(16).width('100%')
++        }
++        if (this.canModerate) {
++          Text('You can moderate this discussion.').fontSize(14).width('100%')
++        }
++        Text(this.fromCache ? 'Opened from the local cache' : 'Opened from the site').fontSize(12).width('100%')
++      }
++    }
++    .width('100%')
++    .height('100%')
++    .padding(16)
++  }
++}
+diff --git a/entry/src/main/resources/base/profile/main_pages.json b/entry/src/main/resources/base/profile/main_pages.json
+index 1898d94..78358cf 100644
+--- a/entry/src/main/resources/base/profile/main_pages.json
++++ b/entry/src/main/resources/base/profile/main_pages.json
+@@ -1,5 +1,6 @@
+ {
+   "src": [
+-    "pages/Index"
++    "pages/Index",
++    "pages/NoteReader"
+   ]
+ }

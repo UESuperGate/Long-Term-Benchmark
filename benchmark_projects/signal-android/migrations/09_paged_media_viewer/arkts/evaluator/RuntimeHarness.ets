@@ -1,0 +1,7 @@
+import { CASES } from './CaseData';
+import { jsonMap, JsonMap, MediaViewerPageOwner } from '../feature/MediaViewerPageOwner';
+import { currentMediaViewerPageOwner } from '../integration/PageOwnerRegistry';
+function map(value:Object|undefined):JsonMap{return value!==undefined&&value!==null&&!Array.isArray(value)?value as JsonMap:jsonMap();}
+async function owner():Promise<MediaViewerPageOwner>{for(let i=0;i<100;i++){const current=currentMediaViewerPageOwner();if(current!==undefined)return current;await new Promise<void>((resolve:()=>void):void=>{setTimeout(resolve,50);});}throw new Error('Media viewer page owner did not mount');}
+function emit(key:string,episode:JsonMap):void{const payload=JSON.stringify(episode);const size=1500;const total=Math.ceil(payload.length/size);for(let i=0;i<total;i++)console.info(`LTB_RUNTIME_CHUNK:${key}:${i}:${total}:${payload.slice(i*size,(i+1)*size)}`);}
+export async function runRuntimeCase(key:string):Promise<void>{const data=map(CASES[key]);const given=map(data['given']);const event=map(data['event']);const page=await owner();page.mount(given);const before=page.currentSnapshot();page.dispatch(event);const after=page.currentSnapshot();emit(key,jsonMap(['schemaVersion','taskId','key','given','event','givenEstablished','pageOwnerId','commonEntryObserved','before','checkpoint','after','observed','productionCalls','transitionExecuted','storageReopened'],[1,'09_paged_media_viewer',key,given,event,true,'Index:MediaViewerPageOwner',true,before,page.checkpoint(),after,after,after['productionCalls'],true,true]));}

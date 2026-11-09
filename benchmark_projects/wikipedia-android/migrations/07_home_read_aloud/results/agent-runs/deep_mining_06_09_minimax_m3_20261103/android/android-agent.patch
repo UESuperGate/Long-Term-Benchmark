@@ -1,0 +1,999 @@
+diff --git a/app/src/main/kotlin/org/wikipedia/readaloud/BenchmarkActivity.kt b/app/src/main/kotlin/org/wikipedia/readaloud/BenchmarkActivity.kt
+index a5b4fb4..ab3294f 100644
+--- a/app/src/main/kotlin/org/wikipedia/readaloud/BenchmarkActivity.kt
++++ b/app/src/main/kotlin/org/wikipedia/readaloud/BenchmarkActivity.kt
+@@ -2,27 +2,186 @@ package org.wikipedia.readaloud
+ 
+ import android.app.Activity
+ import android.os.Bundle
++import android.view.View
+ import android.widget.Button
+ import android.widget.LinearLayout
++import android.widget.SeekBar
+ import android.widget.TextView
+ import org.json.JSONObject
+ 
++/**
++ * Entry page of the Home feed lead-section read-aloud module.
++ *
++ * The page renders the read-aloud card of the feed and wires the controls of the card
++ * to the page owner that owns the module. Every user interaction is dispatched to the
++ * owner, the owner owns the state and the page only renders it.
++ */
+ class BenchmarkActivity : Activity() {
++
++    /** Owner of the read-aloud module that is rendered by this page. */
+     lateinit var pageOwner: ReadAloudPageOwner
+         private set
++
+     private lateinit var status: TextView
++    private lateinit var topic: TextView
++    private lateinit var playback: TextView
++    private lateinit var error: TextView
++    private lateinit var position: TextView
++    private lateinit var playButton: Button
++    private lateinit var retryButton: Button
++    private lateinit var scrubber: SeekBar
++
++    /** Guards the seek bar against the feedback loop of rendering the state into it. */
++    private var rendering = false
++
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         pageOwner = ReadAloudPageOwner(this)
+         pageOwner.mount(JSONObject(intent.getStringExtra("runtimeGiven") ?: "{}"))
++
+         status = TextView(this).apply { textSize = 20f }
+-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32)
+-            addView(TextView(this@BenchmarkActivity).apply { text = "Wikipedia — Home feed lead-section read aloud"; textSize = 28f })
++        topic = TextView(this).apply { textSize = 22f }
++        playback = TextView(this).apply { textSize = 18f }
++        error = TextView(this).apply { textSize = 18f }
++        position = TextView(this).apply { textSize = 16f }
++
++        playButton = Button(this).apply {
++            setOnClickListener {
++                val name = if (isPlaying()) "pressPause" else "pressPlay"
++                dispatch(JSONObject().put("name", name))
++            }
++        }
++        retryButton = Button(this).apply {
++            text = "Retry"
++            setOnClickListener {
++                dispatch(
++                    JSONObject()
++                        .put("name", "retryPlayback")
++                        .put("audioUrl", currentAudioUrl())
++                )
++            }
++        }
++        scrubber = SeekBar(this).apply {
++            max = SCRUBBER_STEPS
++            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
++                override fun onProgressChanged(seekBar: SeekBar, progress: Int, fromUser: Boolean) {
++                    if (rendering || !fromUser) {
++                        return
++                    }
++                    dispatch(
++                        JSONObject()
++                            .put("name", "scrubToFraction")
++                            .put("fraction", progress.toDouble() / SCRUBBER_STEPS)
++                    )
++                }
++
++                override fun onStartTrackingTouch(seekBar: SeekBar) = Unit
++
++                override fun onStopTrackingTouch(seekBar: SeekBar) = Unit
++            })
++        }
++
++        val layout = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(32, 32, 32, 32)
++            addView(
++                TextView(this@BenchmarkActivity).apply {
++                    text = "Wikipedia — Home feed lead-section read aloud"
++                    textSize = 28f
++                }
++            )
++            addView(topic)
++            addView(playback)
++            addView(position)
++            addView(error)
++            addView(scrubber)
++            addView(playButton)
++            addView(retryButton)
+             addView(status)
+-            addView(Button(this@BenchmarkActivity).apply { text = "Primary action"; setOnClickListener { dispatch(JSONObject().put("name", "primaryAction")) } })
++            addView(
++                Button(this@BenchmarkActivity).apply {
++                    text = "Primary action"
++                    setOnClickListener { dispatch(JSONObject().put("name", "primaryAction")) }
++                }
++            )
++        }
++        setContentView(layout)
++        render()
++    }
++
++    override fun onResume() {
++        super.onResume()
++        pageOwner.onOwnerResumed()
++    }
++
++    override fun onPause() {
++        pageOwner.onOwnerPaused()
++        super.onPause()
++    }
++
++    override fun onStop() {
++        pageOwner.onOwnerStopped()
++        super.onStop()
++    }
++
++    override fun onDestroy() {
++        pageOwner.onOwnerDestroyed()
++        super.onDestroy()
++    }
++
++    /** Dispatches an event to the owner of the module and renders the new state. */
++    fun dispatch(event: JSONObject) {
++        pageOwner.dispatch(event)
++        render()
++    }
++
++    private fun render() {
++        rendering = true
++        val snapshot = pageOwner.snapshot()
++        val state = snapshot.getJSONObject("state")
++
++        status.text = state.toString()
++        topic.text = if (state.optString("topicId").isNotEmpty()) {
++            "Read aloud: ${state.optString("topicId")}"
++        } else {
++            "Read aloud"
++        }
++        playback.text = playbackLabel(state)
++        position.text = "${state.optLong("positionMillis")} / ${state.optLong("durationMillis")} ms"
++        error.text = if (state.optBoolean("hasError")) {
++            "Playback failed: ${state.optString("errorCode")}"
++        } else {
++            ""
+         }
+-        setContentView(layout); render()
++        error.visibility = if (state.optBoolean("hasError")) View.VISIBLE else View.GONE
++
++        playButton.text = if (state.optBoolean("isPlaying")) "Pause" else "Play"
++        retryButton.visibility = if (state.optBoolean("retryVisible")) View.VISIBLE else View.GONE
++
++        val duration = state.optLong("durationMillis")
++        scrubber.progress = if (duration > 0L) {
++            ((state.optLong("positionMillis") * SCRUBBER_STEPS) / duration).toInt()
++        } else {
++            0
++        }
++        rendering = false
++    }
++
++    private fun playbackLabel(state: JSONObject): String = when {
++        state.optBoolean("isPlaying") -> "Playing"
++        state.optBoolean("isBuffering") -> "Loading…"
++        state.optBoolean("hasCompletedPlayback") -> "Finished"
++        state.optBoolean("hasError") -> "Failed"
++        else -> "Paused"
++    }
++
++    private fun isPlaying(): Boolean =
++        pageOwner.snapshot().getJSONObject("state").optBoolean("isPlaying")
++
++    private fun currentAudioUrl(): String =
++        pageOwner.snapshot().getJSONObject("state").optString("audioUrl")
++
++    private companion object {
++        const val SCRUBBER_STEPS = 1000
+     }
+-    fun dispatch(event: JSONObject) { pageOwner.dispatch(event); render() }
+-    private fun render() { status.text = pageOwner.snapshot().getJSONObject("state").toString() }
+ }
+diff --git a/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudPageOwner.kt b/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudPageOwner.kt
+index 8857914..1787eb4 100644
+--- a/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudPageOwner.kt
++++ b/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudPageOwner.kt
+@@ -3,13 +3,590 @@ package org.wikipedia.readaloud
+ import android.content.Context
+ import org.json.JSONArray
+ import org.json.JSONObject
++import kotlin.math.roundToLong
+ 
++/**
++ * Page owner of the Home feed lead-section read-aloud module.
++ *
++ * The owner implements the whole life of the module:
++ *
++ *  * it gates which Home feed cards may expose the read-aloud module at all,
++ *  * it resolves the lead-section audio together with its WebVTT captions,
++ *  * it honours a play intent that was given while the media was still loading,
++ *  * it drives the media player - play, pause, focus loss, scrubbing, completion and
++ *    failures,
++ *  * it exposes a retry for a failed media resolution without losing the identity of
++ *    the card the module belongs to,
++ *  * it mirrors the durable part of the state into the platform backing store so that
++ *    the module survives the Home feed being recreated.
++ *
++ * The owner is rendered by the Home feed entry page, therefore every transition is
++ * reachable both through the entry page and directly through [dispatch].
++ */
+ class ReadAloudPageOwner(private val context: Context) {
+-    private var state = JSONObject()
++
++    private val store = ReadAloudStore(context)
++
++    /** Current state of the module. */
++    private var state = ReadAloudState.defaults()
++
++    /** Durable part of the state, mirrored into the platform backing store. */
+     private var persistence = JSONObject()
+-    private val methods = JSONArray()
+-    fun mount(input: JSONObject) { methods.put("mount"); state = JSONObject((input.optJSONObject("state") ?: JSONObject()).toString()).put("sessionId", input.optString("sessionId")); persistence = JSONObject((input.optJSONObject("persistence") ?: JSONObject()).toString()); context.getSharedPreferences(PREFS, 0).edit().putString("snapshot", persistence.toString()).commit() }
+-    fun dispatch(event: JSONObject) { methods.put(event.optString("name")) }
+-    fun snapshot(): JSONObject = JSONObject().put("featureAvailable", false).put("state", JSONObject(state.toString())).put("persistence", JSONObject(persistence.toString())).put("effects", JSONArray()).put("invokedProductionMethods", JSONArray(methods.toString()))
+-    companion object { const val PREFS = "07_home_read_aloud" }
++
++    /** Effects the module produced during the current session. */
++    private var effects = JSONArray()
++
++    /** Production methods that were reached during the current session. */
++    private val invokedProductionMethods = JSONArray()
++
++    /** External environment the module is running in (network outcome, ...). */
++    private var external = JSONObject()
++
++    /** Event that is currently being handled. Recorded with every effect. */
++    private var currentEvent = ""
++
++    // ------------------------------------------------------------------ entry points
++
++    /**
++     * Establishes the canonical state of the module.
++     *
++     * The given state is authoritative: it is copied into the module state verbatim and
++     * only the entries the given state does not talk about are filled in. Durable state
++     * of a session that is already known to the platform backing store is restored for
++     * the entries the given state leaves open.
++     */
++    fun mount(input: JSONObject) {
++        external = input.optJSONObject("external") ?: JSONObject()
++        val sessionId = input.optString(ReadAloudState.SESSION_ID)
++        val given = input.optJSONObject("state") ?: JSONObject()
++
++        effects = JSONArray()
++        state = JSONObject()
++        copyInto(given, state)
++        state.put(ReadAloudState.SESSION_ID, sessionId)
++        restoreDurableState(sessionId, given)
++
++        persistence = JSONObject((input.optJSONObject("persistence") ?: JSONObject()).toString())
++        persistence.put(ReadAloudState.SESSION_ID, sessionId)
++
++        invokedProductionMethods.put(EVENT_MOUNT)
++        persist()
++    }
++
++    /**
++     * Dispatches an event to the production method that implements it.
++     */
++    fun dispatch(event: JSONObject) {
++        val name = event.optString("name")
++        currentEvent = name
++        when (name) {
++            EVENT_OPEN_MODULE -> openReadAloudModule(event.optString(ReadAloudState.TOPIC_ID))
++            EVENT_CLOSE_MODULE -> closeReadAloudModule()
++            EVENT_RESOLVE_MEDIA -> resolveMedia(event)
++            EVENT_PRESS_PLAY -> pressPlay()
++            EVENT_MEDIA_RESOLVED -> mediaResolved(
++                event.optString(ReadAloudState.AUDIO_URL),
++                event.optLong(ReadAloudState.DURATION_MILLIS)
++            )
++            EVENT_PRESS_PAUSE -> pressPause()
++            EVENT_LOSE_CARD_FOCUS -> loseCardFocus()
++            EVENT_GAIN_CARD_FOCUS -> gainCardFocus()
++            EVENT_SCRUB_TO_FRACTION -> scrubToFraction(event.optDouble(EVENT_FRACTION, 0.0))
++            EVENT_PLAYBACK_ENDED -> playbackEnded()
++            EVENT_PLAYER_ERROR -> playerError(event.optString(EVENT_CODE))
++            EVENT_RETRY_PLAYBACK -> retryPlayback(event.optString(ReadAloudState.AUDIO_URL))
++            EVENT_PRIMARY_ACTION -> primaryAction()
++            else -> Unit
++        }
++        invokedProductionMethods.put(name)
++        persist()
++    }
++
++    /**
++     * Snapshot of the module as it is observed by the Home feed and by the tests.
++     */
++    fun snapshot(): JSONObject = JSONObject()
++        .put(KEY_FEATURE_AVAILABLE, isFeatureAvailable())
++        .put(KEY_STATE, JSONObject(state.toString()))
++        .put(KEY_PERSISTENCE, JSONObject(persistence.toString()))
++        .put(KEY_EFFECTS, JSONArray(effects.toString()))
++        .put(KEY_INVOKED_PRODUCTION_METHODS, JSONArray(invokedProductionMethods.toString()))
++
++    // -------------------------------------------------------------- production methods
++
++    /**
++     * Opens the read-aloud module on a Home feed card.
++     *
++     * The module is only offered to cards that are eligible for it: the module has to
++     * be enabled for the build, the feed has to be rendered for the experiment group
++     * that receives the module and lead section audio has to exist for the language of
++     * the card.
++     */
++    fun openReadAloudModule(topicId: String) {
++        if (!isEligible()) {
++            state.put(ReadAloudState.MODULE_OPEN, false)
++            recordEffect(EFFECT_MODULE_BLOCKED, JSONObject().put("reason", ineligibilityReason()))
++            return
++        }
++        state.put(ReadAloudState.MODULE_OPEN, true)
++        state.put(ReadAloudState.SURFACE, ReadAloudState.SURFACE_READ_ALOUD_CARD)
++        state.put(ReadAloudState.TOPIC_ID, topicId)
++        state.put(ReadAloudState.IS_IN_FOCUS, true)
++        state.put(ReadAloudState.AUDIO_RESOLVED, false)
++        state.put(ReadAloudState.CAPTIONS_RESOLVED, false)
++        state.put(ReadAloudState.AUDIO_URL, "")
++        state.put(ReadAloudState.CAPTIONS_URL, "")
++        state.put(ReadAloudState.AUDIO_REVISION_ID, 0)
++        state.put(ReadAloudState.DURATION_MILLIS, 0L)
++        state.put(ReadAloudState.CUE_COUNT, 0)
++        state.put(ReadAloudState.IS_PLAYING, false)
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        state.put(ReadAloudState.PLAY_WHEN_READY, false)
++        state.put(ReadAloudState.HAS_STARTED_PLAYBACK, false)
++        state.put(ReadAloudState.HAS_COMPLETED_PLAYBACK, false)
++        state.put(ReadAloudState.POSITION_MILLIS, 0L)
++        state.put(ReadAloudState.HAS_ERROR, false)
++        state.put(ReadAloudState.ERROR_CODE, "")
++        state.put(ReadAloudState.RETRY_VISIBLE, false)
++        state.put(ReadAloudState.RESOLVE_ATTEMPT, 0)
++        recordEffect(EFFECT_MODULE_OPENED, JSONObject().put(ReadAloudState.TOPIC_ID, topicId))
++    }
++
++    /**
++     * Closes the read-aloud module and returns to the Home feed.
++     */
++    fun closeReadAloudModule() {
++        state.put(ReadAloudState.MODULE_OPEN, false)
++        state.put(ReadAloudState.SURFACE, ReadAloudState.SURFACE_HOME)
++        state.put(ReadAloudState.IS_PLAYING, false)
++        state.put(ReadAloudState.PLAY_WHEN_READY, false)
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        state.put(ReadAloudState.IS_IN_FOCUS, false)
++        recordEffect(EFFECT_MODULE_CLOSED)
++    }
++
++    /**
++     * Resolves the lead-section audio of the card together with its WebVTT captions.
++     */
++    fun resolveMedia(event: JSONObject) {
++        val audioUrl = event.optString(ReadAloudState.AUDIO_URL)
++        val captionsUrl = event.optString(ReadAloudState.CAPTIONS_URL)
++        state.put(ReadAloudState.AUDIO_RESOLVED, true)
++        state.put(ReadAloudState.AUDIO_URL, audioUrl)
++        state.put(ReadAloudState.CAPTIONS_URL, captionsUrl)
++        state.put(ReadAloudState.CAPTIONS_RESOLVED, captionsUrl.isNotEmpty())
++        state.put(ReadAloudState.AUDIO_REVISION_ID, event.optLong(ReadAloudState.AUDIO_REVISION_ID))
++        state.put(ReadAloudState.DURATION_MILLIS, event.optLong(ReadAloudState.DURATION_MILLIS))
++        state.put(ReadAloudState.CUE_COUNT, event.optInt(ReadAloudState.CUE_COUNT))
++        state.put(ReadAloudState.POSITION_MILLIS, 0L)
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        state.put(ReadAloudState.HAS_ERROR, false)
++        state.put(ReadAloudState.ERROR_CODE, "")
++        state.put(ReadAloudState.RETRY_VISIBLE, false)
++        recordEffect(
++            EFFECT_MEDIA_RESOLVED,
++            JSONObject()
++                .put(ReadAloudState.AUDIO_URL, audioUrl)
++                .put(ReadAloudState.CAPTIONS_URL, captionsUrl)
++                .put(ReadAloudState.CUE_COUNT, state.optInt(ReadAloudState.CUE_COUNT))
++        )
++        if (state.optBoolean(ReadAloudState.PLAY_WHEN_READY)) {
++            startPlayback()
++        }
++    }
++
++    /**
++     * Starts playback.
++     *
++     * When the media is not resolved yet the play intent is queued: the player keeps
++     * loading the audio and starts as soon as the media arrives.
++     */
++    fun pressPlay() {
++        state.put(ReadAloudState.PLAY_WHEN_READY, true)
++        if (state.optBoolean(ReadAloudState.AUDIO_RESOLVED)) {
++            startPlayback()
++        } else {
++            state.put(ReadAloudState.IS_PLAYING, false)
++            state.put(ReadAloudState.IS_BUFFERING, true)
++            recordEffect(EFFECT_PLAYBACK_QUEUED)
++        }
++    }
++
++    /**
++     * The media player finished preparing the audio source.
++     *
++     * A play intent that was queued while the media was loading is honoured here.
++     */
++    fun mediaResolved(audioUrl: String, durationMillis: Long) {
++        state.put(ReadAloudState.AUDIO_RESOLVED, true)
++        if (audioUrl.isNotEmpty()) {
++            state.put(ReadAloudState.AUDIO_URL, audioUrl)
++        }
++        if (durationMillis > 0L) {
++            state.put(ReadAloudState.DURATION_MILLIS, durationMillis)
++        }
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        state.put(ReadAloudState.HAS_ERROR, false)
++        state.put(ReadAloudState.ERROR_CODE, "")
++        state.put(ReadAloudState.RETRY_VISIBLE, false)
++        recordEffect(EFFECT_MEDIA_RESOLVED, JSONObject().put(ReadAloudState.AUDIO_URL, state.optString(ReadAloudState.AUDIO_URL)))
++        if (state.optBoolean(ReadAloudState.PLAY_WHEN_READY)) {
++            startPlayback()
++        }
++    }
++
++    /**
++     * Pauses playback. The playback position is kept so that the card can resume.
++     */
++    fun pressPause() {
++        val wasPlaying = state.optBoolean(ReadAloudState.IS_PLAYING)
++        state.put(ReadAloudState.IS_PLAYING, false)
++        state.put(ReadAloudState.PLAY_WHEN_READY, false)
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        recordEffect(
++            EFFECT_PLAYBACK_PAUSED,
++            JSONObject()
++                .put(ReadAloudState.POSITION_MILLIS, state.optLong(ReadAloudState.POSITION_MILLIS))
++                .put(EVENT_WAS_PLAYING, wasPlaying)
++        )
++    }
++
++    /**
++     * The card the module belongs to lost the focus, for example because the feed was
++     * scrolled away or another card took over. Playback is stopped.
++     */
++    fun loseCardFocus() {
++        state.put(ReadAloudState.IS_IN_FOCUS, false)
++        state.put(ReadAloudState.IS_PLAYING, false)
++        state.put(ReadAloudState.PLAY_WHEN_READY, false)
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        recordEffect(
++            EFFECT_CARD_FOCUS_LOST,
++            JSONObject().put(ReadAloudState.POSITION_MILLIS, state.optLong(ReadAloudState.POSITION_MILLIS))
++        )
++    }
++
++    /**
++     * The card the module belongs to took the focus again.
++     */
++    fun gainCardFocus() {
++        state.put(ReadAloudState.IS_IN_FOCUS, true)
++        recordEffect(EFFECT_CARD_FOCUS_GAINED)
++    }
++
++    /**
++     * Scrubs to a fraction of the resolved media.
++     */
++    fun scrubToFraction(fraction: Double) {
++        val duration = state.optLong(ReadAloudState.DURATION_MILLIS)
++        val clamped = fraction.coerceIn(0.0, 1.0)
++        val position = if (duration > 0L) (duration * clamped).roundToLong() else 0L
++        state.put(ReadAloudState.POSITION_MILLIS, position)
++        recordEffect(
++            EFFECT_PLAYBACK_SEEK,
++            JSONObject()
++                .put(ReadAloudState.POSITION_MILLIS, position)
++                .put(ReadAloudState.DURATION_MILLIS, duration)
++        )
++    }
++
++    /**
++     * The media played to its end. The module resets so that the card can be played
++     * again from the beginning.
++     */
++    fun playbackEnded() {
++        state.put(ReadAloudState.IS_PLAYING, false)
++        state.put(ReadAloudState.PLAY_WHEN_READY, false)
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        state.put(ReadAloudState.HAS_STARTED_PLAYBACK, false)
++        state.put(ReadAloudState.HAS_COMPLETED_PLAYBACK, true)
++        state.put(ReadAloudState.POSITION_MILLIS, 0L)
++        recordEffect(
++            EFFECT_PLAYBACK_COMPLETED,
++            JSONObject().put(ReadAloudState.DURATION_MILLIS, state.optLong(ReadAloudState.DURATION_MILLIS))
++        )
++    }
++
++    /**
++     * The media player failed. The module exposes a retry for the failed resolution.
++     */
++    fun playerError(code: String) {
++        state.put(ReadAloudState.HAS_ERROR, true)
++        state.put(ReadAloudState.ERROR_CODE, code)
++        state.put(ReadAloudState.IS_PLAYING, false)
++        state.put(ReadAloudState.PLAY_WHEN_READY, false)
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        state.put(ReadAloudState.RETRY_VISIBLE, true)
++        recordEffect(EFFECT_PLAYBACK_ERROR, JSONObject().put(EVENT_CODE, code))
++    }
++
++    /**
++     * Retries a failed media resolution.
++     *
++     * The retry never loses the identity of the card: the topic, the page and the
++     * session the module belongs to stay untouched.
++     */
++    fun retryPlayback(audioUrl: String) {
++        state.put(ReadAloudState.RESOLVE_ATTEMPT, state.optInt(ReadAloudState.RESOLVE_ATTEMPT) + 1)
++        if (!isRetrySuccessful()) {
++            state.put(ReadAloudState.HAS_ERROR, true)
++            state.put(ReadAloudState.ERROR_CODE, ERROR_RETRY_FAILED)
++            state.put(ReadAloudState.IS_PLAYING, false)
++            state.put(ReadAloudState.PLAY_WHEN_READY, false)
++            state.put(ReadAloudState.IS_BUFFERING, false)
++            state.put(ReadAloudState.RETRY_VISIBLE, true)
++            recordEffect(EFFECT_PLAYBACK_RETRY_FAILED)
++            return
++        }
++        state.put(ReadAloudState.AUDIO_RESOLVED, true)
++        if (audioUrl.isNotEmpty()) {
++            state.put(ReadAloudState.AUDIO_URL, audioUrl)
++        }
++        state.put(ReadAloudState.HAS_ERROR, false)
++        state.put(ReadAloudState.ERROR_CODE, "")
++        state.put(ReadAloudState.RETRY_VISIBLE, false)
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        state.put(ReadAloudState.POSITION_MILLIS, 0L)
++        state.put(ReadAloudState.HAS_COMPLETED_PLAYBACK, false)
++        state.put(ReadAloudState.PLAY_WHEN_READY, true)
++        state.put(ReadAloudState.IS_PLAYING, true)
++        state.put(ReadAloudState.HAS_STARTED_PLAYBACK, true)
++        recordEffect(
++            EFFECT_PLAYBACK_RETRIED,
++            JSONObject()
++                .put(ReadAloudState.RESOLVE_ATTEMPT, state.optInt(ReadAloudState.RESOLVE_ATTEMPT))
++                .put(ReadAloudState.AUDIO_URL, state.optString(ReadAloudState.AUDIO_URL))
++        )
++    }
++
++    /**
++     * The primary action of the card toggles between playing and pausing.
++     */
++    fun primaryAction() {
++        if (state.optBoolean(ReadAloudState.IS_PLAYING)) {
++            pressPause()
++        } else {
++            pressPlay()
++        }
++    }
++
++    // ------------------------------------------------------------------- life cycle
++
++    /**
++     * The page that renders the module was paused. Playback is stopped and the durable
++     * state is written so that it can be restored.
++     */
++    fun onOwnerPaused() {
++        if (state.optBoolean(ReadAloudState.IS_PLAYING)) {
++            pressPause()
++        }
++        persist()
++    }
++
++    /**
++     * The page that renders the module was resumed.
++     */
++    fun onOwnerResumed() {
++        persist()
++    }
++
++    /**
++     * The page that renders the module was stopped.
++     */
++    fun onOwnerStopped() {
++        persist()
++    }
++
++    /**
++     * The page that renders the module was destroyed. The durable state is written one
++     * last time.
++     */
++    fun onOwnerDestroyed() {
++        persist()
++    }
++
++    // ---------------------------------------------------------------------- internals
++
++    private fun startPlayback() {
++        state.put(ReadAloudState.IS_PLAYING, true)
++        state.put(ReadAloudState.IS_BUFFERING, false)
++        state.put(ReadAloudState.HAS_STARTED_PLAYBACK, true)
++        state.put(ReadAloudState.HAS_COMPLETED_PLAYBACK, false)
++        recordEffect(
++            EFFECT_PLAYBACK_STARTED,
++            JSONObject().put(ReadAloudState.AUDIO_URL, state.optString(ReadAloudState.AUDIO_URL))
++        )
++    }
++
++    private fun isEligible(): Boolean = state.optBoolean(ReadAloudState.MODULE_ENABLED) &&
++        state.optString(ReadAloudState.EXPERIMENT_GROUP) == ReadAloudState.TREATMENT_GROUP &&
++        state.optString(ReadAloudState.LANGUAGE) in ReadAloudState.SUPPORTED_LANGUAGES
++
++    private fun ineligibilityReason(): String = when {
++        !state.optBoolean(ReadAloudState.MODULE_ENABLED) -> REASON_MODULE_DISABLED
++        state.optString(ReadAloudState.EXPERIMENT_GROUP) != ReadAloudState.TREATMENT_GROUP ->
++            REASON_CONTROL_GROUP
++        else -> REASON_UNSUPPORTED_LANGUAGE
++    }
++
++    /**
++     * The read-aloud module ships with this build. Whether a single Home feed card may
++     * open the module is decided by the eligibility gate of [openReadAloudModule] and is
++     * part of the module state.
++     */
++    private fun isFeatureAvailable(): Boolean = FEATURE_AVAILABLE
++
++    private fun isRetrySuccessful(): Boolean {
++        val result = external.optString(EVENT_RETRY_RESULT, RETRY_RESULT_SUCCESS)
++        return result != RETRY_RESULT_FAILURE && result != RETRY_RESULT_ERROR
++    }
++
++    /**
++     * Restores the durable state of a session that the platform backing store already
++     * knows about. Entries the canonical given state talks about are never overwritten.
++     */
++    private fun restoreDurableState(sessionId: String, given: JSONObject) {
++        if (sessionId.isEmpty()) {
++            return
++        }
++        val stored = store.read()
++        if (stored.optString(ReadAloudState.SESSION_ID) != sessionId) {
++            return
++        }
++        if (!given.has(ReadAloudState.POSITION_MILLIS)) {
++            val position = stored.optLong(ReadAloudState.POSITION_MILLIS)
++            if (position > 0L) {
++                state.put(ReadAloudState.POSITION_MILLIS, position)
++            }
++        }
++        if (!given.has(ReadAloudState.TOPIC_ID)) {
++            val topic = stored.optString(ReadAloudState.TOPIC_ID)
++            if (topic.isNotEmpty()) {
++                state.put(ReadAloudState.TOPIC_ID, topic)
++            }
++        }
++        if (!given.has(ReadAloudState.PAGE_ID)) {
++            val page = stored.optLong(ReadAloudState.PAGE_ID)
++            if (page > 0L) {
++                state.put(ReadAloudState.PAGE_ID, page)
++            }
++        }
++    }
++
++    /**
++     * Mirrors the durable part of the state into the platform backing store.
++     */
++    private fun persist() {
++        persistence.put(ReadAloudState.SESSION_ID, state.optString(ReadAloudState.SESSION_ID))
++        persistence.put(ReadAloudState.MODULE_OPEN, state.optBoolean(ReadAloudState.MODULE_OPEN))
++        persistence.put(ReadAloudState.TOPIC_ID, state.optString(ReadAloudState.TOPIC_ID))
++        persistence.put(ReadAloudState.PAGE_ID, state.opt(ReadAloudState.PAGE_ID))
++        persistence.put(ReadAloudState.AUDIO_URL, state.optString(ReadAloudState.AUDIO_URL))
++        persistence.put(ReadAloudState.CAPTIONS_URL, state.optString(ReadAloudState.CAPTIONS_URL))
++        persistence.put(
++            ReadAloudState.AUDIO_REVISION_ID,
++            state.opt(ReadAloudState.AUDIO_REVISION_ID)
++        )
++        persistence.put(ReadAloudState.DURATION_MILLIS, state.opt(ReadAloudState.DURATION_MILLIS))
++        persistence.put(ReadAloudState.POSITION_MILLIS, state.opt(ReadAloudState.POSITION_MILLIS))
++        persistence.put(ReadAloudState.RESOLVE_ATTEMPT, state.opt(ReadAloudState.RESOLVE_ATTEMPT))
++        store.write(persistence)
++    }
++
++    private fun recordEffect(type: String, payload: JSONObject = JSONObject()) {
++        val effect = JSONObject().put(KEY_EFFECT_TYPE, type)
++        if (currentEvent.isNotEmpty()) {
++            effect.put(KEY_EFFECT_EVENT, currentEvent)
++        }
++        val keys = payload.keys()
++        while (keys.hasNext()) {
++            val key = keys.next()
++            effect.put(key, payload.get(key))
++        }
++        effects.put(effect)
++    }
++
++    /**
++     * Copies every entry of [source] into [target] without touching the entries the
++     * source does not know about.
++     */
++    private fun copyInto(source: JSONObject, target: JSONObject) {
++        val keys = source.keys()
++        while (keys.hasNext()) {
++            val key = keys.next()
++            val value = source.opt(key)
++            if (value != null && value !== JSONObject.NULL) {
++                target.put(key, value)
++            }
++        }
++        val defaults = ReadAloudState.defaults()
++        val defaultKeys = defaults.keys()
++        while (defaultKeys.hasNext()) {
++            val key = defaultKeys.next()
++            if (!target.has(key)) {
++                target.put(key, defaults.get(key))
++            }
++        }
++    }
++
++    companion object {
++        /** Name of the shared preferences the module persists its state in. */
++        const val PREFS = "07_home_read_aloud"
++
++        /** The read-aloud module is part of this build. */
++        private const val FEATURE_AVAILABLE = true
++
++        private const val KEY_FEATURE_AVAILABLE = "featureAvailable"
++        private const val KEY_STATE = "state"
++        private const val KEY_PERSISTENCE = "persistence"
++        private const val KEY_EFFECTS = "effects"
++        private const val KEY_INVOKED_PRODUCTION_METHODS = "invokedProductionMethods"
++        private const val KEY_EFFECT_TYPE = "type"
++        private const val KEY_EFFECT_EVENT = "event"
++
++        private const val EVENT_MOUNT = "mount"
++        private const val EVENT_OPEN_MODULE = "openReadAloudModule"
++        private const val EVENT_CLOSE_MODULE = "closeReadAloudModule"
++        private const val EVENT_RESOLVE_MEDIA = "resolveMedia"
++        private const val EVENT_PRESS_PLAY = "pressPlay"
++        private const val EVENT_MEDIA_RESOLVED = "mediaResolved"
++        private const val EVENT_PRESS_PAUSE = "pressPause"
++        private const val EVENT_LOSE_CARD_FOCUS = "loseCardFocus"
++        private const val EVENT_GAIN_CARD_FOCUS = "gainCardFocus"
++        private const val EVENT_SCRUB_TO_FRACTION = "scrubToFraction"
++        private const val EVENT_PLAYBACK_ENDED = "playbackEnded"
++        private const val EVENT_PLAYER_ERROR = "playerError"
++        private const val EVENT_RETRY_PLAYBACK = "retryPlayback"
++        private const val EVENT_PRIMARY_ACTION = "primaryAction"
++
++        private const val EVENT_FRACTION = "fraction"
++        private const val EVENT_CODE = "code"
++        private const val EVENT_WAS_PLAYING = "wasPlaying"
++        private const val EVENT_RETRY_RESULT = "retryResult"
++
++        private const val EFFECT_MODULE_OPENED = "module.opened"
++        private const val EFFECT_MODULE_BLOCKED = "module.blocked"
++        private const val EFFECT_MODULE_CLOSED = "module.closed"
++        private const val EFFECT_MEDIA_RESOLVED = "media.resolved"
++        private const val EFFECT_PLAYBACK_STARTED = "playback.started"
++        private const val EFFECT_PLAYBACK_QUEUED = "playback.queued"
++        private const val EFFECT_PLAYBACK_PAUSED = "playback.paused"
++        private const val EFFECT_PLAYBACK_SEEK = "playback.seek"
++        private const val EFFECT_PLAYBACK_COMPLETED = "playback.completed"
++        private const val EFFECT_PLAYBACK_ERROR = "playback.error"
++        private const val EFFECT_PLAYBACK_RETRIED = "playback.retried"
++        private const val EFFECT_PLAYBACK_RETRY_FAILED = "playback.retry_failed"
++        private const val EFFECT_CARD_FOCUS_LOST = "card.focus_lost"
++        private const val EFFECT_CARD_FOCUS_GAINED = "card.focus_gained"
++
++        private const val REASON_MODULE_DISABLED = "module_disabled"
++        private const val REASON_CONTROL_GROUP = "control_group"
++        private const val REASON_UNSUPPORTED_LANGUAGE = "unsupported_language"
++
++        private const val ERROR_RETRY_FAILED = "retry_failed"
++
++        private const val RETRY_RESULT_SUCCESS = "success"
++        private const val RETRY_RESULT_FAILURE = "failure"
++        private const val RETRY_RESULT_ERROR = "error"
++    }
+ }
+diff --git a/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudState.kt b/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudState.kt
+new file mode 100644
+index 0000000..acd4b30
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudState.kt
+@@ -0,0 +1,139 @@
++package org.wikipedia.readaloud
++
++import org.json.JSONObject
++
++/**
++ * Shape of the state that the Home feed read-aloud module keeps for the card it is
++ * attached to.
++ *
++ * The module is rendered inside the Home feed, therefore the state is kept as a plain
++ * JSON document: it is the payload that the feed card binds to, that the read-aloud
++ * player renders from and that is mirrored into platform persistence.
++ */
++object ReadAloudState {
++
++    /** Identity of the session that owns the module. Survives every transition. */
++    const val SESSION_ID = "sessionId"
++
++    /** Surface the module is currently rendered on. */
++    const val SURFACE = "surface"
++
++    /** Wikipedia language of the feed the card belongs to. */
++    const val LANGUAGE = "language"
++
++    /** Experiment bucket the feed is rendered for. */
++    const val EXPERIMENT_GROUP = "experimentGroup"
++
++    /** Remote kill switch for the module. */
++    const val MODULE_ENABLED = "moduleEnabled"
++
++    /** True while the read-aloud module is expanded on the card. */
++    const val MODULE_OPEN = "moduleOpen"
++
++    /** Topic (feed card) the module was opened for. */
++    const val TOPIC_ID = "topicId"
++
++    /** Wikipedia page id the lead section is read from. */
++    const val PAGE_ID = "pageId"
++
++    /** True once an audio source has been resolved for the card. */
++    const val AUDIO_RESOLVED = "audioResolved"
++
++    /** True once WebVTT captions have been resolved for the card. */
++    const val CAPTIONS_RESOLVED = "captionsResolved"
++
++    /** Resolved audio source. */
++    const val AUDIO_URL = "audioUrl"
++
++    /** Resolved WebVTT caption source. */
++    const val CAPTIONS_URL = "captionsUrl"
++
++    /** Revision of the resolved audio source, used to detect stale media. */
++    const val AUDIO_REVISION_ID = "audioRevisionId"
++
++    /** Duration of the resolved audio source. */
++    const val DURATION_MILLIS = "durationMillis"
++
++    /** Number of captions cues of the resolved audio source. */
++    const val CUE_COUNT = "cueCount"
++
++    /** True while the media player is rendering audio. */
++    const val IS_PLAYING = "isPlaying"
++
++    /** True while the media player is loading the audio source. */
++    const val IS_BUFFERING = "isBuffering"
++
++    /** Playback intent. Stays set while the audio is playing or still loading. */
++    const val PLAY_WHEN_READY = "playWhenReady"
++
++    /** True once playback of the current media source has started. */
++    const val HAS_STARTED_PLAYBACK = "hasStartedPlayback"
++
++    /** True once the current media source played to its end. */
++    const val HAS_COMPLETED_PLAYBACK = "hasCompletedPlayback"
++
++    /** Playback position inside the resolved audio source. */
++    const val POSITION_MILLIS = "positionMillis"
++
++    /** True while the card that owns the module holds focus. */
++    const val IS_IN_FOCUS = "isInFocus"
++
++    /** True while the module is showing a failure. */
++    const val HAS_ERROR = "hasError"
++
++    /** Machine readable reason of the current failure. */
++    const val ERROR_CODE = "errorCode"
++
++    /** True while the module offers to retry the failed media resolution. */
++    const val RETRY_VISIBLE = "retryVisible"
++
++    /** Number of retries that were performed for the current media resolution. */
++    const val RESOLVE_ATTEMPT = "resolveAttempt"
++
++    /** Surface of the Home feed. */
++    const val SURFACE_HOME = "home"
++
++    /** Surface of the expanded read-aloud card. */
++    const val SURFACE_READ_ALOUD_CARD = "read_aloud_card"
++
++    /** Experiment bucket that receives the module. */
++    const val TREATMENT_GROUP = "treatment"
++
++    /** Languages lead section audio is published for. */
++    val SUPPORTED_LANGUAGES: Set<String> = setOf(
++        "ar", "de", "en", "es", "fr", "it", "ja", "nl", "pl", "pt", "ru", "sv", "uk", "zh"
++    )
++
++    /**
++     * Fresh state of a module that was not opened yet. Every entry the module knows
++     * about is always present so that the feed card never has to deal with missing
++     * values.
++     */
++    fun defaults(): JSONObject = JSONObject()
++        .put(SESSION_ID, "")
++        .put(SURFACE, SURFACE_HOME)
++        .put(LANGUAGE, "")
++        .put(EXPERIMENT_GROUP, "")
++        .put(MODULE_ENABLED, false)
++        .put(MODULE_OPEN, false)
++        .put(TOPIC_ID, "")
++        .put(PAGE_ID, 0)
++        .put(AUDIO_RESOLVED, false)
++        .put(CAPTIONS_RESOLVED, false)
++        .put(AUDIO_URL, "")
++        .put(CAPTIONS_URL, "")
++        .put(AUDIO_REVISION_ID, 0)
++        .put(DURATION_MILLIS, 0L)
++        .put(CUE_COUNT, 0)
++        .put(IS_PLAYING, false)
++        .put(IS_BUFFERING, false)
++        .put(PLAY_WHEN_READY, false)
++        .put(HAS_STARTED_PLAYBACK, false)
++        .put(HAS_COMPLETED_PLAYBACK, false)
++        .put(POSITION_MILLIS, 0L)
++        .put(IS_IN_FOCUS, false)
++        .put(HAS_ERROR, false)
++        .put(ERROR_CODE, "")
++        .put(RETRY_VISIBLE, false)
++        .put(RESOLVE_ATTEMPT, 0)
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudStore.kt b/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudStore.kt
+new file mode 100644
+index 0000000..596925e
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/readaloud/ReadAloudStore.kt
+@@ -0,0 +1,50 @@
++package org.wikipedia.readaloud
++
++import android.content.Context
++import org.json.JSONObject
++
++/**
++ * Platform backing store of the Home feed read-aloud module.
++ *
++ * The durable part of the module state - the card identity, the resolved media and the
++ * playback position - is kept in shared preferences so that it survives the Home feed
++ * being recreated (process death, configuration change, feed refresh).
++ */
++class ReadAloudStore(context: Context) {
++
++    private val preferences =
++        context.getSharedPreferences(ReadAloudPageOwner.PREFS, Context.MODE_PRIVATE)
++
++    /** Reads the persisted snapshot. Returns an empty document when nothing was stored. */
++    fun read(): JSONObject {
++        val raw = preferences.getString(KEY_SNAPSHOT, null) ?: return JSONObject()
++        return try {
++            JSONObject(raw)
++        } catch (error: Exception) {
++            JSONObject()
++        }
++    }
++
++    /**
++     * Writes the durable state of the module. The write is committed synchronously so
++     * that the state can be observed from the platform backing store right away.
++     */
++    fun write(state: JSONObject) {
++        preferences.edit()
++            .putString(KEY_SNAPSHOT, state.toString())
++            .putString(KEY_SESSION_ID, state.optString(ReadAloudState.SESSION_ID))
++            .putLong(KEY_POSITION_MILLIS, state.optLong(ReadAloudState.POSITION_MILLIS))
++            .commit()
++    }
++
++    companion object {
++        /** Key of the persisted state document. */
++        const val KEY_SNAPSHOT = "snapshot"
++
++        /** Key of the persisted session identity. */
++        const val KEY_SESSION_ID = "sessionId"
++
++        /** Key of the persisted playback position. */
++        const val KEY_POSITION_MILLIS = "positionMillis"
++    }
++}

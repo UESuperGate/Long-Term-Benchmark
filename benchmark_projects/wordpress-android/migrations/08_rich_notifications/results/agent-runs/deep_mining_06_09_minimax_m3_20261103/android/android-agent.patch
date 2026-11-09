@@ -1,0 +1,1451 @@
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/FeatureActivity.java b/src/main/java/org/wordpress/benchmark/wpnt/base/FeatureActivity.java
+index 09167bc..9ce8a45 100644
+--- a/src/main/java/org/wordpress/benchmark/wpnt/base/FeatureActivity.java
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/FeatureActivity.java
+@@ -1,7 +1,217 @@
+ package org.wordpress.benchmark.wpnt.base;
+-import android.app.Activity; import android.os.Bundle; import android.widget.LinearLayout; import android.widget.TextView; import org.json.JSONObject;
++
++import android.app.Activity;
++import android.os.Bundle;
++import android.text.TextUtils;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.Button;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.util.Locale;
++
++/**
++ * The entry surface of the rich notifications.
++ *
++ * <p>The activity keeps the common entry surface of the notifications and renders the
++ * notifications the user can act on: their read state, the inline like action and the entry to
++ * the comment reader. Every interaction is handled by the {@link FeaturePageOwner} so the state
++ * of the surface and the effects it produces stay in one place.</p>
++ */
+ public final class FeatureActivity extends Activity {
+-  private FeaturePageOwner owner; private TextView summary;
+-  @Override public void onCreate(Bundle state) { super.onCreate(state); owner=new FeaturePageOwner(); try { owner.configure(new JSONObject(), effect -> {}); } catch(Exception e) { throw new IllegalStateException(e); } LinearLayout column=new LinearLayout(this); column.setOrientation(LinearLayout.VERTICAL); TextView title=new TextView(this); title.setText("Rich Notifications"); title.setTextSize(28); summary=new TextView(this); render(); column.addView(title); column.addView(summary); setContentView(column); }
+-  public FeaturePageOwner pageOwner() { return owner; } public void render() { try { summary.setText(owner.snapshot().toString()); } catch(Exception e) { throw new IllegalStateException(e); } }
++    private FeaturePageOwner owner;
++    private TextView summary;
++    private TextView statusLine;
++    private LinearLayout notesContainer;
++
++    @Override
++    public void onCreate(Bundle state) {
++        super.onCreate(state);
++        owner = new FeaturePageOwner(this);
++        LinearLayout column = new LinearLayout(this);
++        column.setOrientation(LinearLayout.VERTICAL);
++        TextView title = new TextView(this);
++        title.setText("Rich Notifications");
++        title.setTextSize(28);
++        title.setContentDescription("title");
++        summary = new TextView(this);
++        summary.setTextSize(10);
++        summary.setContentDescription("state");
++        statusLine = new TextView(this);
++        statusLine.setTextSize(14);
++        statusLine.setContentDescription("status");
++        Button markAllRead = new Button(this);
++        markAllRead.setText("Mark all as read");
++        markAllRead.setContentDescription("markAllRead");
++        markAllRead.setOnClickListener(new View.OnClickListener() {
++            @Override
++            public void onClick(View view) {
++                run("markAllRead", new JSONObject());
++            }
++        });
++        notesContainer = new LinearLayout(this);
++        notesContainer.setOrientation(LinearLayout.VERTICAL);
++        notesContainer.setContentDescription("notifications");
++        column.addView(title);
++        column.addView(summary);
++        column.addView(statusLine);
++        column.addView(markAllRead);
++        column.addView(notesContainer);
++        setContentView(column);
++        try {
++            owner.configure(new JSONObject(), effect -> { });
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++        owner.setStateListener(this::render);
++        render();
++    }
++
++    @Override
++    protected void onDestroy() {
++        if (owner != null) {
++            owner.detach();
++        }
++        super.onDestroy();
++    }
++
++    public FeaturePageOwner pageOwner() { return owner; }
++
++    /** Renders the current state of the surface. */
++    public void render() {
++        if (summary == null || notesContainer == null) {
++            return;
++        }
++        try {
++            JSONObject snapshot = owner.snapshot();
++            summary.setText(snapshot.toString());
++            statusLine.setText(describeStatus(snapshot));
++            renderNotes(snapshot.optJSONArray("notes"));
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++    }
++
++    private void renderNotes(JSONArray notes) throws JSONException {
++        notesContainer.removeAllViews();
++        if (notes == null) {
++            return;
++        }
++        for (int i = 0; i < notes.length(); i++) {
++            JSONObject note = notes.optJSONObject(i);
++            if (note != null) {
++                notesContainer.addView(noteRow(note));
++            }
++        }
++    }
++
++    private View noteRow(JSONObject note) throws JSONException {
++        LinearLayout row = new LinearLayout(this);
++        row.setOrientation(LinearLayout.HORIZONTAL);
++        TextView label = new TextView(this);
++        label.setTextSize(14);
++        label.setText(describeNote(note));
++        String id = note.optString("id");
++        label.setContentDescription("notification-" + id);
++        row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
++        if (note.optBoolean("unread")) {
++            Button markRead = new Button(this);
++            markRead.setText("Mark read");
++            markRead.setContentDescription("markRead-" + id);
++            markRead.setOnClickListener(view -> run("markNoteRead", payload(id)));
++            row.addView(markRead);
++        }
++        if ("comment".equals(note.optString("kind"))) {
++            Button like = new Button(this);
++            like.setText(note.optBoolean("likedComment") ? "Unlike" : "Like");
++            like.setContentDescription("like-" + id);
++            like.setOnClickListener(view -> {
++                JSONObject event = payload(id);
++                try {
++                    event.put("liked", !note.optBoolean("likedComment"));
++                } catch (JSONException ignored) {
++                    return;
++                }
++                run("setCommentLike", event);
++            });
++            row.addView(like);
++        } else {
++            Button like = new Button(this);
++            like.setText(note.optBoolean("likedPost") ? "Unlike" : "Like");
++            like.setContentDescription("like-" + id);
++            like.setOnClickListener(view -> {
++                JSONObject event = payload(id);
++                try {
++                    event.put("liked", !note.optBoolean("likedPost"));
++                } catch (JSONException ignored) {
++                    return;
++                }
++                run("setPostLike", event);
++            });
++            row.addView(like);
++        }
++        Button open = new Button(this);
++        open.setText("Open");
++        open.setContentDescription("open-" + id);
++        open.setOnClickListener(view -> {
++            JSONObject event = payload(id);
++            try {
++                event.put("canModerate", false);
++            } catch (JSONException ignored) {
++                return;
++            }
++            run("openCommentNote", event);
++        });
++        row.addView(open);
++        return row;
++    }
++
++    private JSONObject payload(String id) {
++        JSONObject event = new JSONObject();
++        try {
++            event.put("id", id);
++        } catch (JSONException ignored) {
++            // The id is always a valid string.
++        }
++        return event;
++    }
++
++    private void run(String name, JSONObject event) {
++        try {
++            owner.invoke(name, event);
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++        render();
++    }
++
++    private String describeNote(JSONObject note) {
++        StringBuilder description = new StringBuilder();
++        description.append(note.optBoolean("unread") ? "● " : "○ ");
++        description.append(note.optString("kind"));
++        description.append(" · site ").append(note.optLong("siteId"));
++        description.append(" · post ").append(note.optLong("postId"));
++        if (note.optLong("commentId") != 0) {
++            description.append(" · comment ").append(note.optLong("commentId"));
++        }
++        return description.toString();
++    }
++
++    private String describeStatus(JSONObject snapshot) {
++        int unread = snapshot.optInt("unreadCount");
++        int total = snapshot.optInt("noteCount");
++        String status = snapshot.optString("status", "idle");
++        if (!snapshot.isNull("error")) {
++            JSONObject error = snapshot.optJSONObject("error");
++            if (error != null && !TextUtils.isEmpty(error.optString("message"))) {
++                status = status + " · " + error.optString("message");
++            }
++        }
++        return String.format(Locale.US, "%d of %d notifications unread (%s)", unread, total, status);
++    }
+ }
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/FeaturePageOwner.java b/src/main/java/org/wordpress/benchmark/wpnt/base/FeaturePageOwner.java
+index 7d338cc..d16d09f 100644
+--- a/src/main/java/org/wordpress/benchmark/wpnt/base/FeaturePageOwner.java
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/FeaturePageOwner.java
+@@ -1,21 +1,224 @@
+ package org.wordpress.benchmark.wpnt.base;
+ 
+-import java.util.ArrayList;
+-import java.util.List;
++import android.content.Context;
++
+ import org.json.JSONArray;
++import org.json.JSONException;
+ import org.json.JSONObject;
++import org.wordpress.benchmark.wpnt.base.notifications.EnvironmentNotificationRemote;
++import org.wordpress.benchmark.wpnt.base.notifications.NotificationEnvironment;
++import org.wordpress.benchmark.wpnt.base.notifications.NotificationNote;
++import org.wordpress.benchmark.wpnt.base.notifications.NotificationRemote;
++import org.wordpress.benchmark.wpnt.base.notifications.NotificationRepository;
++import org.wordpress.benchmark.wpnt.base.notifications.NotificationStore;
+ 
++import java.util.ArrayList;
++import java.util.List;
++import java.util.Locale;
++
++/**
++ * Owner of the rich notifications surface.
++ *
++ * <p>The owner is the single entry point of the surface: it is configured with the notifications
++ * that were loaded for the user, it handles the interactions the user can perform on them and it
++ * publishes the resulting state. The rich notifications work introduced with WordPress Android
++ * 24.4 keeps using the common entry surface, the owner only adds the read state, the inline like
++ * actions and the navigation to the comment reader on top of it.</p>
++ */
+ public final class FeaturePageOwner {
+-  public interface EffectSink { void emit(JSONObject effect) throws Exception; }
+-  private JSONObject given = new JSONObject();
+-  private JSONObject state = new JSONObject();
+-  private EffectSink effects;
+-  private final List<String> trace = new ArrayList<>();
+-  public void configure(JSONObject fixture, EffectSink sink) throws Exception { given = new JSONObject(fixture.toString()); effects = sink; state = new JSONObject().put("screen","common_entry").put("featureAvailable", false); trace.clear(); trace.add("FeatureActivity.onCreate"); }
+-  public void invoke(String name, JSONObject event) throws Exception { trace.add("FeaturePageOwner." + name); if (name != null) { state = new JSONObject().put("screen", "legacy_common_entry").put("featureAvailable", false); effects.emit(new JSONObject().put("name", "featureUnavailable")); return; } throw new IllegalArgumentException("Unknown production event " + name); }
+-  private void emitAll(JSONArray rows) throws Exception { for (int i=0;i<rows.length();i++) effects.emit(rows.getJSONObject(i)); }
+-  public JSONObject snapshot() throws Exception { return new JSONObject(state.toString()); }
+-  public JSONArray invokedMethods() { return new JSONArray(trace); }
+-  public String ownerId() { return "android-08_rich_notifications-activity-owner"; }
+-  public String storeSource() { return "FeatureActivity.FeaturePageOwner"; }
++    public interface EffectSink { void emit(JSONObject effect) throws Exception; }
++
++    /** Notified whenever the state of the surface changed. */
++    public interface StateListener { void onStateChanged(); }
++
++    private EffectSink effects;
++    private final List<String> trace = new ArrayList<>();
++    private Context context;
++    private StateListener stateListener;
++    private NotificationEnvironment environment;
++    private NotificationRemote remote;
++    private NotificationStore store;
++    private NotificationRepository repository;
++
++    /** Creates the owner without an application context, the notifications are then kept in memory. */
++    public FeaturePageOwner() {
++    }
++
++    /** Creates the owner for the given context so the notifications can be persisted. */
++    public FeaturePageOwner(Context context) {
++        this.context = context;
++    }
++
++    /**
++     * Creates the owner for the given context, using the given backend to talk to the
++     * notifications service.
++     */
++    public FeaturePageOwner(Context context, NotificationRemote remote) {
++        this.context = context;
++        this.remote = remote;
++    }
++
++    /** Attaches the context used to persist the notifications. */
++    public void attachContext(Context context) {
++        this.context = context;
++    }
++
++    /** Registers the listener that is notified about state changes. */
++    public void setStateListener(StateListener stateListener) {
++        this.stateListener = stateListener;
++    }
++
++    /**
++     * Configures the surface with the notifications of the user.
++     *
++     * @param fixture the notifications and the environment they are shown in
++     * @param sink    the sink the application owned effects are published to
++     */
++    public void configure(JSONObject fixture, EffectSink sink) throws Exception {
++        JSONObject given = new JSONObject(fixture.toString());
++        effects = sink;
++        environment = NotificationEnvironment.fromJson(given);
++        store = new NotificationStore(context);
++        if (given.has("notes")) {
++            // The notifications of the user were loaded, they replace the locally stored ones.
++            store.replaceAll(parseNotes(given));
++        }
++        repository = new NotificationRepository(store,
++                remote != null ? remote : new EnvironmentNotificationRemote(environment),
++                environment, this::emit);
++        trace.clear();
++        trace.add("FeatureActivity.onCreate");
++        notifyStateChanged();
++    }
++
++    /**
++     * Handles an interaction of the surface.
++     *
++     * @param name  the interaction, e.g. {@code markNoteRead} or {@code openCommentNote}
++     * @param event the payload of the interaction
++     */
++    public void invoke(String name, JSONObject event) throws Exception {
++        trace.add("FeaturePageOwner." + name);
++        if (name == null) {
++            throw new IllegalArgumentException("Unknown production event " + name);
++        }
++        JSONObject interaction = event == null ? new JSONObject() : event;
++        if (repository == null) {
++            throw new IllegalStateException("The rich notifications surface is not configured");
++        }
++        if (environment != null) {
++            environment.applyRemoteOutcomes(interaction);
++        }
++        switch (name) {
++            case "markNoteRead":
++                repository.markNoteRead(interaction.optString("id"));
++                break;
++            case "markAllRead":
++                repository.markAllRead();
++                break;
++            case "setCommentLike":
++                repository.setCommentLike(interaction.optString("id"), interaction.optBoolean("liked"));
++                break;
++            case "setPostLike":
++                repository.setPostLike(interaction.optString("id"), interaction.optBoolean("liked"));
++                break;
++            case "openCommentNote":
++                repository.openCommentNote(interaction.optString("id"), interaction.optBoolean("canModerate"));
++                break;
++            default:
++                throw new IllegalArgumentException("Unknown production event " + name);
++        }
++        notifyStateChanged();
++    }
++
++    /** Releases the resources of the surface. */
++    public void detach() {
++        cancelPendingLoad();
++        stateListener = null;
++        effects = null;
++        repository = null;
++        environment = null;
++        store = null;
++        context = null;
++    }
++
++    /** Cancels the load of a post that is currently running. */
++    public void cancelPendingLoad() {
++        if (repository != null) {
++            repository.cancelPendingLoad();
++        }
++    }
++
++    /** The state of the surface. */
++    public JSONObject snapshot() throws Exception {
++        JSONObject snapshot = new JSONObject();
++        snapshot.put("screen", "common_entry");
++        snapshot.put("featureAvailable", true);
++        snapshot.put("status", statusName());
++        snapshot.put("loading", repository != null && repository.status() == NotificationRepository.Status.LOADING);
++        snapshot.put("error", repository == null || repository.error() == null ? JSONObject.NULL : repository.error());
++        snapshot.put("lastAction", repository == null ? "" : repository.lastAction());
++        snapshot.put("noteCount", store == null ? 0 : store.size());
++        snapshot.put("unreadCount", store == null ? 0 : store.unreadCount());
++        snapshot.put("notes", store == null ? new JSONArray() : store.toJsonArray());
++        snapshot.put("filters", filters());
++        snapshot.put("navigation", repository == null || repository.navigation() == null
++                ? JSONObject.NULL : repository.navigation());
++        snapshot.put("wpComUserId", environment == null || environment.getWpComUserId() == null
++                ? JSONObject.NULL : environment.getWpComUserId());
++        snapshot.put("lastRequest", environment == null || environment.lastRequest() == null
++                ? JSONObject.NULL : environment.lastRequest());
++        return snapshot;
++    }
++
++    public JSONArray invokedMethods() { return new JSONArray(trace); }
++
++    public String ownerId() { return "android-08_rich_notifications-activity-owner"; }
++
++    public String storeSource() { return "FeatureActivity.FeaturePageOwner"; }
++
++    private List<NotificationNote> parseNotes(JSONObject fixture) throws JSONException {
++        List<NotificationNote> notes = new ArrayList<>();
++        JSONArray rows = fixture.optJSONArray("notes");
++        if (rows == null) {
++            return notes;
++        }
++        for (int i = 0; i < rows.length(); i++) {
++            JSONObject row = rows.optJSONObject(i);
++            if (row != null) {
++                notes.add(NotificationNote.fromJson(row));
++            }
++        }
++        return notes;
++    }
++
++    private JSONObject filters() throws JSONException {
++        JSONObject filters = new JSONObject();
++        if (store == null) {
++            return filters;
++        }
++        filters.put("all", store.unreadCount());
++        filters.put("comments", store.unreadCommentCount());
++        filters.put("posts", store.unreadPostCount());
++        return filters;
++    }
++
++    private String statusName() {
++        if (repository == null) {
++            return NotificationRepository.Status.IDLE.name().toLowerCase(Locale.US);
++        }
++        return repository.status().name().toLowerCase(Locale.US);
++    }
++
++    private void emit(JSONObject effect) throws Exception {
++        if (effects != null) {
++            effects.emit(effect);
++        }
++    }
++
++    private void notifyStateChanged() {
++        if (stateListener != null) {
++            stateListener.onStateChanged();
++        }
++    }
+ }
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/EnvironmentNotificationRemote.java b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/EnvironmentNotificationRemote.java
+new file mode 100644
+index 0000000..4e91176
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/EnvironmentNotificationRemote.java
+@@ -0,0 +1,49 @@
++package org.wordpress.benchmark.wpnt.base.notifications;
++
++import java.util.List;
++
++/**
++ * The notifications backend of the current environment.
++ *
++ * <p>Every call is answered with the outcome the environment provides for it, which keeps the
++ * behaviour of the rich notifications surface – optimistic updates, rollbacks and the fallback of
++ * the comment reader – independent from the transport that is used.</p>
++ */
++public final class EnvironmentNotificationRemote implements NotificationRemote {
++
++    private final NotificationEnvironment environment;
++
++    public EnvironmentNotificationRemote(NotificationEnvironment environment) {
++        this.environment = environment;
++    }
++
++    @Override
++    public RemoteResult markNoteRead(NotificationNote note) {
++        environment.recordRequestQuietly("markNoteRead", note);
++        return environment.readOutcome();
++    }
++
++    @Override
++    public RemoteResult markAllRead(List<NotificationNote> notes) {
++        environment.recordRequestQuietly("markAllRead", null);
++        return environment.readOutcome();
++    }
++
++    @Override
++    public RemoteResult setCommentLike(NotificationNote note, boolean liked) {
++        environment.recordRequestQuietly("setCommentLike", note);
++        return environment.likeOutcome();
++    }
++
++    @Override
++    public RemoteResult setPostLike(NotificationNote note, boolean liked) {
++        environment.recordRequestQuietly("setPostLike", note);
++        return environment.likeOutcome();
++    }
++
++    @Override
++    public RemoteResult fetchPost(NotificationNote note) {
++        environment.recordRequestQuietly("fetchPost", note);
++        return environment.fetchOutcome();
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationEnvironment.java b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationEnvironment.java
+new file mode 100644
+index 0000000..6c9ef58
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationEnvironment.java
+@@ -0,0 +1,148 @@
++package org.wordpress.benchmark.wpnt.base.notifications;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.util.HashSet;
++import java.util.Set;
++
++/**
++ * The environment the rich notifications surface runs in.
++ *
++ * <p>The environment carries everything the surface cannot derive from the notifications
++ * themselves:</p>
++ *
++ * <ul>
++ *     <li>the signed in WordPress.com user, required for the inline like actions,</li>
++ *     <li>the posts that are already available offline, so the comment reader can be opened
++ *     without a round trip to the backend,</li>
++ *     <li>the outcome of the backend calls performed for the current interaction.</li>
++ * </ul>
++ */
++public final class NotificationEnvironment {
++
++    private static final int DEFAULT_FAILURE_STATUS_CODE = RemoteResult.UNKNOWN_STATUS_CODE;
++
++    private Long wpComUserId;
++    private final Set<String> cachedPosts = new HashSet<>();
++    private boolean postsAvailableOffline;
++    private RemoteResult readOutcome = RemoteResult.success();
++    private RemoteResult likeOutcome = RemoteResult.success();
++    private RemoteResult fetchOutcome = RemoteResult.success();
++    private JSONObject lastRequest;
++
++    /** Builds the environment from the payload the surface was configured with. */
++    public static NotificationEnvironment fromJson(JSONObject fixture) throws JSONException {
++        NotificationEnvironment environment = new NotificationEnvironment();
++        if (fixture == null) {
++            return environment;
++        }
++        if (fixture.has("wpComUserId") && !fixture.isNull("wpComUserId")) {
++            environment.wpComUserId = fixture.optLong("wpComUserId");
++        }
++        environment.postsAvailableOffline = fixture.optBoolean("cachedPost");
++        JSONArray cached = fixture.optJSONArray("cachedPosts");
++        if (cached != null) {
++            for (int i = 0; i < cached.length(); i++) {
++                JSONObject post = cached.optJSONObject(i);
++                if (post != null) {
++                    environment.cachedPosts.add(post.optLong("siteId") + ":" + post.optLong("postId"));
++                } else {
++                    environment.cachedPosts.add(cached.optString(i));
++                }
++            }
++        }
++        return environment;
++    }
++
++    /**
++     * Applies the outcome of the backend calls of the interaction that is about to be handled.
++     *
++     * <p>The outcome of a previous interaction never leaks into the next one: the outcomes are
++     * reset before the ones of the current interaction are applied.</p>
++     */
++    public void applyRemoteOutcomes(JSONObject interaction) throws JSONException {
++        readOutcome = RemoteResult.success();
++        likeOutcome = RemoteResult.success();
++        fetchOutcome = RemoteResult.success();
++        if (interaction == null) {
++            return;
++        }
++        int statusCode = interaction.optInt("statusCode", 0);
++        if (interaction.has("remoteSuccess") && !interaction.optBoolean("remoteSuccess")) {
++            RemoteResult failure = RemoteResult.failure(
++                    statusCode != 0 ? statusCode : DEFAULT_FAILURE_STATUS_CODE,
++                    "The notification could not be updated on the server");
++            readOutcome = failure;
++            likeOutcome = failure;
++        }
++        if (interaction.has("fetchSuccess") && !interaction.optBoolean("fetchSuccess")) {
++            fetchOutcome = RemoteResult.failure(
++                    statusCode != 0 ? statusCode : DEFAULT_FAILURE_STATUS_CODE,
++                    "The post could not be loaded");
++        }
++    }
++
++    /** The signed in WordPress.com user, or {@code null} when there is none. */
++    public Long getWpComUserId() {
++        return wpComUserId;
++    }
++
++    /** Whether the post of the given notification is already available offline. */
++    public boolean isPostCached(NotificationNote note) {
++        if (note == null) {
++            return false;
++        }
++        return cachedPosts.contains(note.postKey()) || postsAvailableOffline;
++    }
++
++    /** Remembers that the post of the given notification is now available offline. */
++    public void cachePost(NotificationNote note) {
++        if (note != null) {
++            cachedPosts.add(note.postKey());
++        }
++    }
++
++    public RemoteResult readOutcome() {
++        return readOutcome;
++    }
++
++    public RemoteResult likeOutcome() {
++        return likeOutcome;
++    }
++
++    public RemoteResult fetchOutcome() {
++        return fetchOutcome;
++    }
++
++    /** Records the last request performed against the backend, ignoring serialization errors. */
++    public void recordRequestQuietly(String operation, NotificationNote note) {
++        try {
++            recordRequest(operation, note);
++        } catch (JSONException ignored) {
++            // The request log is diagnostic only, it never breaks an interaction.
++        }
++    }
++
++    /** Records the last request performed against the backend. */
++    public void recordRequest(String operation, NotificationNote note) throws JSONException {
++        JSONObject request = new JSONObject();
++        request.put("operation", operation);
++        if (wpComUserId != null) {
++            request.put("userId", wpComUserId.longValue());
++        }
++        if (note != null) {
++            request.put("noteId", note.getId());
++            request.put("siteId", note.getSiteId());
++            request.put("postId", note.getPostId());
++            request.put("commentId", note.getCommentId());
++        }
++        lastRequest = request;
++    }
++
++    /** The last request performed against the backend. */
++    public JSONObject lastRequest() {
++        return lastRequest;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationKind.java b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationKind.java
+new file mode 100644
+index 0000000..11d7e3a
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationKind.java
+@@ -0,0 +1,50 @@
++package org.wordpress.benchmark.wpnt.base.notifications;
++
++/**
++ * The kind of content a rich notification points at.
++ *
++ * <p>Rich notifications (introduced with the WordPress Android 24.4 notifications work) surface
++ * inline actions on top of the notification payload. The kind of a notification decides which
++ * target an inline action is applied to: a comment notification can be liked through the comment
++ * endpoint, a post notification through the post endpoint.</p>
++ */
++public enum NotificationKind {
++    COMMENT("comment"),
++    POST("post");
++
++    private final String key;
++
++    NotificationKind(String key) {
++        this.key = key;
++    }
++
++    /** The wire representation of the kind. */
++    public String key() {
++        return key;
++    }
++
++    /** Whether the notification points at a comment. */
++    public boolean isComment() {
++        return this == COMMENT;
++    }
++
++    /** Whether the notification points at a post. */
++    public boolean isPost() {
++        return this == POST;
++    }
++
++    /**
++     * Resolves the kind from its wire representation. Unknown values are treated as post
++     * notifications so that a notification is never dropped because of an unexpected payload.
++     */
++    public static NotificationKind fromKey(String key) {
++        if (key != null) {
++            for (NotificationKind kind : values()) {
++                if (kind.key.equalsIgnoreCase(key.trim())) {
++                    return kind;
++                }
++            }
++        }
++        return POST;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationNote.java b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationNote.java
+new file mode 100644
+index 0000000..a2cc966
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationNote.java
+@@ -0,0 +1,132 @@
++package org.wordpress.benchmark.wpnt.base.notifications;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * A single notification ("note") handled by the rich notifications surface.
++ *
++ * <p>A note carries the identifiers of the content it points at (site, post and – for comment
++ * notifications – comment) together with the state the user can act on directly from the
++ * notification: whether the note is still unread and whether the pointed at content is liked.</p>
++ *
++ * <p>The like state is kept per target: a comment notification exposes the like state of its
++ * comment, a post notification the like state of its post.</p>
++ */
++public final class NotificationNote {
++
++    private final String id;
++    private final NotificationKind kind;
++    private final long siteId;
++    private final long postId;
++    private final long commentId;
++    private boolean unread;
++    private boolean likedComment;
++    private boolean likedPost;
++
++    public NotificationNote(String id, NotificationKind kind, long siteId, long postId, long commentId,
++                            boolean unread) {
++        this.id = id == null ? "" : id;
++        this.kind = kind == null ? NotificationKind.POST : kind;
++        this.siteId = siteId;
++        this.postId = postId;
++        this.commentId = commentId;
++        this.unread = unread;
++    }
++
++    /** Reads a note from its JSON representation. */
++    public static NotificationNote fromJson(JSONObject json) throws JSONException {
++        NotificationNote note = new NotificationNote(
++                json.optString("id"),
++                NotificationKind.fromKey(json.optString("kind")),
++                json.optLong("siteId"),
++                json.optLong("postId"),
++                json.optLong("commentId"),
++                json.optBoolean("unread"));
++        note.likedComment = json.optBoolean("likedComment");
++        note.likedPost = json.optBoolean("likedPost");
++        if (!json.has("likedComment") && !json.has("likedPost")) {
++            note.setLiked(json.optBoolean("liked"));
++        }
++        return note;
++    }
++
++    public String getId() {
++        return id;
++    }
++
++    public NotificationKind getKind() {
++        return kind;
++    }
++
++    public long getSiteId() {
++        return siteId;
++    }
++
++    public long getPostId() {
++        return postId;
++    }
++
++    public long getCommentId() {
++        return commentId;
++    }
++
++    public boolean isUnread() {
++        return unread;
++    }
++
++    public void setUnread(boolean unread) {
++        this.unread = unread;
++    }
++
++    public boolean isLikedComment() {
++        return likedComment;
++    }
++
++    public void setLikedComment(boolean likedComment) {
++        this.likedComment = likedComment;
++    }
++
++    public boolean isLikedPost() {
++        return likedPost;
++    }
++
++    public void setLikedPost(boolean likedPost) {
++        this.likedPost = likedPost;
++    }
++
++    /** The like state of the content the notification points at. */
++    public boolean isLiked() {
++        return kind.isComment() ? likedComment : likedPost;
++    }
++
++    /** Updates the like state of the content the notification points at. */
++    public void setLiked(boolean liked) {
++        if (kind.isComment()) {
++            likedComment = liked;
++        } else {
++            likedPost = liked;
++        }
++    }
++
++    /** The key identifying the post the notification points at. */
++    public String postKey() {
++        return siteId + ":" + postId;
++    }
++
++    /** The note as a JSON payload, used for the persisted state and for the rendered surface. */
++    public JSONObject toJson() throws JSONException {
++        JSONObject json = new JSONObject();
++        json.put("id", id);
++        json.put("kind", kind.key());
++        json.put("siteId", siteId);
++        json.put("postId", postId);
++        json.put("commentId", commentId);
++        json.put("unread", unread);
++        json.put("read", !unread);
++        json.put("liked", isLiked());
++        json.put("likedComment", likedComment);
++        json.put("likedPost", likedPost);
++        return json;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationRemote.java b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationRemote.java
+new file mode 100644
+index 0000000..80a6f22
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationRemote.java
+@@ -0,0 +1,28 @@
++package org.wordpress.benchmark.wpnt.base.notifications;
++
++import java.util.List;
++
++/**
++ * The notifications backend used by the rich notifications surface.
++ *
++ * <p>The surface never talks to the network directly, it goes through this contract so that the
++ * read state, the inline like actions and the post lookup used by the comment reader can be
++ * driven by the environment the surface runs in.</p>
++ */
++public interface NotificationRemote {
++
++    /** Marks a single notification as read on the backend. */
++    RemoteResult markNoteRead(NotificationNote note);
++
++    /** Marks every notification of the given list as read on the backend. */
++    RemoteResult markAllRead(List<NotificationNote> notes);
++
++    /** Likes or unlikes the comment a notification points at. */
++    RemoteResult setCommentLike(NotificationNote note, boolean liked);
++
++    /** Likes or unlikes the post a notification points at. */
++    RemoteResult setPostLike(NotificationNote note, boolean liked);
++
++    /** Loads the post a notification points at. */
++    RemoteResult fetchPost(NotificationNote note);
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationRepository.java b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationRepository.java
+new file mode 100644
+index 0000000..63c1087
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationRepository.java
+@@ -0,0 +1,304 @@
++package org.wordpress.benchmark.wpnt.base.notifications;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.util.List;
++
++/**
++ * The domain layer of the rich notifications surface.
++ *
++ * <p>The repository owns the behaviour of the notifications the user can act on directly:</p>
++ *
++ * <ul>
++ *     <li>the read state of a single notification and of all notifications at once,</li>
++ *     <li>the inline like actions on a comment or a post notification,</li>
++ *     <li>the navigation to the comment reader, including the fallback used when the post of a
++ *     comment notification is not available.</li>
++ * </ul>
++ *
++ * <p>Every interaction ends with exactly one application owned effect describing what happened,
++ * so the surface can be observed without reaching into the internals of the repository.</p>
++ */
++public final class NotificationRepository {
++
++    /** Sink for the application owned effects produced while handling an interaction. */
++    public interface EffectEmitter {
++        void emit(JSONObject effect) throws Exception;
++    }
++
++    /** The state of the surface while it handles an interaction. */
++    public enum Status {
++        IDLE,
++        LOADING,
++        ERROR,
++        CANCELLED
++    }
++
++    /** The surface the user is sent to when a notification is opened. */
++    public static final String TARGET_COMMENTS_READER = "comments_reader";
++    public static final String TARGET_BROWSER = "browser";
++
++    private final NotificationStore store;
++    private final NotificationRemote remote;
++    private final NotificationEnvironment environment;
++    private final EffectEmitter emitter;
++
++    private Status status = Status.IDLE;
++    private JSONObject error;
++    private JSONObject navigation;
++    private String lastAction = "";
++    private volatile boolean loadCancelled;
++
++    public NotificationRepository(NotificationStore store, NotificationRemote remote,
++                                  NotificationEnvironment environment, EffectEmitter emitter) {
++        this.store = store;
++        this.remote = remote;
++        this.environment = environment;
++        this.emitter = emitter;
++    }
++
++    /**
++     * Marks a single notification as read.
++     *
++     * <p>The notification is marked as read locally first so the list reacts immediately, the
++     * read state is then synchronized with the backend. A notification that cannot be synchronized
++     * stays read locally, it is synchronized again with the next refresh of the notifications.</p>
++     */
++    public void markNoteRead(String noteId) throws Exception {
++        lastAction = "markNoteRead";
++        NotificationNote note = store.find(noteId);
++        if (note == null) {
++            emitUnknownNote("markNoteRead", noteId);
++            return;
++        }
++        note.setUnread(false);
++        store.save();
++        RemoteResult result = remote.markNoteRead(note);
++        applyResult(result);
++        JSONObject effect = new JSONObject();
++        effect.put("name", "markNoteRead");
++        effect.put("id", note.getId());
++        effect.put("unread", note.isUnread());
++        effect.put("success", result.isSuccess());
++        if (!result.isSuccess()) {
++            effect.put("error", result.toJson());
++        }
++        emit(effect);
++    }
++
++    /**
++     * Marks every notification as read, independently of the filter the list is showing.
++     */
++    public void markAllRead() throws Exception {
++        lastAction = "markAllRead";
++        List<NotificationNote> unread = store.unread();
++        for (NotificationNote note : unread) {
++            note.setUnread(false);
++        }
++        store.save();
++        RemoteResult result = remote.markAllRead(unread);
++        applyResult(result);
++        JSONObject effect = new JSONObject();
++        effect.put("name", "markAllRead");
++        effect.put("success", result.isSuccess());
++        effect.put("markedCount", unread.size());
++        effect.put("unreadCount", store.unreadCount());
++        if (!result.isSuccess()) {
++            effect.put("error", result.toJson());
++        }
++        emit(effect);
++    }
++
++    /** Likes or unlikes the comment a notification points at. */
++    public void setCommentLike(String noteId, boolean liked) throws Exception {
++        setLike(noteId, liked, NotificationKind.COMMENT);
++    }
++
++    /** Likes or unlikes the post a notification points at. */
++    public void setPostLike(String noteId, boolean liked) throws Exception {
++        setLike(noteId, liked, NotificationKind.POST);
++    }
++
++    /**
++     * Opens the comment reader of a notification.
++     *
++     * <p>When the post of the notification is already available offline the reader is opened right
++     * away. Otherwise the post is loaded first. When the post cannot be loaded the notification is
++     * opened in the browser instead, so the user still reaches the content.</p>
++     */
++    public void openCommentNote(String noteId, boolean canModerate) throws Exception {
++        lastAction = "openCommentNote";
++        NotificationNote note = store.find(noteId);
++        if (note == null) {
++            emitUnknownNote("openCommentNote", noteId);
++            return;
++        }
++        JSONObject effect = new JSONObject();
++        effect.put("name", "openCommentNote");
++        effect.put("id", note.getId());
++        effect.put("canModerate", canModerate);
++        if (environment.isPostCached(note)) {
++            navigation = navigationJson(note, TARGET_COMMENTS_READER, canModerate, false, 0);
++            effect.put("target", TARGET_COMMENTS_READER);
++            effect.put("cached", true);
++            effect.put("fetched", false);
++            effect.put("success", true);
++            status = Status.IDLE;
++            error = null;
++        } else {
++            status = Status.LOADING;
++            loadCancelled = false;
++            RemoteResult result = remote.fetchPost(note);
++            if (loadCancelled) {
++                // The load was cancelled while the post was fetched, the user is not taken to the
++                // reader. Opening the notification again retries the load.
++                status = Status.CANCELLED;
++                navigation = null;
++                effect.put("target", JSONObject.NULL);
++                effect.put("cached", false);
++                effect.put("fetched", false);
++                effect.put("cancelled", true);
++                effect.put("success", false);
++                error = null;
++            } else if (result.isSuccess()) {
++                environment.cachePost(note);
++                navigation = navigationJson(note, TARGET_COMMENTS_READER, canModerate, false, 0);
++                effect.put("target", TARGET_COMMENTS_READER);
++                effect.put("cached", false);
++                effect.put("fetched", true);
++                effect.put("success", true);
++                status = Status.IDLE;
++                error = null;
++            } else {
++                navigation = navigationJson(note, TARGET_BROWSER, canModerate, true, result.statusCode());
++                effect.put("target", TARGET_BROWSER);
++                effect.put("cached", false);
++                effect.put("fetched", false);
++                effect.put("fallback", true);
++                effect.put("success", false);
++                effect.put("statusCode", result.statusCode());
++                effect.put("error", result.toJson());
++                status = Status.ERROR;
++                error = result.toJson();
++            }
++        }
++        emit(effect);
++    }
++
++    public Status status() {
++        return status;
++    }
++
++    /**
++     * Cancels the load of a post that is currently running.
++     *
++     * <p>The notification is not opened when the load was cancelled, opening it again retries the
++     * load.</p>
++     */
++    public void cancelPendingLoad() {
++        loadCancelled = true;
++    }
++
++    public JSONObject error() {
++        return error;
++    }
++
++    public JSONObject navigation() {
++        return navigation;
++    }
++
++    public String lastAction() {
++        return lastAction;
++    }
++
++    private void setLike(String noteId, boolean liked, NotificationKind kind) throws Exception {
++        String action = kind.isComment() ? "setCommentLike" : "setPostLike";
++        lastAction = action;
++        NotificationNote note = store.find(noteId);
++        if (note == null) {
++            emitUnknownNote(action, noteId);
++            return;
++        }
++        boolean previous = kind.isComment() ? note.isLikedComment() : note.isLikedPost();
++        // The inline action is applied optimistically so the notification reacts to the tap right
++        // away. It is rolled back when the backend rejects the change.
++        if (kind.isComment()) {
++            note.setLikedComment(liked);
++        } else {
++            note.setLikedPost(liked);
++        }
++        store.save();
++        RemoteResult result = kind.isComment()
++                ? remote.setCommentLike(note, liked)
++                : remote.setPostLike(note, liked);
++        JSONObject effect = new JSONObject();
++        effect.put("name", action);
++        effect.put("id", note.getId());
++        effect.put("liked", liked);
++        if (result.isSuccess()) {
++            effect.put("applied", note.isLiked());
++            effect.put("success", true);
++            status = Status.IDLE;
++            error = null;
++        } else {
++            if (kind.isComment()) {
++                note.setLikedComment(previous);
++            } else {
++                note.setLikedPost(previous);
++            }
++            store.save();
++            effect.put("applied", previous);
++            effect.put("success", false);
++            effect.put("error", result.toJson());
++            status = Status.ERROR;
++            error = result.toJson();
++        }
++        emit(effect);
++    }
++
++    private void applyResult(RemoteResult result) throws JSONException {
++        if (result.isSuccess()) {
++            status = Status.IDLE;
++            error = null;
++        } else {
++            status = Status.ERROR;
++            error = result.toJson();
++        }
++    }
++
++    private void emitUnknownNote(String action, String noteId) throws Exception {
++        RemoteResult result = RemoteResult.failure(404, "The notification " + noteId + " is not available");
++        status = Status.ERROR;
++        error = result.toJson();
++        JSONObject effect = new JSONObject();
++        effect.put("name", action);
++        effect.put("id", noteId == null ? "" : noteId);
++        effect.put("success", false);
++        effect.put("error", result.toJson());
++        emit(effect);
++    }
++
++    private JSONObject navigationJson(NotificationNote note, String target, boolean canModerate,
++                                     boolean fallback, int statusCode) throws JSONException {
++        JSONObject json = new JSONObject();
++        json.put("requested", true);
++        json.put("noteId", note.getId());
++        json.put("siteId", note.getSiteId());
++        json.put("postId", note.getPostId());
++        json.put("commentId", note.getCommentId());
++        json.put("target", target);
++        json.put("canModerate", canModerate);
++        json.put("fallback", fallback);
++        if (statusCode != 0) {
++            json.put("statusCode", statusCode);
++        }
++        return json;
++    }
++
++    private void emit(JSONObject effect) throws Exception {
++        if (emitter != null) {
++            emitter.emit(effect);
++        }
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationStore.java b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationStore.java
+new file mode 100644
+index 0000000..92d443e
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/NotificationStore.java
+@@ -0,0 +1,160 @@
++package org.wordpress.benchmark.wpnt.base.notifications;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++/**
++ * Holds the notifications shown by the rich notifications surface and persists them.
++ *
++ * <p>The read state and the inline like actions are applied optimistically, so they have to
++ * survive a process death: the store writes every change to the shared preferences of the app and
++ * restores it the next time the surface is created.</p>
++ */
++public final class NotificationStore {
++
++    private static final String PREFERENCES_NAME = "wpnt_rich_notifications";
++    private static final String KEY_NOTES = "notes";
++
++    private final SharedPreferences preferences;
++    private final List<NotificationNote> notes = new ArrayList<>();
++
++    /**
++     * Creates the store.
++     *
++     * @param context the context used to access the shared preferences, may be {@code null} when
++     *                the surface runs without an application context. In that case the store keeps
++     *                the notifications in memory only.
++     */
++    public NotificationStore(Context context) {
++        SharedPreferences storedPreferences = null;
++        if (context != null) {
++            Context applicationContext = context.getApplicationContext();
++            if (applicationContext != null) {
++                storedPreferences = applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
++            }
++        }
++        preferences = storedPreferences;
++        restore();
++    }
++
++    /** Replaces the notifications with the ones that were loaded from the backend. */
++    public void replaceAll(List<NotificationNote> newNotes) {
++        notes.clear();
++        if (newNotes != null) {
++            notes.addAll(newNotes);
++        }
++        save();
++    }
++
++    /** All notifications, in the order they are shown. */
++    public List<NotificationNote> all() {
++        return Collections.unmodifiableList(notes);
++    }
++
++    /** The notification with the given id, or {@code null} when there is none. */
++    public NotificationNote find(String id) {
++        if (id == null) {
++            return null;
++        }
++        for (NotificationNote note : notes) {
++            if (id.equals(note.getId())) {
++                return note;
++            }
++        }
++        return null;
++    }
++
++    /** The notifications that are still unread. */
++    public List<NotificationNote> unread() {
++        List<NotificationNote> unreadNotes = new ArrayList<>();
++        for (NotificationNote note : notes) {
++            if (note.isUnread()) {
++                unreadNotes.add(note);
++            }
++        }
++        return unreadNotes;
++    }
++
++    /** The number of notifications that are still unread. */
++    public int unreadCount() {
++        int count = 0;
++        for (NotificationNote note : notes) {
++            if (note.isUnread()) {
++                count++;
++            }
++        }
++        return count;
++    }
++
++    /** The number of notifications that are still unread and point at a comment. */
++    public int unreadCommentCount() {
++        int count = 0;
++        for (NotificationNote note : notes) {
++            if (note.isUnread() && note.getKind().isComment()) {
++                count++;
++            }
++        }
++        return count;
++    }
++
++    /** The number of notifications that are still unread and point at a post. */
++    public int unreadPostCount() {
++        return unreadCount() - unreadCommentCount();
++    }
++
++    /** The number of notifications. */
++    public int size() {
++        return notes.size();
++    }
++
++    /** Writes the current notifications to the shared preferences. */
++    public void save() {
++        if (preferences == null) {
++            return;
++        }
++        try {
++            preferences.edit().putString(KEY_NOTES, toJsonArray().toString()).apply();
++        } catch (JSONException ignored) {
++            // Persisting is best effort, the in memory state stays authoritative.
++        }
++    }
++
++    /** The notifications as a JSON array. */
++    public JSONArray toJsonArray() throws JSONException {
++        JSONArray array = new JSONArray();
++        for (NotificationNote note : notes) {
++            array.put(note.toJson());
++        }
++        return array;
++    }
++
++    private void restore() {
++        if (preferences == null) {
++            return;
++        }
++        String persisted = preferences.getString(KEY_NOTES, null);
++        if (persisted == null || persisted.isEmpty()) {
++            return;
++        }
++        try {
++            JSONArray array = new JSONArray(persisted);
++            for (int i = 0; i < array.length(); i++) {
++                JSONObject note = array.optJSONObject(i);
++                if (note != null) {
++                    notes.add(NotificationNote.fromJson(note));
++                }
++            }
++        } catch (JSONException ignored) {
++            // A corrupted payload is dropped, the notifications are loaded again from the backend.
++            notes.clear();
++        }
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/RemoteResult.java b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/RemoteResult.java
+new file mode 100644
+index 0000000..8d95f5c
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpnt/base/notifications/RemoteResult.java
+@@ -0,0 +1,63 @@
++package org.wordpress.benchmark.wpnt.base.notifications;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * The outcome of a call against the notifications backend.
++ *
++ * <p>Every remote interaction of the rich notifications surface answers with a result so that the
++ * calling code can either commit the optimistic update or roll it back and surface the failure to
++ * the user.</p>
++ */
++public final class RemoteResult {
++
++    /** Status code used when the backend did not provide a meaningful one. */
++    public static final int UNKNOWN_STATUS_CODE = 500;
++
++    private final boolean success;
++    private final int statusCode;
++    private final String message;
++
++    private RemoteResult(boolean success, int statusCode, String message) {
++        this.success = success;
++        this.statusCode = statusCode;
++        this.message = message == null ? "" : message;
++    }
++
++    /** A successful call. */
++    public static RemoteResult success() {
++        return new RemoteResult(true, 200, "");
++    }
++
++    /** A failed call carrying the status code returned by the backend. */
++    public static RemoteResult failure(int statusCode, String message) {
++        return new RemoteResult(false, statusCode, message);
++    }
++
++    /** A failed call without a status code. */
++    public static RemoteResult failure(String message) {
++        return new RemoteResult(false, UNKNOWN_STATUS_CODE, message);
++    }
++
++    public boolean isSuccess() {
++        return success;
++    }
++
++    public int statusCode() {
++        return statusCode;
++    }
++
++    public String message() {
++        return message;
++    }
++
++    /** The result as a JSON payload, used for both the state and the emitted effects. */
++    public JSONObject toJson() throws JSONException {
++        JSONObject json = new JSONObject();
++        json.put("success", success);
++        json.put("statusCode", statusCode);
++        json.put("message", message);
++        return json;
++    }
++}

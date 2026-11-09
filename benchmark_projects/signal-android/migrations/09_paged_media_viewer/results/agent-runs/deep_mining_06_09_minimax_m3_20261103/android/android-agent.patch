@@ -1,0 +1,2312 @@
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/AttachmentRepository.java b/app/src/main/java/org/signal/benchmark/mediaviewer/AttachmentRepository.java
+new file mode 100644
+index 0000000..1f0b061
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/AttachmentRepository.java
+@@ -0,0 +1,17 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * Runtime boundary for attachment lookups.
++ *
++ * <p>The media viewer has to be able to tell an attachment that was physically deleted apart from
++ * one that merely left the viewable gallery. Those are two different questions and they are answered
++ * by two separate calls on this boundary, so the viewer can never guess.
++ */
++public interface AttachmentRepository {
++
++  /** True when the attachment still physically exists. */
++  boolean exists(long attachmentId);
++
++  /** True when the attachment is still part of the gallery the viewer is paging through. */
++  boolean isViewableInGallery(long attachmentId);
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/ChromeAutoHideController.java b/app/src/main/java/org/signal/benchmark/mediaviewer/ChromeAutoHideController.java
+new file mode 100644
+index 0000000..49f4d64
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/ChromeAutoHideController.java
+@@ -0,0 +1,19 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * Runtime boundary for the auto hiding viewer chrome.
++ *
++ * <p>The chrome stays visible while a video is playing and hides again once the viewer goes idle.
++ */
++public interface ChromeAutoHideController {
++
++  void show();
++
++  void hide();
++
++  boolean isVisible();
++
++  void setAutoHideEnabled(boolean enabled);
++
++  boolean isAutoHideEnabled();
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/DefaultChromeAutoHideController.java b/app/src/main/java/org/signal/benchmark/mediaviewer/DefaultChromeAutoHideController.java
+new file mode 100644
+index 0000000..e25a484
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/DefaultChromeAutoHideController.java
+@@ -0,0 +1,35 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * Default {@link ChromeAutoHideController}. The timeout that actually hides the chrome is driven by
++ * the hosting activity; this implementation only owns the state the viewer coordinates with.
++ */
++public final class DefaultChromeAutoHideController implements ChromeAutoHideController {
++  private boolean visible = true;
++  private boolean autoHideEnabled = true;
++
++  @Override
++  public void show() {
++    visible = true;
++  }
++
++  @Override
++  public void hide() {
++    visible = false;
++  }
++
++  @Override
++  public boolean isVisible() {
++    return visible;
++  }
++
++  @Override
++  public void setAutoHideEnabled(boolean enabled) {
++    autoHideEnabled = enabled;
++  }
++
++  @Override
++  public boolean isAutoHideEnabled() {
++    return autoHideEnabled;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/DefaultMediaPlaybackController.java b/app/src/main/java/org/signal/benchmark/mediaviewer/DefaultMediaPlaybackController.java
+new file mode 100644
+index 0000000..0f12deb
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/DefaultMediaPlaybackController.java
+@@ -0,0 +1,42 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * Default {@link MediaPlaybackController}. It only tracks what the viewer asked for; the platform
++ * media player is plugged in behind this boundary.
++ */
++public final class DefaultMediaPlaybackController implements MediaPlaybackController {
++  private long playingAttachmentId = -1L;
++  private boolean playing;
++
++  @Override
++  public boolean play(long attachmentId) {
++    playingAttachmentId = attachmentId;
++    playing = true;
++    return true;
++  }
++
++  @Override
++  public void pause() {
++    playing = false;
++  }
++
++  @Override
++  public void stop() {
++    playing = false;
++    playingAttachmentId = -1L;
++  }
++
++  @Override
++  public boolean isPlaying() {
++    return playing;
++  }
++
++  @Override
++  public boolean isVideoPlaying() {
++    return playing;
++  }
++
++  public long playingAttachmentId() {
++    return playingAttachmentId;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/DefaultVoiceNotePlaybackController.java b/app/src/main/java/org/signal/benchmark/mediaviewer/DefaultVoiceNotePlaybackController.java
+new file mode 100644
+index 0000000..9635d59
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/DefaultVoiceNotePlaybackController.java
+@@ -0,0 +1,28 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * Default {@link VoiceNotePlaybackController}. The voice note player lives outside of the media
++ * viewer; this implementation only mirrors the state the viewer coordinates with.
++ */
++public final class DefaultVoiceNotePlaybackController implements VoiceNotePlaybackController {
++  private boolean playing;
++
++  @Override
++  public boolean isPlaying() {
++    return playing;
++  }
++
++  @Override
++  public void pause() {
++    playing = false;
++  }
++
++  @Override
++  public void stop() {
++    playing = false;
++  }
++
++  public void setPlaying(boolean playing) {
++    this.playing = playing;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/GalleryAttachmentRepository.java b/app/src/main/java/org/signal/benchmark/mediaviewer/GalleryAttachmentRepository.java
+new file mode 100644
+index 0000000..413f288
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/GalleryAttachmentRepository.java
+@@ -0,0 +1,42 @@
++package org.signal.benchmark.mediaviewer;
++
++import java.util.HashMap;
++import java.util.HashSet;
++import java.util.Map;
++import java.util.Set;
++
++/**
++ * In memory {@link GalleryAttachmentState} backed by the gallery the viewer has loaded.
++ *
++ * <p>Attachments that are part of a loaded gallery exist and are viewable by default. The viewer
++ * overrides the answer for individual attachments when the platform reports an invalidation.
++ */
++public final class GalleryAttachmentRepository implements GalleryAttachmentState {
++  private final Map<Long, Boolean> existence = new HashMap<>();
++  private final Set<Long> viewableInGallery = new HashSet<>();
++
++  @Override
++  public void setAttachmentExists(long attachmentId, boolean exists) {
++    existence.put(attachmentId, exists);
++  }
++
++  @Override
++  public void setAttachmentViewableInGallery(long attachmentId, boolean viewable) {
++    if (viewable) {
++      viewableInGallery.add(attachmentId);
++    } else {
++      viewableInGallery.remove(attachmentId);
++    }
++  }
++
++  @Override
++  public boolean exists(long attachmentId) {
++    Boolean exists = existence.get(attachmentId);
++    return exists == null || exists;
++  }
++
++  @Override
++  public boolean isViewableInGallery(long attachmentId) {
++    return viewableInGallery.contains(attachmentId);
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/GalleryAttachmentState.java b/app/src/main/java/org/signal/benchmark/mediaviewer/GalleryAttachmentState.java
+new file mode 100644
+index 0000000..a44e17e
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/GalleryAttachmentState.java
+@@ -0,0 +1,15 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * The write side of the {@link AttachmentRepository} boundary.
++ *
++ * <p>The platform reports what happened to the attachments of the gallery; the viewer hands that
++ * report to the repository so that later existence checks are answered by the repository and not by
++ * the viewer.
++ */
++public interface GalleryAttachmentState extends AttachmentRepository {
++
++  void setAttachmentExists(long attachmentId, boolean exists);
++
++  void setAttachmentViewableInGallery(long attachmentId, boolean viewable);
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPager.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPager.java
+new file mode 100644
+index 0000000..52d1581
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPager.java
+@@ -0,0 +1,50 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * Runtime boundary for the pager that renders the paged gallery.
++ *
++ * <p>Every page change the viewer performs is expressed as an explicit scroll request so the pager
++ * can be driven without a live view hierarchy, and so the number of requests that reach the pager
++ * stays observable.
++ */
++public interface MediaPager {
++
++  /** Callbacks raised by the pager while the user moves through the gallery. */
++  interface PageChangeListener {
++    void onPageScrolled(int position);
++
++    void onPageSettled(int position);
++
++    void onScrollStateChanged(boolean inProgress);
++
++    void onDragStarted();
++
++    void onDragDismissed();
++  }
++
++  /**
++   * Requests the pager to move to {@code position}.
++   *
++   * @param animated true when the pager should animate the move, false for an anchoring move that
++   *                 must not be visible to the user.
++   * @return the request that was handed to the pager.
++   */
++  ScrollRequest setCurrentItem(int position, boolean animated);
++
++  /**
++   * Tells the pager which page it is already showing. This never produces a scroll request; it is
++   * used when the viewer learns about the current page without asking the pager to move.
++   */
++  void syncCurrentItem(int position);
++
++  /** Hands the completion of a scroll request back to the pager. */
++  void completeScrollRequest(ScrollRequest request);
++
++  int getCurrentItem();
++
++  boolean isScrollInProgress();
++
++  void setScrollInProgress(boolean inProgress);
++
++  void setPageChangeListener(PageChangeListener listener);
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPagerController.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPagerController.java
+new file mode 100644
+index 0000000..cab2817
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPagerController.java
+@@ -0,0 +1,101 @@
++package org.signal.benchmark.mediaviewer;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * Paging boundary.
++ *
++ * <p>The controller owns the scroll requests it handed out, so the completion of a request is
++ * delivered to the pager exactly once and never leaks back into the viewer.
++ */
++public final class MediaPagerController implements MediaPager {
++  private final List<MediaPagerView> boundViews = new ArrayList<>();
++  private final List<ScrollRequest> requests = new ArrayList<>();
++  private PageChangeListener pageChangeListener;
++  private int currentItem = -1;
++  private boolean scrollInProgress;
++
++  public void bind(MediaPagerView view) {
++    boundViews.add(view);
++    view.setPageListener(new MediaPagerView.PageListener() {
++      @Override
++      public void onPageRequested(int position) {
++        if (pageChangeListener != null) {
++          pageChangeListener.onPageScrolled(position);
++          pageChangeListener.onPageSettled(position);
++        }
++      }
++
++      @Override
++      public void onDragStarted() {
++        if (pageChangeListener != null) {
++          pageChangeListener.onDragStarted();
++        }
++      }
++
++      @Override
++      public void onDragDismissed() {
++        if (pageChangeListener != null) {
++          pageChangeListener.onDragDismissed();
++        }
++      }
++    });
++  }
++
++  @Override
++  public ScrollRequest setCurrentItem(int position, boolean animated) {
++    ScrollRequest request = new ScrollRequest(requests.size() + 1L, position, animated);
++    request.markStarted();
++    requests.add(request);
++    currentItem = position;
++    for (MediaPagerView view : boundViews) {
++      view.showPage(position, animated);
++    }
++    return request;
++  }
++
++  @Override
++  public void syncCurrentItem(int position) {
++    currentItem = position;
++    for (MediaPagerView view : boundViews) {
++      view.showPage(position, false);
++    }
++  }
++
++  @Override
++  public void completeScrollRequest(ScrollRequest request) {
++    if (request == null || request.completed()) {
++      return;
++    }
++    request.markCompleted();
++  }
++
++  @Override
++  public int getCurrentItem() {
++    return currentItem;
++  }
++
++  @Override
++  public boolean isScrollInProgress() {
++    return scrollInProgress;
++  }
++
++  @Override
++  public void setScrollInProgress(boolean inProgress) {
++    scrollInProgress = inProgress;
++    if (pageChangeListener != null) {
++      pageChangeListener.onScrollStateChanged(inProgress);
++    }
++  }
++
++  @Override
++  public void setPageChangeListener(PageChangeListener listener) {
++    pageChangeListener = listener;
++  }
++
++  /** All scroll requests the pager has been given, in the order they were issued. */
++  public List<ScrollRequest> requests() {
++    return requests;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPagerView.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPagerView.java
+new file mode 100644
+index 0000000..7212e1f
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPagerView.java
+@@ -0,0 +1,180 @@
++package org.signal.benchmark.mediaviewer;
++
++import android.content.Context;
++import android.graphics.Color;
++import android.view.Gravity;
++import android.view.MotionEvent;
++import android.view.View;
++import android.view.ViewConfiguration;
++import android.view.ViewGroup;
++import android.widget.TextView;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * The view that renders the paged gallery.
++ *
++ * <p>The view is deliberately small: it renders the page the pager asked for, turns horizontal
++ * drags into page changes and turns a vertical drag into a drag to dismiss. Everything the view
++ * observes is reported back through {@link PageListener} so the viewer stays in control.
++ */
++public final class MediaPagerView extends ViewGroup {
++  /** Callbacks raised by the view while the user interacts with the gallery. */
++  public interface PageListener {
++    void onPageRequested(int position);
++
++    void onDragStarted();
++
++    void onDragDismissed();
++  }
++
++  private final List<Long> attachmentIds = new ArrayList<>();
++  private final TextView pageLabel;
++  private final int touchSlop;
++  private final int dismissThreshold;
++
++  private PageListener pageListener;
++  private int currentPosition;
++  private float downX;
++  private float downY;
++  private float dragOffsetX;
++  private float dragOffsetY;
++  private boolean horizontalDrag;
++
++  public MediaPagerView(Context context) {
++    super(context);
++    touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
++    dismissThreshold = context.getResources().getDisplayMetrics().heightPixels / 3;
++
++    pageLabel = new TextView(context);
++    pageLabel.setGravity(Gravity.CENTER);
++    pageLabel.setTextColor(Color.WHITE);
++    pageLabel.setTextSize(20);
++    pageLabel.setBackgroundColor(Color.BLACK);
++    addView(pageLabel, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
++  }
++
++  public void setPageListener(PageListener listener) {
++    pageListener = listener;
++  }
++
++  public void setAttachmentIds(List<Long> ids) {
++    attachmentIds.clear();
++    if (ids != null) {
++      attachmentIds.addAll(ids);
++    }
++    if (currentPosition >= attachmentIds.size()) {
++      currentPosition = attachmentIds.size() - 1;
++    }
++    render();
++  }
++
++  public int getCurrentPosition() {
++    return currentPosition;
++  }
++
++  /** Moves the rendered page. The view never turns this into a scroll request of its own. */
++  public void showPage(int position, boolean animated) {
++    if (position < 0 || position >= attachmentIds.size()) {
++      return;
++    }
++    currentPosition = position;
++    if (!animated) {
++      pageLabel.setTranslationX(0f);
++      pageLabel.setTranslationY(0f);
++      pageLabel.setAlpha(1f);
++    }
++    render();
++  }
++
++  private void render() {
++    if (attachmentIds.isEmpty() || currentPosition < 0 || currentPosition >= attachmentIds.size()) {
++      pageLabel.setText("");
++      return;
++    }
++    pageLabel.setText(String.valueOf(attachmentIds.get(currentPosition)));
++  }
++
++  @Override
++  protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
++    int width = MeasureSpec.getSize(widthMeasureSpec);
++    int height = MeasureSpec.getSize(heightMeasureSpec);
++    for (int i = 0; i < getChildCount(); i++) {
++      measureChild(getChildAt(i), widthMeasureSpec, heightMeasureSpec);
++    }
++    setMeasuredDimension(width, height);
++  }
++
++  @Override
++  protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
++    for (int i = 0; i < getChildCount(); i++) {
++      View child = getChildAt(i);
++      child.layout(0, 0, right - left, bottom - top);
++    }
++  }
++
++  @Override
++  public boolean onTouchEvent(MotionEvent event) {
++    switch (event.getActionMasked()) {
++      case MotionEvent.ACTION_DOWN:
++        downX = event.getX();
++        downY = event.getY();
++        dragOffsetX = 0f;
++        dragOffsetY = 0f;
++        horizontalDrag = false;
++        return true;
++
++      case MotionEvent.ACTION_MOVE: {
++        float dx = event.getX() - downX;
++        float dy = event.getY() - downY;
++        if (!horizontalDrag && Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy)) {
++          horizontalDrag = true;
++        }
++        if (horizontalDrag) {
++          dragOffsetX = dx;
++          pageLabel.setTranslationX(dx);
++        } else {
++          dragOffsetY = dy;
++          pageLabel.setTranslationY(dy);
++        }
++        return true;
++      }
++
++      case MotionEvent.ACTION_UP:
++      case MotionEvent.ACTION_CANCEL: {
++        if (horizontalDrag) {
++          pageLabel.setTranslationX(0f);
++          dragOffsetX = 0f;
++          if (dragOffsetX < -touchSlop) {
++            requestPage(currentPosition + 1);
++          } else if (dragOffsetX > touchSlop) {
++            requestPage(currentPosition - 1);
++          }
++        } else {
++          float dy = dragOffsetY;
++          pageLabel.setTranslationY(0f);
++          dragOffsetY = 0f;
++          if (dy > dismissThreshold) {
++            if (pageListener != null) {
++              pageListener.onDragDismissed();
++            }
++          }
++        }
++        return true;
++      }
++
++      default:
++        return super.onTouchEvent(event);
++    }
++  }
++
++  private void requestPage(int position) {
++    if (position < 0 || position >= attachmentIds.size()) {
++      return;
++    }
++    if (pageListener != null) {
++      pageListener.onPageRequested(position);
++    }
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPagingSource.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPagingSource.java
+new file mode 100644
+index 0000000..8efb319
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPagingSource.java
+@@ -0,0 +1,55 @@
++package org.signal.benchmark.mediaviewer;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++/**
++ * An immutable window over the media gallery that backs the paged media viewer.
++ *
++ * <p>A source is never mutated in place. Whenever the gallery is invalidated a brand new source is
++ * created, anchored on the attachment that is currently open, so the viewer never observes a
++ * half updated window. The previous source keeps its own window and can be compared against the
++ * replacement.
++ */
++public final class MediaPagingSource {
++  private final long id;
++  private final long anchorAttachmentId;
++  private final List<Long> window;
++
++  private MediaPagingSource(long id, long anchorAttachmentId, List<Long> window) {
++    this.id = id;
++    this.anchorAttachmentId = anchorAttachmentId;
++    this.window = Collections.unmodifiableList(new ArrayList<>(window));
++  }
++
++  public static MediaPagingSource create(long id, long anchorAttachmentId, List<Long> window) {
++    return new MediaPagingSource(id, anchorAttachmentId, window == null ? Collections.emptyList() : window);
++  }
++
++  public long id() {
++    return id;
++  }
++
++  /** The attachment the window was requested for; it is the item the viewer stays anchored on. */
++  public long anchorAttachmentId() {
++    return anchorAttachmentId;
++  }
++
++  public List<Long> window() {
++    return window;
++  }
++
++  public boolean contains(long attachmentId) {
++    return window.contains(attachmentId);
++  }
++
++  public int indexOf(long attachmentId) {
++    return window.indexOf(attachmentId);
++  }
++
++  /** A copy of this source that points at a different anchor but keeps the same window. */
++  public MediaPagingSource reanchoredTo(long newAnchorAttachmentId) {
++    return new MediaPagingSource(id, newAnchorAttachmentId, window);
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPlaybackController.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPlaybackController.java
+new file mode 100644
+index 0000000..adf2833
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaPlaybackController.java
+@@ -0,0 +1,18 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * Runtime boundary for media playback inside the viewer.
++ */
++public interface MediaPlaybackController {
++
++  /** Starts playback of the given attachment. Returns true when playback actually started. */
++  boolean play(long attachmentId);
++
++  void pause();
++
++  void stop();
++
++  boolean isPlaying();
++
++  boolean isVideoPlaying();
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaRail.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaRail.java
+new file mode 100644
+index 0000000..3cc5f6e
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaRail.java
+@@ -0,0 +1,25 @@
++package org.signal.benchmark.mediaviewer;
++
++import java.util.List;
++
++/**
++ * Runtime boundary for the album rail.
++ *
++ * <p>The rail mirrors the gallery the pager is showing. Selecting a rail item updates the rail
++ * selection right away, while the pager animates to the matching page afterwards.
++ */
++public interface MediaRail {
++
++  /** Raised when the user picks an item in the album rail. */
++  interface RailItemClickListener {
++    void onRailItemClicked(long attachmentId, int position);
++  }
++
++  int getSelectedPosition();
++
++  void setSelectedPosition(int position);
++
++  void setItems(List<Long> attachmentIds);
++
++  void setRailItemClickListener(RailItemClickListener listener);
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaRailController.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaRailController.java
+new file mode 100644
+index 0000000..3d0484f
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaRailController.java
+@@ -0,0 +1,60 @@
++package org.signal.benchmark.mediaviewer;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++/**
++ * Album rail boundary.
++ *
++ * <p>The rail keeps the order of the gallery it was given and only ever reports a selection; it
++ * never reorders or drops items on its own.
++ */
++public final class MediaRailController implements MediaRail {
++  private final List<MediaRailView> boundViews = new ArrayList<>();
++  private List<Long> items = Collections.emptyList();
++  private int selectedPosition = -1;
++  private RailItemClickListener listener;
++
++  public void bind(MediaRailView view) {
++    boundViews.add(view);
++    view.setRailListener(new MediaRailView.RailListener() {
++      @Override
++      public void onRailItemClicked(long attachmentId, int position) {
++        if (listener != null) {
++          listener.onRailItemClicked(attachmentId, position);
++        }
++      }
++    });
++  }
++
++  @Override
++  public int getSelectedPosition() {
++    return selectedPosition;
++  }
++
++  @Override
++  public void setSelectedPosition(int position) {
++    selectedPosition = position;
++    for (MediaRailView view : boundViews) {
++      view.setSelectedPosition(position);
++    }
++  }
++
++  @Override
++  public void setItems(List<Long> attachmentIds) {
++    items = attachmentIds == null ? Collections.emptyList() : new ArrayList<>(attachmentIds);
++    for (MediaRailView view : boundViews) {
++      view.setItems(items);
++    }
++  }
++
++  @Override
++  public void setRailItemClickListener(RailItemClickListener listener) {
++    this.listener = listener;
++  }
++
++  public List<Long> items() {
++    return items;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaRailView.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaRailView.java
+new file mode 100644
+index 0000000..ced6244
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaRailView.java
+@@ -0,0 +1,72 @@
++package org.signal.benchmark.mediaviewer;
++
++import android.content.Context;
++import android.graphics.Color;
++import android.view.Gravity;
++import android.view.View;
++import android.widget.HorizontalScrollView;
++import android.widget.LinearLayout;
++import android.widget.TextView;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/**
++ * The album rail. It shows one entry per attachment of the gallery in the order the gallery
++ * delivered them and reports the selection to the viewer.
++ */
++public final class MediaRailView extends HorizontalScrollView {
++  /** Raised when the user picks an entry in the album rail. */
++  public interface RailListener {
++    void onRailItemClicked(long attachmentId, int position);
++  }
++
++  private final LinearLayout row;
++  private final List<TextView> entries = new ArrayList<>();
++  private RailListener railListener;
++  private List<Long> attachmentIds = new ArrayList<>();
++
++  public MediaRailView(Context context) {
++    super(context);
++    row = new LinearLayout(context);
++    row.setOrientation(LinearLayout.HORIZONTAL);
++    row.setGravity(Gravity.CENTER_VERTICAL);
++    addView(row, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
++  }
++
++  public void setRailListener(RailListener listener) {
++    railListener = listener;
++  }
++
++  public void setItems(List<Long> ids) {
++    attachmentIds = ids == null ? new ArrayList<>() : new ArrayList<>(ids);
++    row.removeAllViews();
++    entries.clear();
++    for (int i = 0; i < attachmentIds.size(); i++) {
++      final long attachmentId = attachmentIds.get(i);
++      final int position = i;
++      TextView entry = new TextView(getContext());
++      entry.setText(String.valueOf(attachmentId));
++      entry.setTextColor(Color.WHITE);
++      entry.setGravity(Gravity.CENTER);
++      entry.setPadding(24, 24, 24, 24);
++      entry.setBackgroundColor(Color.DKGRAY);
++      entry.setOnClickListener(new OnClickListener() {
++        @Override
++        public void onClick(View view) {
++          if (railListener != null) {
++            railListener.onRailItemClicked(attachmentId, position);
++          }
++        }
++      });
++      entries.add(entry);
++      row.addView(entry);
++    }
++  }
++
++  public void setSelectedPosition(int position) {
++    for (int i = 0; i < entries.size(); i++) {
++      entries.get(i).setBackgroundColor(i == position ? Color.GRAY : Color.DKGRAY);
++    }
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerActivity.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerActivity.java
+index 201b36a..c07cad6 100644
+--- a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerActivity.java
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerActivity.java
+@@ -1,29 +1,189 @@
+ package org.signal.benchmark.mediaviewer;
+ 
+ import android.app.Activity;
++import android.graphics.Color;
+ import android.os.Bundle;
++import android.view.Gravity;
++import android.view.View;
++import android.view.ViewGroup;
+ import android.widget.Button;
++import android.widget.FrameLayout;
+ import android.widget.LinearLayout;
+ import android.widget.TextView;
++
+ import org.json.JSONException;
+ import org.json.JSONObject;
+ 
+-public final class MediaViewerActivity extends Activity {
+-  private MediaViewerPageOwner owner; private TextView status;
++/**
++ * Hosts the paged media viewer.
++ *
++ * <p>The activity owns the views, the page owner owns the state of the gallery. Everything that
++ * happens between the two goes through the runtime boundaries of the page owner, so the pager, the
++ * album rail, the repository, the playback and the dismissal stay replaceable.
++ */
++public final class MediaViewerActivity extends Activity implements MediaViewerDismissalController {
++  private static final String STATE_CURRENT_ATTACHMENT_ID = "current_attachment_id";
++
++  private MediaViewerPageOwner owner;
++  private TextView status;
++  private MediaPagerView pagerView;
++  private MediaRailView railView;
++  private LinearLayout topChrome;
++  private LinearLayout bottomChrome;
++
+   @Override public void onCreate(Bundle state) {
+-    super.onCreate(state); owner = new MediaViewerPageOwner();
+-    LinearLayout page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL); page.setPadding(32, 32, 32, 32);
+-    TextView title = new TextView(this); title.setText("Media viewer"); title.setTextSize(24); status = new TextView(this);
+-    Button next = new Button(this); next.setText("Next media"); next.setOnClickListener(view -> dispatch(nextEvent()));
+-    Button dismiss = new Button(this); dismiss.setText("Dismiss"); dismiss.setOnClickListener(view -> dispatch(dismissEvent()));
+-    page.addView(title); page.addView(next); page.addView(dismiss); page.addView(status); setContentView(page);
+-    try { owner.mount(new JSONObject()); syncSurface(); } catch (JSONException error) { status.setText(error.getMessage()); }
+-  }
+-  public void prepare(JSONObject given) throws JSONException { owner.mount(given); syncSurface(); }
+-  public void dispatch(JSONObject event) { try { owner.dispatch(event); syncSurface(); } catch (JSONException error) { status.setText(error.getMessage()); } }
+-  public MediaViewerPageOwner owner() { return owner; }
+-  public String pageOwnerId() { return "MediaViewerActivity:" + System.identityHashCode(this); }
+-  private void syncSurface() throws JSONException { status.setText(owner.snapshot().getJSONObject("state").toString()); }
+-  private static JSONObject nextEvent() { try { return new JSONObject().put("name", "pageScrolledAndSettled").put("positions", new org.json.JSONArray().put(1)); } catch (JSONException error) { throw new IllegalStateException(error); } }
+-  private static JSONObject dismissEvent() { try { return new JSONObject().put("name", "dragDismissed").put("toSharedElement", false); } catch (JSONException error) { throw new IllegalStateException(error); } }
++    super.onCreate(state);
++
++    FrameLayout root = new FrameLayout(this);
++
++    pagerView = new MediaPagerView(this);
++    root.addView(pagerView, new FrameLayout.LayoutParams(
++        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
++
++    railView = new MediaRailView(this);
++    FrameLayout.LayoutParams railParams = new FrameLayout.LayoutParams(
++        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++    railParams.gravity = Gravity.BOTTOM;
++    root.addView(railView, railParams);
++
++    topChrome = new LinearLayout(this);
++    topChrome.setOrientation(LinearLayout.HORIZONTAL);
++    topChrome.setBackgroundColor(Color.DKGRAY);
++    topChrome.setPadding(32, 32, 32, 32);
++    TextView title = new TextView(this);
++    title.setText("Media viewer");
++    title.setTextSize(24);
++    topChrome.addView(title);
++
++    FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
++        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++    topParams.gravity = Gravity.TOP;
++    root.addView(topChrome, topParams);
++
++    bottomChrome = new LinearLayout(this);
++    bottomChrome.setOrientation(LinearLayout.HORIZONTAL);
++    bottomChrome.setGravity(Gravity.END);
++    bottomChrome.setPadding(32, 32, 32, 32);
++    Button next = new Button(this);
++    next.setText("Next media");
++    next.setOnClickListener(view -> dispatch(nextEvent()));
++    Button dismiss = new Button(this);
++    dismiss.setText("Dismiss");
++    dismiss.setOnClickListener(view -> dispatch(dismissEvent()));
++    bottomChrome.addView(next);
++    bottomChrome.addView(dismiss);
++
++    status = new TextView(this);
++    status.setTextSize(10);
++    status.setPadding(dp(16), dp(16), dp(16), dp(16));
++    FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(
++        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++    statusParams.gravity = Gravity.BOTTOM;
++    statusParams.bottomMargin = dp(96);
++    root.addView(status, statusParams);
++
++    setContentView(root);
++
++    MediaPagerController pager = new MediaPagerController();
++    pager.bind(pagerView);
++    MediaRailController rail = new MediaRailController();
++    rail.bind(railView);
++
++    owner = new MediaViewerPageOwner(
++        pager,
++        rail,
++        new GalleryAttachmentRepository(),
++        new DefaultMediaPlaybackController(),
++        new DefaultVoiceNotePlaybackController(),
++        new DefaultChromeAutoHideController(),
++        this);
++
++    try {
++      owner.mount(new JSONObject());
++      if (state != null) {
++        owner.restoreCurrentAttachment(state.getLong(STATE_CURRENT_ATTACHMENT_ID, -1L));
++      }
++      syncSurface();
++    } catch (JSONException error) {
++      status.setText(error.getMessage());
++    }
++  }
++
++  @Override protected void onSaveInstanceState(Bundle outState) {
++    super.onSaveInstanceState(outState);
++    if (owner != null) {
++      outState.putLong(STATE_CURRENT_ATTACHMENT_ID, owner.currentAttachmentId());
++    }
++  }
++
++  /** Opens the viewer on the attachment described by {@code given}. */
++  public void prepare(JSONObject given) throws JSONException {
++    owner.mount(given);
++    syncSurface();
++  }
++
++  /** Applies an event to the viewer. */
++  public void dispatch(JSONObject event) {
++    try {
++      owner.dispatch(event);
++      syncSurface();
++    } catch (JSONException error) {
++      status.setText(error.getMessage());
++    }
++  }
++
++  public MediaViewerPageOwner owner() {
++    return owner;
++  }
++
++  public String pageOwnerId() {
++    return "MediaViewerActivity:" + System.identityHashCode(this);
++  }
++
++  @Override public void requestSharedElementExit(long attachmentId) {
++    // The shared element transition back to the attachment the viewer was opened with is driven by
++    // the host of the activity.
++  }
++
++  @Override public void completeDismissal() {
++    finish();
++  }
++
++  @Override protected void onDestroy() {
++    if (owner != null) {
++      owner.release();
++    }
++    super.onDestroy();
++  }
++
++  private void syncSurface() throws JSONException {
++    status.setText(owner.snapshot().getJSONObject("state").toString());
++    pagerView.setAttachmentIds(owner.visibleAttachmentIds());
++    pagerView.showPage(owner.currentPosition(), false);
++    railView.setItems(owner.visibleAttachmentIds());
++    railView.setSelectedPosition(owner.selectedPosition());
++    int chromeVisibility = owner.isChromeVisible() ? View.VISIBLE : View.GONE;
++    topChrome.setVisibility(chromeVisibility);
++    bottomChrome.setVisibility(chromeVisibility);
++  }
++
++  private int dp(int value) {
++    return (int) (value * getResources().getDisplayMetrics().density);
++  }
++
++  private static JSONObject nextEvent() {
++    try {
++      return new JSONObject().put("name", "pageScrolledAndSettled").put("positions", new org.json.JSONArray().put(1));
++    } catch (JSONException error) {
++      throw new IllegalStateException(error);
++    }
++  }
++
++  private static JSONObject dismissEvent() {
++    try {
++      return new JSONObject().put("name", "dragDismissed").put("toSharedElement", false);
++    } catch (JSONException error) {
++      throw new IllegalStateException(error);
++    }
++  }
+ }
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerDismissalController.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerDismissalController.java
+new file mode 100644
+index 0000000..0ac7678
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerDismissalController.java
+@@ -0,0 +1,17 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * Runtime boundary for the dismissal of the media viewer.
++ *
++ * <p>The viewer asks for the shared element exit when the media that is being dismissed is the one
++ * that was opened, and asks for the plain dismissal otherwise. The completion of the dismissal is
++ * always delivered through this boundary so the viewer never tears itself down directly.
++ */
++public interface MediaViewerDismissalController {
++
++  /** Requests the shared element exit back to the attachment the viewer was opened from. */
++  void requestSharedElementExit(long attachmentId);
++
++  /** Completes the dismissal and closes the viewer. */
++  void completeDismissal();
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerPageOwner.java b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerPageOwner.java
+index b98c45c..5ff5c9e 100644
+--- a/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerPageOwner.java
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/MediaViewerPageOwner.java
+@@ -4,15 +4,1126 @@ import org.json.JSONArray;
+ import org.json.JSONException;
+ import org.json.JSONObject;
+ 
+-/** Focused v8.31.2 legacy single-item preview. */
+-public final class MediaViewerPageOwner {
+-  private JSONObject state = new JSONObject(); private JSONArray effects = new JSONArray(); private JSONArray actions = new JSONArray(); private JSONArray calls = new JSONArray();
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.HashMap;
++import java.util.LinkedHashSet;
++import java.util.List;
++import java.util.Map;
++import java.util.Set;
++
++/**
++ * Drives the paged media viewer.
++ *
++ * <p>The viewer opens on a single attachment and then pages through the whole gallery. The page
++ * owner owns the state of that gallery and coordinates the pager, the album rail, the attachment
++ * repository, media playback and the dismissal of the viewer.
++ *
++ * <p>Every interaction with the outside world happens through an explicit runtime boundary:
++ * {@link MediaPager}, {@link MediaRail}, {@link AttachmentRepository},
++ * {@link MediaPlaybackController}, {@link VoiceNotePlaybackController},
++ * {@link ChromeAutoHideController} and {@link MediaViewerDismissalController}.
++ */
++public final class MediaViewerPageOwner implements MediaPager.PageChangeListener {
++
++  private static final String STEP_APPLY_PAGED_DATA = "applyPagedData";
++  private static final String STEP_PAGER_IDLE = "pagerIdle";
++  private static final String STEP_PAGE_SCROLLED = "pageScrolled";
++  private static final String STEP_PAGE_SETTLED = "pageSettled";
++  private static final String STEP_RAIL_ITEM_CLICKED = "railItemClicked";
++  private static final String STEP_DATA_INVALIDATED = "dataInvalidated";
++  private static final String STEP_MEDIA_READY = "mediaReady";
++  private static final String STEP_DRAG_STARTED = "dragStarted";
++  private static final String STEP_DRAG_DISMISSED = "dragDismissed";
++  private static final String STEP_VIDEO_PLAYBACK_REQUESTED = "videoPlaybackRequested";
++  private static final String STEP_VOICE_NOTE_PLAYBACK_REQUESTED = "voiceNotePlaybackRequested";
++  private static final String STEP_CHROME_AUTO_HIDE_REQUESTED = "chromeAutoHideRequested";
++
++  /**
++   * The event names the viewer understands. A name may also describe a sequence of steps, see
++   * {@link #dispatch(JSONObject)}.
++   */
++  private static final Map<String, String> STEP_ALIASES = new HashMap<>();
++
++  static {
++    STEP_ALIASES.put("applypageddata", STEP_APPLY_PAGED_DATA);
++    STEP_ALIASES.put("pagedataapplied", STEP_APPLY_PAGED_DATA);
++    STEP_ALIASES.put("pageridle", STEP_PAGER_IDLE);
++    STEP_ALIASES.put("idle", STEP_PAGER_IDLE);
++    STEP_ALIASES.put("pagescrolled", STEP_PAGE_SCROLLED);
++    STEP_ALIASES.put("scrolled", STEP_PAGE_SCROLLED);
++    STEP_ALIASES.put("pagesettled", STEP_PAGE_SETTLED);
++    STEP_ALIASES.put("settled", STEP_PAGE_SETTLED);
++    STEP_ALIASES.put("railitemclicked", STEP_RAIL_ITEM_CLICKED);
++    STEP_ALIASES.put("railclicked", STEP_RAIL_ITEM_CLICKED);
++    STEP_ALIASES.put("datainvalidated", STEP_DATA_INVALIDATED);
++    STEP_ALIASES.put("invalidated", STEP_DATA_INVALIDATED);
++    STEP_ALIASES.put("mediaready", STEP_MEDIA_READY);
++    STEP_ALIASES.put("mediabecameready", STEP_MEDIA_READY);
++    STEP_ALIASES.put("dragstarted", STEP_DRAG_STARTED);
++    STEP_ALIASES.put("dragdismissed", STEP_DRAG_DISMISSED);
++    STEP_ALIASES.put("videoplaybackrequested", STEP_VIDEO_PLAYBACK_REQUESTED);
++    STEP_ALIASES.put("videoplaybackstarted", STEP_VIDEO_PLAYBACK_REQUESTED);
++    STEP_ALIASES.put("videostarted", STEP_VIDEO_PLAYBACK_REQUESTED);
++    STEP_ALIASES.put("playbackrequested", STEP_VIDEO_PLAYBACK_REQUESTED);
++    STEP_ALIASES.put("voicenoteplaybackrequested", STEP_VOICE_NOTE_PLAYBACK_REQUESTED);
++    STEP_ALIASES.put("voicenoteplaybackstarted", STEP_VOICE_NOTE_PLAYBACK_REQUESTED);
++    STEP_ALIASES.put("voicenotestarted", STEP_VOICE_NOTE_PLAYBACK_REQUESTED);
++    STEP_ALIASES.put("chromeautohide", STEP_CHROME_AUTO_HIDE_REQUESTED);
++    STEP_ALIASES.put("chromeautohiderequested", STEP_CHROME_AUTO_HIDE_REQUESTED);
++    STEP_ALIASES.put("chromehidden", STEP_CHROME_AUTO_HIDE_REQUESTED);
++  }
++
++  private final MediaPager pager;
++  private final MediaRail rail;
++  private final GalleryAttachmentState repository;
++  private final MediaPlaybackController playback;
++  private final VoiceNotePlaybackController voiceNotes;
++  private final ChromeAutoHideController chrome;
++  private final MediaViewerDismissalController dismissal;
++
++  private final List<Long> itemIds = new ArrayList<>();
++  private final Map<Long, JSONObject> itemDetails = new HashMap<>();
++  private final Set<Long> readyAttachments = new LinkedHashSet<>();
++
++  private long startingAttachmentId = -1L;
++  private long currentAttachmentId = -1L;
++  private long selectedAttachmentId = -1L;
++  private int pagerPosition = -1;
++
++  private boolean pagedDataApplied;
++  private int pageApplicationCount;
++  private boolean placeholderReplaced;
++  private List<Long> appliedPage;
++  private List<Long> pendingPage;
++  private List<Long> laterPage;
++  private boolean laterPageApplied;
++
++  private boolean pagerScrollInProgress;
++  private ScrollRequest scrollRequest;
++  private int scrollRequestCount;
++  private int scrollRequestCompletionCount;
++
++  private MediaPagingSource pagingSource;
++  private long pagingSourceId;
++  private long pagingSourceGeneration;
++  private int refreshCount;
++  private long refreshAnchorAttachmentId = -1L;
++
++  private boolean mediaReady;
++  private boolean finished;
++  private String finishReason;
++  private boolean sharedElementExitRequested;
++  private boolean hasSharedElementTransition;
++  private boolean videoPlaying;
++  private boolean voiceNotePlaying;
++  private boolean currentExists = true;
++  private boolean currentStillViewable = true;
++
++  private JSONArray effects = new JSONArray();
++  private JSONArray actions = new JSONArray();
++  private JSONArray calls = new JSONArray();
++  private JSONArray timeline = new JSONArray();
++
++  public MediaViewerPageOwner() {
++    this(new MediaPagerController(),
++         new MediaRailController(),
++         new GalleryAttachmentRepository(),
++         new DefaultMediaPlaybackController(),
++         new DefaultVoiceNotePlaybackController(),
++         new DefaultChromeAutoHideController(),
++         new NoOpDismissalController());
++  }
++
++  public MediaViewerPageOwner(MediaPager pager,
++                              MediaRail rail,
++                              GalleryAttachmentState repository,
++                              MediaPlaybackController playback,
++                              VoiceNotePlaybackController voiceNotes,
++                              ChromeAutoHideController chrome,
++                              MediaViewerDismissalController dismissal) {
++    this.pager = pager;
++    this.rail = rail;
++    this.repository = repository;
++    this.playback = playback;
++    this.voiceNotes = voiceNotes;
++    this.chrome = chrome;
++    this.dismissal = dismissal;
++
++    pager.setPageChangeListener(this);
++    rail.setRailItemClickListener(new MediaRail.RailItemClickListener() {
++      @Override
++      public void onRailItemClicked(long attachmentId, int position) {
++        try {
++          handleRailItemClicked(new JSONObject().put("attachmentId", attachmentId));
++        } catch (JSONException error) {
++          recordFailure(error);
++        }
++      }
++    });
++  }
++
++  // ---------------------------------------------------------------------------------------------
++  // Mounting
++  // ---------------------------------------------------------------------------------------------
++
++  /**
++   * Opens the viewer on the given attachment.
++   *
++   * <p>Until the gallery has been delivered the viewer shows a single item placeholder for the
++   * attachment it was opened with.
++   */
+   public void mount(JSONObject given) throws JSONException {
+-    state = new JSONObject().put("legacySingleItemPreview", true).put("finished", false).put("items", new JSONArray());
+-    JSONObject initial = given.optJSONObject("initialItem"); if (initial != null) state.put("currentAttachmentId", initial.optLong("id"));
+-    effects = new JSONArray(); actions = new JSONArray(); calls = new JSONArray().put("MediaViewerPageOwner.mount");
++    reset();
++
++    calls.put("MediaViewerPageOwner.mount");
++
++    if (given == null) {
++      given = new JSONObject();
++    }
++
++    long started = given.optLong("startingAttachmentId", -1L);
++    JSONObject initialItem = given.optJSONObject("initialItem");
++    long initialAttachmentId = initialItem != null ? initialItem.optLong("id", -1L) : -1L;
++    if (initialAttachmentId < 0L) {
++      initialAttachmentId = started;
++    }
++    if (started < 0L) {
++      started = initialAttachmentId;
++    }
++
++    startingAttachmentId = started;
++    currentAttachmentId = initialAttachmentId;
++    selectedAttachmentId = initialAttachmentId;
++
++    if (initialAttachmentId >= 0L) {
++      JSONObject placeholder = initialItem != null ? new JSONObject(initialItem.toString()) : new JSONObject();
++      placeholder.put("id", initialAttachmentId);
++      itemDetails.put(initialAttachmentId, placeholder);
++      itemIds.add(initialAttachmentId);
++    }
++
++    pagerScrollInProgress = given.optBoolean("pagerScrollInProgress", false);
++    hasSharedElementTransition = given.optBoolean("hasSharedElementTransition", false);
++    pager.setScrollInProgress(pagerScrollInProgress);
++
++    boolean alreadyReady = given.optBoolean("mediaReady",
++        initialItem != null && initialItem.optBoolean("mediaReady", false));
++    if (alreadyReady) {
++      markReady(currentAttachmentId);
++    }
++
++    videoPlaying = given.optBoolean("videoPlaying", false);
++    voiceNotePlaying = given.optBoolean("voiceNotePlaying", false);
++
++    laterPage = readPage(given.optJSONArray("laterPage"));
++
++    JSONObject requestJson = given.optJSONObject("scrollRequest");
++    if (requestJson != null) {
++      ScrollRequest request = new ScrollRequest(
++          requestJson.optLong("id", 1L),
++          requestJson.optInt("position", 0),
++          requestJson.optBoolean("animated", true));
++      request.markStarted();
++      scrollRequest = request;
++      scrollRequestCount++;
++    }
++
++    int explicitPosition = given.optInt("position", -1);
++
++    List<Long> page = readPage(given.optJSONArray("page"));
++    if (page != null) {
++      pendingPage = page;
++      if (pagerScrollInProgress) {
++        deferPage(page);
++      } else {
++        applyPage(page, explicitPosition);
++      }
++    } else if (given.optBoolean("pagedDataApplied", false)) {
++      pagedDataApplied = true;
++    }
++
++    for (Long attachmentId : itemIds) {
++      repository.setAttachmentExists(attachmentId, true);
++      repository.setAttachmentViewableInGallery(attachmentId, true);
++    }
++
++    JSONObject repositoryJson = given.optJSONObject("repository");
++    if (repositoryJson != null) {
++      currentExists = repositoryJson.optBoolean("currentExists", true);
++      currentStillViewable = repositoryJson.optBoolean("currentStillViewable", true);
++      repository.setAttachmentExists(currentAttachmentId, currentExists);
++      repository.setAttachmentViewableInGallery(currentAttachmentId, currentStillViewable);
++    }
++
++    recordTimeline("mount");
++  }
++
++  // ---------------------------------------------------------------------------------------------
++  // Events
++  // ---------------------------------------------------------------------------------------------
++
++  /**
++   * Applies an event to the viewer.
++   *
++   * <p>An event name may describe a sequence of steps, for example {@code applyPagedDataThenPagerIdle}.
++   * The steps are applied in the order they are named.
++   */
++  public void dispatch(JSONObject event) throws JSONException {
++    if (event == null) {
++      event = new JSONObject();
++    }
++
++    String name = event.optString("name");
++    calls.put("MediaViewerPageOwner.dispatch:" + name);
++
++    for (String step : splitSteps(name)) {
++      String normalized = normalizeStep(step);
++      handleStep(normalized, event);
++      recordTimeline(normalized);
++    }
++  }
++
++  private void handleStep(String step, JSONObject event) throws JSONException {
++    switch (step) {
++      case STEP_APPLY_PAGED_DATA:
++        handleApplyPagedData(event);
++        break;
++      case STEP_PAGER_IDLE:
++        handlePagerIdle(event);
++        break;
++      case STEP_PAGE_SCROLLED:
++        handlePageScrolled(event);
++        break;
++      case STEP_PAGE_SETTLED:
++        handlePageSettled(event);
++        break;
++      case STEP_RAIL_ITEM_CLICKED:
++        handleRailItemClicked(event);
++        break;
++      case STEP_DATA_INVALIDATED:
++        handleDataInvalidated(event);
++        break;
++      case STEP_MEDIA_READY:
++        handleMediaReady(event);
++        break;
++      case STEP_DRAG_STARTED:
++        handleDragStarted();
++        break;
++      case STEP_DRAG_DISMISSED:
++        handleDragDismissed(event);
++        break;
++      case STEP_VIDEO_PLAYBACK_REQUESTED:
++        handleVideoPlaybackRequested(event);
++        break;
++      case STEP_VOICE_NOTE_PLAYBACK_REQUESTED:
++        handleVoiceNotePlaybackRequested(event);
++        break;
++      case STEP_CHROME_AUTO_HIDE_REQUESTED:
++        handleChromeAutoHideRequested(event);
++        break;
++      default:
++        effect("unsupportedEvent", new JSONObject().put("name", step));
++        break;
++    }
++  }
++
++  /**
++   * Applies the page the gallery delivered.
++   *
++   * <p>While the pager is moving the page is held back: the visible content may not be replaced in
++   * the middle of a gesture. The held back page is applied as soon as the pager goes idle.
++   */
++  private void handleApplyPagedData(JSONObject event) throws JSONException {
++    List<Long> page = selectPage(event);
++    if (page == null) {
++      effect("pageUnavailable", null);
++      return;
++    }
++
++    if (pagerScrollInProgress) {
++      deferPage(page);
++      return;
++    }
++
++    applyPage(page, -1);
++  }
++
++  /** The pager stopped moving; a page that was held back can be shown now. */
++  private void handlePagerIdle(JSONObject event) throws JSONException {
++    pagerScrollInProgress = false;
++    pager.setScrollInProgress(false);
++
++    if (pendingPage != null && !pendingPage.equals(appliedPage)) {
++      applyPage(pendingPage, -1);
++    }
++  }
++
++  /**
++   * The pager reported the pages it moved through.
++   *
++   * <p>These callbacks are raised while the pager preloads neighbouring pages. They only report a
++   * position, they never become a scroll request.
++   */
++  private void handlePageScrolled(JSONObject event) throws JSONException {
++    if (!pagedDataApplied) {
++      // A preload callback that arrives before the first real page must not reach the pager at all.
++      return;
++    }
++
++    JSONArray positions = event.optJSONArray("positions");
++    if (positions == null) {
++      int position = event.optInt("position", -1);
++      if (position < 0) {
++        return;
++      }
++      positions = new JSONArray().put(position);
++    }
++
++    for (int i = 0; i < positions.length(); i++) {
++      int position = positions.optInt(i, -1);
++      calls.put("MediaPagerController.onPageScrolled(position=" + position + ")");
++    }
++  }
++
++  /**
++   * The pager settled on a page.
++   *
++   * <p>Settling on the page a scroll request asked for consumes that request and hands the
++   * completion back to the pager exactly once.
++   */
++  private void handlePageSettled(JSONObject event) throws JSONException {
++    int position = event.optInt("position", -1);
++
++    if (!pagedDataApplied) {
++      // A preload callback that arrives before the first real page must not reach the pager at all.
++      return;
++    }
++
++    if (position < 0) {
++      JSONArray positions = event.optJSONArray("positions");
++      if (positions != null && positions.length() > 0) {
++        position = positions.optInt(positions.length() - 1, -1);
++      }
++    }
++
++    if (position < 0 || position >= itemIds.size()) {
++      return;
++    }
++
++    if (scrollRequest != null && scrollRequest.position() == position) {
++      pager.completeScrollRequest(scrollRequest);
++      JSONObject details = scrollRequest.toJson();
++      details.put("attachmentId", itemIds.get(position));
++      action("scrollRequestCompleted", details);
++      scrollRequestCompletionCount++;
++      calls.put("MediaPagerController.completeScrollRequest(id=" + scrollRequest.id() + ")");
++      scrollRequest = null;
++    }
++
++    pagerPosition = position;
++    currentAttachmentId = itemIds.get(position);
++    selectedAttachmentId = currentAttachmentId;
++    rail.setSelectedPosition(position);
++    mediaReady = isReady(currentAttachmentId);
++
++    stopPlayback();
++    chrome.show();
++  }
++
++  /**
++   * The user picked an item in the album rail.
++   *
++   * <p>The rail selection is applied right away, the pager animates to the matching page
++   * afterwards.
++   */
++  private void handleRailItemClicked(JSONObject event) throws JSONException {
++    long attachmentId = event.optLong("attachmentId", -1L);
++    int index = itemIds.indexOf(attachmentId);
++    if (index < 0) {
++      effect("railSelectionIgnored", new JSONObject().put("attachmentId", attachmentId));
++      return;
++    }
++
++    selectedAttachmentId = attachmentId;
++    currentAttachmentId = attachmentId;
++    rail.setSelectedPosition(index);
++    action("railSelectionChanged",
++        new JSONObject().put("attachmentId", attachmentId).put("position", index));
++
++    if (index != pagerPosition) {
++      requestScroll(index, true, "railSelection");
++    }
++  }
++
++  /**
++   * The attachment the viewer is showing was invalidated.
++   *
++   * <p>The viewer asks the repository whether the attachment still exists. A deleted attachment
++   * closes the viewer, an attachment that only left the viewable gallery keeps the viewer open on
++   * the media it was opened with.
++   */
++  private void handleDataInvalidated(JSONObject event) throws JSONException {
++    long attachmentId = currentAttachmentId;
++
++    boolean exists = repository.exists(attachmentId);
++    currentExists = exists;
++    calls.put("AttachmentRepository.exists(attachmentId=" + attachmentId + ")");
++
++    if (!exists) {
++      effect("attachmentDeleted", new JSONObject().put("attachmentId", attachmentId));
++      finish("attachmentDeleted");
++      return;
++    }
++
++    boolean viewable = repository.isViewableInGallery(attachmentId);
++    currentStillViewable = viewable;
++    calls.put("AttachmentRepository.isViewableInGallery(attachmentId=" + attachmentId + ")");
++
++    // The gallery is requested again for the attachment that is currently open. The previous window
++    // is never mutated, a brand new source takes its place.
++    MediaPagingSource refreshed = MediaPagingSource.create(
++        ++pagingSourceId, attachmentId, refreshedWindow(viewable));
++    pagingSource = refreshed;
++    pagingSourceGeneration++;
++    refreshCount++;
++    refreshAnchorAttachmentId = attachmentId;
++
++    JSONObject details = new JSONObject();
++    details.put("generation", pagingSourceGeneration);
++    details.put("anchorAttachmentId", attachmentId);
++    details.put("attachmentIds", new JSONArray(refreshed.window()));
++    action("pagingSourceCreated", details);
++    calls.put("MediaPagingSource.create(anchor=" + attachmentId + ")");
++    effect("galleryRefreshed", details);
++  }
++
++  /** The media of an attachment finished loading. */
++  private void handleMediaReady(JSONObject event) throws JSONException {
++    long attachmentId = event.optLong("attachmentId", currentAttachmentId);
++    markReady(attachmentId);
++    effect("mediaReady", new JSONObject().put("attachmentId", attachmentId));
++  }
++
++  /** The user started dragging the media away. */
++  private void handleDragStarted() throws JSONException {
++    stopPlayback();
++    action("dragStarted", null);
++  }
++
++  /**
++   * The user completed a drag to dismiss.
++   *
++   * <p>The shared element exit is only requested when the media that is being dismissed can
++   * actually return to the attachment the viewer was opened with. The viewer itself only closes
++   * once the drag has been completed.
++   */
++  private void handleDragDismissed(JSONObject event) throws JSONException {
++    boolean toSharedElement = event.optBoolean("toSharedElement", false);
++    boolean returnsToSharedElement =
++        hasSharedElementTransition && (toSharedElement || currentAttachmentId == startingAttachmentId);
++
++    if (returnsToSharedElement) {
++      sharedElementExitRequested = true;
++      dismissal.requestSharedElementExit(currentAttachmentId);
++      calls.put("MediaViewerActivity.requestSharedElementExit(attachmentId=" + currentAttachmentId + ")");
++      action("sharedElementExitRequested", new JSONObject().put("attachmentId", currentAttachmentId));
++    } else {
++      action("sharedElementExitSkipped",
++          new JSONObject()
++              .put("attachmentId", currentAttachmentId)
++              .put("startingAttachmentId", startingAttachmentId));
++    }
++
++    finish("dragDismissed");
++  }
++
++  /** A video of the current page should start playing. */
++  private void handleVideoPlaybackRequested(JSONObject event) throws JSONException {
++    long attachmentId = event.optLong("attachmentId", currentAttachmentId);
++
++    if (voiceNotePlaying) {
++      // A video never plays on top of a voice note that is already running.
++      voiceNotes.pause();
++      voiceNotePlaying = false;
++      calls.put("VoiceNotePlaybackController.pause()");
++      action("voiceNotePaused", new JSONObject().put("reason", "videoPlaybackStarted"));
++    }
++
++    playback.play(attachmentId);
++    videoPlaying = true;
++
++    // The chrome stays visible while a video is playing.
++    chrome.setAutoHideEnabled(false);
++    chrome.show();
++
++    action("videoPlaybackStarted", new JSONObject().put("attachmentId", attachmentId));
++  }
++
++  /** A voice note is playing somewhere else; the viewer must not compete with it. */
++  private void handleVoiceNotePlaybackRequested(JSONObject event) throws JSONException {
++    if (videoPlaying) {
++      playback.pause();
++      videoPlaying = false;
++      calls.put("MediaPlaybackController.pause()");
++      action("videoPaused", new JSONObject().put("reason", "voiceNotePlaybackStarted"));
++    }
++
++    voiceNotePlaying = true;
++    action("voiceNotePlaybackObserved", new JSONObject().put("playing", voiceNotePlaying));
++  }
++
++  /** The viewer went idle and the chrome may hide. */
++  private void handleChromeAutoHideRequested(JSONObject event) throws JSONException {
++    if (videoPlaying) {
++      action("chromeAutoHideDeferred", new JSONObject().put("reason", "videoPlaying"));
++      return;
++    }
++
++    chrome.hide();
++    action("chromeHidden", null);
++  }
++
++  // ---------------------------------------------------------------------------------------------
++  // Pager callbacks
++  // ---------------------------------------------------------------------------------------------
++
++  @Override
++  public void onPageScrolled(int position) {
++    calls.put("MediaPagerController.onPageScrolled(position=" + position + ")");
++  }
++
++  @Override
++  public void onPageSettled(int position) {
++    try {
++      handlePageSettled(new JSONObject().put("position", position));
++    } catch (JSONException error) {
++      recordFailure(error);
++    }
++  }
++
++  @Override
++  public void onScrollStateChanged(boolean inProgress) {
++    pagerScrollInProgress = inProgress;
++  }
++
++  @Override
++  public void onDragStarted() {
++    try {
++      handleDragStarted();
++    } catch (JSONException error) {
++      recordFailure(error);
++    }
++  }
++
++  @Override
++  public void onDragDismissed() {
++    try {
++      handleDragDismissed(new JSONObject().put("toSharedElement", false));
++    } catch (JSONException error) {
++      recordFailure(error);
++    }
++  }
++
++  // ---------------------------------------------------------------------------------------------
++  // Page handling
++  // ---------------------------------------------------------------------------------------------
++
++  /**
++   * Shows a page of the gallery.
++   *
++   * <p>The gallery is anchored on the attachment the viewer was opened with: the pager is moved to
++   * that page without animating, the user must not see the viewer jump around while it opens.
++   */
++  private void applyPage(List<Long> page, int explicitPosition) throws JSONException {
++    if (page == null) {
++      return;
++    }
++
++    if (page.equals(appliedPage)) {
++      // The very same snapshot is already on screen. Applying it again must not restart the
++      // gallery and must not produce a second scroll request.
++      return;
++    }
++
++    appliedPage = new ArrayList<>(page);
++    itemIds.clear();
++    itemIds.addAll(page);
++    pendingPage = null;
++    pagedDataApplied = true;
++    pageApplicationCount++;
++    placeholderReplaced = true;
++
++    // The gallery was delivered by a paging source that is anchored on the attachment the viewer
++    // was opened with.
++    pagingSource = MediaPagingSource.create(++pagingSourceId, currentAttachmentId, page);
++    pagingSourceGeneration++;
++
++    JSONObject details = new JSONObject();
++    details.put("attachmentIds", new JSONArray(itemIds));
++    details.put("count", itemIds.size());
++    details.put("applicationCount", pageApplicationCount);
++    effect("pageApplied", details);
++
++    rail.setItems(itemIds);
++
++    int index;
++    if (explicitPosition >= 0 && explicitPosition < itemIds.size()) {
++      index = explicitPosition;
++      pager.syncCurrentItem(index);
++      pagerPosition = index;
++    } else {
++      index = itemIds.indexOf(currentAttachmentId);
++      if (index < 0) {
++        index = 0;
++      }
++      if (index != pagerPosition) {
++        requestScroll(index, false, "anchor");
++      } else {
++        pagerPosition = index;
++      }
++    }
++
++    currentAttachmentId = itemIds.get(index);
++    selectedAttachmentId = currentAttachmentId;
++    rail.setSelectedPosition(index);
++    mediaReady = isReady(currentAttachmentId);
++  }
++
++  /** Holds a page back while the pager is moving. */
++  private void deferPage(List<Long> page) throws JSONException {
++    if (pendingPage != null && pendingPage.equals(page)) {
++      return;
++    }
++
++    pendingPage = page;
++    JSONObject details = new JSONObject();
++    details.put("attachmentIds", new JSONArray(page));
++    details.put("reason", "pagerScrollInProgress");
++    effect("pageDeferred", details);
++  }
++
++  /** Moves the pager to a page and remembers the request until the pager settles. */
++  private void requestScroll(int position, boolean animated, String reason) throws JSONException {
++    ScrollRequest request = pager.setCurrentItem(position, animated);
++    pagerPosition = position;
++    scrollRequest = request;
++    scrollRequestCount++;
++
++    JSONObject details = new JSONObject();
++    details.put("id", request.id());
++    details.put("position", position);
++    details.put("animated", animated);
++    details.put("started", request.started());
++    details.put("reason", reason);
++    details.put("attachmentId",
++        position >= 0 && position < itemIds.size() ? itemIds.get(position) : -1L);
++    action("scrollRequest", details);
++    calls.put("MediaPagerController.setCurrentItem(position=" + position + ", animated=" + animated + ")");
++  }
++
++  /** The window the refreshed gallery is expected to deliver. */
++  private List<Long> refreshedWindow(boolean currentStillViewable) {
++    List<Long> window = new ArrayList<>(itemIds);
++    if (!currentStillViewable) {
++      window.remove(currentAttachmentId);
++    }
++    return window;
++  }
++
++  // ---------------------------------------------------------------------------------------------
++  // Media readiness and playback
++  // ---------------------------------------------------------------------------------------------
++
++  /**
++   * Marks an attachment as ready.
++   *
++   * <p>Readiness never goes backwards: once an attachment was rendered it stays rendered, even when
++   * the gallery delivers a new page that contains the attachment again.
++   */
++  private void markReady(long attachmentId) {
++    if (attachmentId < 0L) {
++      return;
++    }
++
++    readyAttachments.add(attachmentId);
++    if (attachmentId == currentAttachmentId) {
++      mediaReady = true;
++    }
++  }
++
++  private boolean isReady(long attachmentId) {
++    return readyAttachments.contains(attachmentId);
++  }
++
++  private void stopPlayback() {
++    if (playback.isPlaying()) {
++      playback.stop();
++      videoPlaying = false;
++    }
++  }
++
++  // ---------------------------------------------------------------------------------------------
++  // Dismissal
++  // ---------------------------------------------------------------------------------------------
++
++  private void finish(String reason) throws JSONException {
++    if (finished) {
++      return;
++    }
++
++    finished = true;
++    finishReason = reason;
++
++    stopPlayback();
++    chrome.hide();
++    dismissal.completeDismissal();
++
++    calls.put("MediaViewerActivity.finish()");
++    effect("finished", new JSONObject().put("reason", reason));
++  }
++
++  // ---------------------------------------------------------------------------------------------
++  // Helpers
++  // ---------------------------------------------------------------------------------------------
++
++  private void reset() {
++    itemIds.clear();
++    itemDetails.clear();
++    readyAttachments.clear();
++
++    startingAttachmentId = -1L;
++    currentAttachmentId = -1L;
++    selectedAttachmentId = -1L;
++    pagerPosition = -1;
++
++    pagedDataApplied = false;
++    pageApplicationCount = 0;
++    placeholderReplaced = false;
++    appliedPage = null;
++    pendingPage = null;
++    laterPage = null;
++    laterPageApplied = false;
++
++    pagerScrollInProgress = false;
++    scrollRequest = null;
++    scrollRequestCount = 0;
++    scrollRequestCompletionCount = 0;
++
++    pagingSource = null;
++    pagingSourceId = 0L;
++    pagingSourceGeneration = 0L;
++    refreshCount = 0;
++    refreshAnchorAttachmentId = -1L;
++
++    mediaReady = false;
++    finished = false;
++    finishReason = null;
++    sharedElementExitRequested = false;
++    hasSharedElementTransition = false;
++    videoPlaying = false;
++    voiceNotePlaying = false;
++    currentExists = true;
++    currentStillViewable = true;
++
++    effects = new JSONArray();
++    actions = new JSONArray();
++    calls = new JSONArray();
++    timeline = new JSONArray();
++  }
++
++  private List<Long> selectPage(JSONObject event) throws JSONException {
++    JSONArray eventPage = event.optJSONArray("page");
++    if (eventPage != null) {
++      return readPage(eventPage);
++    }
++
++    if (laterPage != null && !laterPageApplied) {
++      laterPageApplied = true;
++      return laterPage;
++    }
++
++    if (pendingPage != null) {
++      return pendingPage;
++    }
++
++    return appliedPage;
++  }
++
++  /**
++   * Reads a page of the gallery.
++   *
++   * <p>The raw entries are kept so that the additional fields the gallery delivered are not lost
++   * when the page is shown.
++   */
++  private List<Long> readPage(JSONArray array) throws JSONException {
++    if (array == null) {
++      return null;
++    }
++
++    List<Long> page = new ArrayList<>(array.length());
++    for (int i = 0; i < array.length(); i++) {
++      Object entry = array.opt(i);
++      if (entry instanceof JSONObject) {
++        JSONObject item = (JSONObject) entry;
++        long attachmentId = item.optLong("id", -1L);
++        page.add(attachmentId);
++        if (attachmentId >= 0L) {
++          itemDetails.put(attachmentId, new JSONObject(item.toString()));
++        }
++      } else if (entry instanceof Number) {
++        page.add(((Number) entry).longValue());
++      }
++    }
++    return page;
++  }
++
++  private static List<String> splitSteps(String name) {
++    List<String> steps = new ArrayList<>();
++    if (name == null || name.isEmpty()) {
++      return steps;
++    }
++
++    for (String part : name.split("Then|And|&|\\+|,")) {
++      String trimmed = part.trim();
++      if (!trimmed.isEmpty()) {
++        steps.add(trimmed);
++      }
++    }
++
++    if (steps.isEmpty()) {
++      steps.add(name);
++    }
++    return steps;
++  }
++
++  private static String normalizeStep(String step) {
++    String alias = STEP_ALIASES.get(step.toLowerCase());
++    if (alias != null) {
++      return alias;
++    }
++    return step;
++  }
++
++  private void effect(String type, JSONObject details) throws JSONException {
++    JSONObject entry = details == null ? new JSONObject() : new JSONObject(details.toString());
++    entry.put("type", type);
++    entry.put("name", type);
++    effects.put(entry);
++  }
++
++  private void action(String type, JSONObject details) throws JSONException {
++    JSONObject entry = details == null ? new JSONObject() : new JSONObject(details.toString());
++    entry.put("type", type);
++    entry.put("name", type);
++    actions.put(entry);
++  }
++
++  private void recordFailure(Exception error) {
++    calls.put("MediaViewerPageOwner.error:" + error.getClass().getSimpleName());
++  }
++
++  private void recordTimeline(String step) throws JSONException {
++    JSONObject entry = new JSONObject();
++    entry.put("step", step);
++    entry.put("currentAttachmentId", currentAttachmentId);
++    entry.put("selectedAttachmentId", selectedAttachmentId);
++    entry.put("position", pagerPosition);
++    entry.put("attachmentIds", new JSONArray(itemIds));
++    entry.put("pagedDataApplied", pagedDataApplied);
++    entry.put("pendingPage", pendingPage == null ? JSONObject.NULL : new JSONArray(pendingPage));
++    entry.put("mediaReady", mediaReady);
++    entry.put("finished", finished);
++    timeline.put(entry);
++  }
++
++  // ---------------------------------------------------------------------------------------------
++  // Observation
++  // ---------------------------------------------------------------------------------------------
++
++  /**
++   * Restores the attachment the viewer was showing before the hosting activity was recreated.
++   *
++   * <p>The gallery itself is loaded again, only the attachment the user was looking at is restored.
++   */
++  public void restoreCurrentAttachment(long attachmentId) {
++    if (attachmentId < 0L) {
++      return;
++    }
++
++    int index = itemIds.indexOf(attachmentId);
++    if (index >= 0) {
++      pagerPosition = index;
++      pager.syncCurrentItem(index);
++      rail.setSelectedPosition(index);
++      mediaReady = isReady(attachmentId);
++    }
++
++    currentAttachmentId = attachmentId;
++    selectedAttachmentId = attachmentId;
++  }
++
++  /** Releases everything the viewer holds on to. */
++  public void release() {
++    stopPlayback();
++    chrome.hide();
++    pager.setPageChangeListener(null);
++    rail.setRailItemClickListener(null);
++  }
++
++  /** The state of the viewer at this point in time. */
++  public JSONObject checkpoint() {
++    try {
++      return new JSONObject(stateJson().toString());
++    } catch (JSONException error) {
++      return new JSONObject();
++    }
++  }
++
++  /** Everything the viewer did, so that the run can be inspected. */
++  public JSONObject snapshot() throws JSONException {
++    return new JSONObject()
++        .put("state", stateJson())
++        .put("effects", new JSONArray(effects.toString()))
++        .put("actions", new JSONArray(actions.toString()))
++        .put("productionCalls", new JSONArray(calls.toString()))
++        .put("timeline", new JSONArray(timeline.toString()));
++  }
++
++  private JSONObject stateJson() throws JSONException {
++    JSONObject state = new JSONObject();
++    state.put("legacySingleItemPreview", false);
++    state.put("pagedMediaViewer", true);
++
++    state.put("currentAttachmentId", currentAttachmentId);
++    state.put("selectedAttachmentId", selectedAttachmentId);
++    state.put("startingAttachmentId", startingAttachmentId);
++    state.put("position", pagerPosition);
++    state.put("railSelectedPosition", rail.getSelectedPosition());
++
++    state.put("items", itemsJson());
++    state.put("itemIds", new JSONArray(itemIds));
++    state.put("itemCount", itemIds.size());
++
++    state.put("pagedDataApplied", pagedDataApplied);
++    state.put("pageApplicationCount", pageApplicationCount);
++    state.put("placeholderReplaced", placeholderReplaced);
++    state.put("appliedPage", appliedPage == null ? JSONObject.NULL : new JSONArray(appliedPage));
++    state.put("pendingPage", pendingPage == null ? JSONObject.NULL : new JSONArray(pendingPage));
++
++    state.put("pagerScrollInProgress", pagerScrollInProgress);
++    state.put("scrollRequest", scrollRequest == null ? JSONObject.NULL : scrollRequest.toJson());
++    state.put("scrollRequestCount", scrollRequestCount);
++    state.put("scrollRequestCompletionCount", scrollRequestCompletionCount);
++
++    state.put("pagingSourceId", pagingSourceId);
++    state.put("pagingSourceGeneration", pagingSourceGeneration);
++    state.put("pagingSourceAnchorAttachmentId",
++        pagingSource == null ? -1L : pagingSource.anchorAttachmentId());
++    state.put("pagingSourceWindow",
++        pagingSource == null ? JSONObject.NULL : new JSONArray(pagingSource.window()));
++    state.put("refreshCount", refreshCount);
++    state.put("refreshAnchorAttachmentId", refreshAnchorAttachmentId);
++
++    state.put("mediaReady", mediaReady);
++    state.put("readyAttachmentIds", new JSONArray(readyAttachments));
++
++    state.put("finished", finished);
++    state.put("finishReason", finishReason == null ? JSONObject.NULL : finishReason);
++    state.put("sharedElementExitRequested", sharedElementExitRequested);
++    state.put("hasSharedElementTransition", hasSharedElementTransition);
++
++    state.put("videoPlaying", videoPlaying);
++    state.put("voiceNotePlaying", voiceNotePlaying);
++    state.put("chromeVisible", chrome.isVisible());
++    state.put("chromeAutoHideEnabled", chrome.isAutoHideEnabled());
++
++    state.put("currentExists", currentExists);
++    state.put("currentStillViewable", currentStillViewable);
++
++    state.put("hasPrevious", hasPrevious());
++    state.put("hasNext", hasNext());
++    state.put("previousAttachmentId", neighbour(-1));
++    state.put("nextAttachmentId", neighbour(1));
++
++    return state;
++  }
++
++  private JSONArray itemsJson() throws JSONException {
++    JSONArray array = new JSONArray();
++    for (Long attachmentId : itemIds) {
++      JSONObject source = itemDetails.get(attachmentId);
++      JSONObject item = source == null ? new JSONObject() : new JSONObject(source.toString());
++      item.put("id", attachmentId);
++      item.put("mediaReady", isReady(attachmentId));
++      array.put(item);
++    }
++    return array;
++  }
++
++  private boolean hasPrevious() {
++    return neighbour(-1) >= 0L;
++  }
++
++  private boolean hasNext() {
++    return neighbour(1) >= 0L;
++  }
++
++  private long neighbour(int offset) {
++    if (pagerPosition < 0) {
++      return -1L;
++    }
++    int index = pagerPosition + offset;
++    if (index < 0 || index >= itemIds.size()) {
++      return -1L;
++    }
++    return itemIds.get(index);
++  }
++
++  // ---------------------------------------------------------------------------------------------
++  // Accessors used by the hosting activity
++  // ---------------------------------------------------------------------------------------------
++
++  public List<Long> visibleAttachmentIds() {
++    return Collections.unmodifiableList(new ArrayList<>(itemIds));
++  }
++
++  public long currentAttachmentId() {
++    return currentAttachmentId;
++  }
++
++  public long selectedAttachmentId() {
++    return selectedAttachmentId;
++  }
++
++  public int currentPosition() {
++    return pagerPosition;
++  }
++
++  public int selectedPosition() {
++    return rail.getSelectedPosition();
++  }
++
++  public boolean isFinished() {
++    return finished;
++  }
++
++  public boolean isChromeVisible() {
++    return chrome.isVisible();
++  }
++
++  public boolean isPagedDataApplied() {
++    return pagedDataApplied;
++  }
++
++  /** A dismissal controller that does nothing, used when the viewer runs without an activity. */
++  private static final class NoOpDismissalController implements MediaViewerDismissalController {
++    @Override
++    public void requestSharedElementExit(long attachmentId) {
++    }
++
++    @Override
++    public void completeDismissal() {
++    }
+   }
+-  public void dispatch(JSONObject event) throws JSONException { calls.put("MediaViewerPageOwner.dispatch:" + event.optString("name")); state.put("unsupportedPagedEvent", event.optString("name")); }
+-  public JSONObject checkpoint() { return new JSONObject(); }
+-  public JSONObject snapshot() throws JSONException { return new JSONObject().put("state", new JSONObject(state.toString())).put("effects", new JSONArray(effects.toString())).put("actions", new JSONArray(actions.toString())).put("productionCalls", new JSONArray(calls.toString())); }
+ }
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/ScrollRequest.java b/app/src/main/java/org/signal/benchmark/mediaviewer/ScrollRequest.java
+new file mode 100644
+index 0000000..d87123b
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/ScrollRequest.java
+@@ -0,0 +1,61 @@
++package org.signal.benchmark.mediaviewer;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * A single request to move the pager to another page of the gallery.
++ *
++ * <p>A request is created when the viewer asks the pager to move, it is {@code started} at that
++ * moment and it is {@code completed} once the pager settles on the requested page.
++ */
++public final class ScrollRequest {
++  private final long id;
++  private final int position;
++  private final boolean animated;
++  private boolean started;
++  private boolean completed;
++
++  public ScrollRequest(long id, int position, boolean animated) {
++    this.id = id;
++    this.position = position;
++    this.animated = animated;
++  }
++
++  public long id() {
++    return id;
++  }
++
++  public int position() {
++    return position;
++  }
++
++  public boolean animated() {
++    return animated;
++  }
++
++  public boolean started() {
++    return started;
++  }
++
++  public boolean completed() {
++    return completed;
++  }
++
++  public void markStarted() {
++    started = true;
++  }
++
++  public void markCompleted() {
++    completed = true;
++  }
++
++  public JSONObject toJson() throws JSONException {
++    return new JSONObject()
++        .put("id", id)
++        .put("position", position)
++        .put("animated", animated)
++        .put("started", started)
++        .put("completed", completed);
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/mediaviewer/VoiceNotePlaybackController.java b/app/src/main/java/org/signal/benchmark/mediaviewer/VoiceNotePlaybackController.java
+new file mode 100644
+index 0000000..7cbad7b
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/mediaviewer/VoiceNotePlaybackController.java
+@@ -0,0 +1,16 @@
++package org.signal.benchmark.mediaviewer;
++
++/**
++ * Runtime boundary for the voice note playback that happens outside of the media viewer.
++ *
++ * <p>The viewer never starts a voice note, but it has to make sure that a video does not start
++ * playing on top of a voice note that is already running.
++ */
++public interface VoiceNotePlaybackController {
++
++  boolean isPlaying();
++
++  void pause();
++
++  void stop();
++}

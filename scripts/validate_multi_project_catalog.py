@@ -69,7 +69,13 @@ def validate_transitions(path: Path, task_id: str, prefix: str) -> tuple[list[st
             errors.append(f"{prefix}: duplicate caseId or key at {case_id}")
         case_ids.add(case_id)
         keys.add(key)
-        words = json.dumps({"key": key, "event": case["event"], "expected": case["expected"]}).lower()
+        words = json.dumps({
+            "key": key,
+            "functionalArea": case.get("functionalArea"),
+            "event": case["event"],
+            "expected": case["expected"],
+            "invariants": case["invariants"],
+        }).lower()
         has_recovery = has_recovery or any(token in words for token in ("fail", "error", "retry", "recover", "offline"))
         try:
             computed = transition_digest(task_id, case)

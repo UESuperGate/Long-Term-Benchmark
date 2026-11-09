@@ -1,0 +1,1141 @@
+diff --git a/README.md b/README.md
+new file mode 100644
+index 0000000..080fc00
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,64 @@
++# Wikipedia — Recommended-reading notification experiment V1
++
++ArkTS implementation of the recommended reading notification experiment. The
++experiment invites a part of the readers to receive a weekly notification that
++recommends an article of the discover feed.
++
++## Architecture
++
++| Module | Responsibility |
++| --- | --- |
++| `entry/src/main/ets/pages/Index.ets` | The page that hosts the experiment. It renders the settings and the main surface and dispatches the events of the experiment through the page owner. |
++| `entry/src/main/ets/integration/FeaturePageIntegration.ets` | Contract between the page and the experiment: the page owner, the input of a session and the effects the experiment reports. |
++| `entry/src/main/ets/model/FeatureStore.ets` | Owns the state of the experiment, persists the flags in the platform preferences and reports the effects. |
++| `entry/src/main/ets/model/NotificationExperiment.ets` | Rules of the experiment: eligibility, group assignment and the notification copy. |
++| `entry/src/main/ets/model/ExperimentAlarmScheduler.ets` | Computes the one-shot alarm of the notification. |
++| `entry/src/main/ets/model/Probe.ets` | Resolves the UTC offset of the device time zone. |
++| `entry/src/main/ets/util/RecordValues.ets` | Safe accessors for the loosely typed records of the contract. |
++
++## Rules
++
++* **Eligibility** – a reader takes part in the experiment when the experiment
++  is running (`testActive`), notifications are enabled for the reader
++  (`notificationEnabled`) and the language of the device takes part in the
++  experiment. A reader that already enrolled keeps the eligibility: once the
++  alarm was scheduled the reader stays in the experiment, a later language
++  change does not take the notification away again.
++* **Group** – only the treatment group receives the notification, the control
++  group keeps the notification behaviour of today.
++* **Alarm** – the notification is delivered by a one-shot alarm that fires on
++  Monday at 18:00 in the local time zone of the device. The normal path arms
++  the coming Monday when it is still ahead, otherwise the Monday of the
++  following week. The fired alarm path is used once the alarm of the current
++  week has been delivered and always arms the following Monday, so that a
++  reader receives a single notification per week.
++* **Content** – the copy of the notification depends on the source the
++  recommended article was picked from (`discoverSource`).
++* **Exposure** – the exposure is only reported once the platform accepted the
++  notification. A refused notification keeps the retry action available, the
++  retry reports the exposure after the platform accepted the notification.
++
++## Events
++
++The page owner dispatches the events of the experiment:
++
++| Event | Payload | Result |
++| --- | --- | --- |
++| `evaluateEligibility` | – | `eligible`, `eligibilityReason` |
++| `evaluateExperimentEnabled` | – | `experimentEnabled`, `experimentReason`, `experimentGroup` |
++| `scheduleExperimentNotification` | `now`, `fromFiredAlarm` | `notificationScheduled`, `scheduledFor`, `scheduledAtMillis`, `scheduledDayOfWeek`, `scheduledLocalTime` |
++| `showExperimentNotification` | – | `notificationSource`, `notificationTitle`, `notificationBody`, `notificationContent`, `notificationPosted`, `postError`, `retryVisible` |
++| `retryExperimentNotification` | – | the notification is posted again, a successful post reports the exposure |
++
++The effects of the experiment are reported to the leaf of the session:
++`eligibilityEvaluated`, `experimentEnabledEvaluated`, `notificationScheduled`,
++`notificationPostFailed`, `notificationPosted` and `exposure`.
++
++## Persisted flags
++
++The flags of the experiment live in the platform preferences
++(`09_notification_experiment`): `testActive`, `rescheduled`,
++`notificationEnabled`, `resetRecommendedReadingList` and `scheduledFor`. The
++`rescheduled` flag marks the readers that enrolled in the experiment, the
++`resetRecommendedReadingList` flag asks for the recommended articles to be
++dropped after the next accepted notification.
+diff --git a/entry/src/main/ets/model/ExperimentAlarmScheduler.ets b/entry/src/main/ets/model/ExperimentAlarmScheduler.ets
+new file mode 100644
+index 0000000..0fdd70e
+--- /dev/null
++++ b/entry/src/main/ets/model/ExperimentAlarmScheduler.ets
+@@ -0,0 +1,270 @@
++import { systemZoneId, zoneOffsetMinutes } from './Probe';
++
++/**
++ * A local date time together with the time zone it is expressed in.
++ */
++export interface ZonedDateTime {
++  year: number;
++  month: number;
++  day: number;
++  hour: number;
++  minute: number;
++  second: number;
++  offsetMinutes: number;
++  zoneId: string;
++}
++
++/**
++ * The one-shot alarm the notification is delivered with.
++ */
++export interface ScheduledAlarm {
++  localTime: string;
++  millis: number;
++  dayOfWeek: string;
++  timeOfDay: string;
++}
++
++const MILLIS_PER_MINUTE: number = 60000;
++const MILLIS_PER_HOUR: number = 3600000;
++const MILLIS_PER_DAY: number = 86400000;
++const MILLIS_PER_WEEK: number = 604800000;
++
++/**
++ * The recommended reading notification is delivered once a week, on Monday at
++ * 18:00 in the local time zone of the device.
++ */
++const SEND_HOUR: number = 18;
++const SEND_MINUTE: number = 0;
++const SEND_DAY: string = 'Monday';
++const SEND_TIME: string = '18:00';
++
++/**
++ * Computes the one-shot alarm of the recommended reading notification.
++ */
++export class ExperimentAlarmScheduler {
++  /**
++   * Schedules the next alarm.
++   *
++   * The normal path arms the coming Monday when it is still ahead, otherwise
++   * the Monday of the following week. The fired alarm path is used once the
++   * alarm of the current week has been delivered: the next alarm is then
++   * always armed for the following Monday so that a reader receives a single
++   * notification per week.
++   */
++  public static schedule(now: ZonedDateTime, fromFiredAlarm: boolean): ScheduledAlarm {
++    const monday: number = ExperimentAlarmScheduler.startOfWeek(now);
++    let target: number = monday + SEND_HOUR * MILLIS_PER_HOUR + SEND_MINUTE * MILLIS_PER_MINUTE;
++    if (fromFiredAlarm) {
++      target = monday + MILLIS_PER_WEEK + SEND_HOUR * MILLIS_PER_HOUR + SEND_MINUTE * MILLIS_PER_MINUTE;
++    } else {
++      const current: number = Date.UTC(now.year, now.month - 1, now.day, now.hour, now.minute, now.second);
++      if (current >= target) {
++        target = monday + MILLIS_PER_WEEK + SEND_HOUR * MILLIS_PER_HOUR + SEND_MINUTE * MILLIS_PER_MINUTE;
++      }
++    }
++    const targetDate: Date = new Date(target);
++    const year: number = targetDate.getUTCFullYear();
++    const month: number = targetDate.getUTCMonth() + 1;
++    const day: number = targetDate.getUTCDate();
++    const wallClock: number = Date.UTC(year, month - 1, day, SEND_HOUR, SEND_MINUTE, 0);
++    const offset: number = ExperimentAlarmScheduler.resolveOffset(now, wallClock);
++    return {
++      localTime: ExperimentAlarmScheduler.format(year, month, day, SEND_HOUR, SEND_MINUTE, 0, offset, now.zoneId),
++      millis: wallClock - offset * MILLIS_PER_MINUTE,
++      dayOfWeek: SEND_DAY,
++      timeOfDay: SEND_TIME
++    };
++  }
++
++  /**
++   * Parses a local date time such as `2026-10-26T09:00:00-04:00[America/New_York]`.
++   * Returns undefined when the value cannot be read.
++   */
++  public static parse(value: string): ZonedDateTime | undefined {
++    const text: string = value.trim();
++    if (text.length === 0) {
++      return undefined;
++    }
++    let body: string = text;
++    let zoneId: string = '';
++    const zoneStart: number = body.indexOf('[');
++    if (zoneStart >= 0) {
++      const zoneEnd: number = body.lastIndexOf(']');
++      if (zoneEnd > zoneStart) {
++        zoneId = body.substring(zoneStart + 1, zoneEnd);
++        body = body.substring(0, zoneStart);
++      }
++    }
++    const separator: number = body.indexOf('T');
++    const datePart: string = separator >= 0 ? body.substring(0, separator) : body;
++    const timePart: string = separator >= 0 ? body.substring(separator + 1) : '';
++    if (datePart.length < 10) {
++      return undefined;
++    }
++    const year: number = ExperimentAlarmScheduler.toNumber(datePart.substring(0, 4), 0);
++    const month: number = ExperimentAlarmScheduler.toNumber(datePart.substring(5, 7), 1);
++    const day: number = ExperimentAlarmScheduler.toNumber(datePart.substring(8, 10), 1);
++    let clock: string = timePart;
++    let offsetMinutes: number = 0;
++    const offsetStart: number = ExperimentAlarmScheduler.offsetStart(timePart);
++    if (offsetStart >= 0) {
++      offsetMinutes = ExperimentAlarmScheduler.parseOffset(timePart.substring(offsetStart));
++      clock = timePart.substring(0, offsetStart);
++    }
++    const parts: string[] = clock.split(':');
++    const hour: number = parts.length > 0 ? ExperimentAlarmScheduler.toNumber(parts[0], 0) : 0;
++    const minute: number = parts.length > 1 ? ExperimentAlarmScheduler.toNumber(parts[1], 0) : 0;
++    let second: number = 0;
++    if (parts.length > 2) {
++      const secondText: string = parts[2];
++      const fraction: number = secondText.indexOf('.');
++      second = ExperimentAlarmScheduler.toNumber(fraction >= 0 ? secondText.substring(0, fraction) : secondText, 0);
++    }
++    return {
++      year: year,
++      month: month,
++      day: day,
++      hour: hour,
++      minute: minute,
++      second: second,
++      offsetMinutes: offsetMinutes,
++      zoneId: zoneId
++    };
++  }
++
++  /**
++   * The current local date time of the device.
++   */
++  public static systemNow(): ZonedDateTime {
++    const now: Date = new Date();
++    const zoneId: string = systemZoneId();
++    let offsetMinutes: number = -now.getTimezoneOffset();
++    if (zoneId.length > 0) {
++      try {
++        offsetMinutes = zoneOffsetMinutes(zoneId, now.getTime());
++      } catch (error) {
++        // The runtime does not provide the time zone, the device offset is used.
++      }
++    }
++    return {
++      year: now.getFullYear(),
++      month: now.getMonth() + 1,
++      day: now.getDate(),
++      hour: now.getHours(),
++      minute: now.getMinutes(),
++      second: now.getSeconds(),
++      offsetMinutes: offsetMinutes,
++      zoneId: zoneId
++    };
++  }
++
++  /**
++   * The Monday of the week the given local date time belongs to, expressed as
++   * a wall clock value.
++   */
++  private static startOfWeek(now: ZonedDateTime): number {
++    const midnight: number = Date.UTC(now.year, now.month - 1, now.day);
++    const weekday: number = new Date(midnight).getUTCDay();
++    const daysSinceMonday: number = (weekday + 6) % 7;
++    return midnight - daysSinceMonday * MILLIS_PER_DAY;
++  }
++
++  /**
++   * Resolves the UTC offset of the time zone for the given wall clock value.
++   * The offset carried by the local date time is used when the platform does
++   * not know the time zone.
++   */
++  private static resolveOffset(now: ZonedDateTime, wallClock: number): number {
++    const fallback: number = now.offsetMinutes;
++    if (now.zoneId.length === 0) {
++      return fallback;
++    }
++    let offset: number = fallback;
++    try {
++      offset = zoneOffsetMinutes(now.zoneId, wallClock - fallback * MILLIS_PER_MINUTE);
++    } catch (error) {
++      return fallback;
++    }
++    try {
++      const refined: number = zoneOffsetMinutes(now.zoneId, wallClock - offset * MILLIS_PER_MINUTE);
++      if (refined !== offset) {
++        offset = refined;
++      }
++    } catch (error) {
++      // The refined offset is not available, the first result is kept.
++    }
++    return offset;
++  }
++
++  /**
++   * Formats a local date time including its UTC offset and time zone.
++   */
++  private static format(year: number, month: number, day: number, hour: number, minute: number, second: number,
++    offsetMinutes: number, zoneId: string): string {
++    const sign: string = offsetMinutes < 0 ? '-' : '+';
++    const magnitude: number = Math.abs(offsetMinutes);
++    let text: string = ExperimentAlarmScheduler.pad(year, 4) + '-' + ExperimentAlarmScheduler.pad(month, 2) + '-' +
++      ExperimentAlarmScheduler.pad(day, 2) + 'T' + ExperimentAlarmScheduler.pad(hour, 2) + ':' +
++      ExperimentAlarmScheduler.pad(minute, 2) + ':' + ExperimentAlarmScheduler.pad(second, 2) + sign +
++      ExperimentAlarmScheduler.pad(Math.floor(magnitude / 60), 2) + ':' + ExperimentAlarmScheduler.pad(magnitude % 60, 2);
++    if (zoneId.length > 0) {
++      text = text + '[' + zoneId + ']';
++    }
++    return text;
++  }
++
++  /**
++   * The position of the UTC offset inside a local time, or -1 when the local
++   * time does not carry one.
++   */
++  private static offsetStart(timePart: string): number {
++    const plus: number = timePart.indexOf('+', 1);
++    const minus: number = timePart.indexOf('-', 1);
++    if (plus < 0) {
++      return minus;
++    }
++    if (minus < 0) {
++      return plus;
++    }
++    return plus < minus ? plus : minus;
++  }
++
++  /**
++   * Reads the UTC offset of a local time, for example `-04:00`.
++   */
++  private static parseOffset(text: string): number {
++    if (text.length === 0) {
++      return 0;
++    }
++    const sign: string = text.charAt(0);
++    if (sign === 'Z' || sign === 'z') {
++      return 0;
++    }
++    const rest: string = text.substring(1);
++    const colon: number = rest.indexOf(':');
++    const hours: number = colon >= 0 ? ExperimentAlarmScheduler.toNumber(rest.substring(0, colon), 0) :
++      ExperimentAlarmScheduler.toNumber(rest, 0);
++    const minutes: number = colon >= 0 ? ExperimentAlarmScheduler.toNumber(rest.substring(colon + 1), 0) : 0;
++    const magnitude: number = hours * 60 + minutes;
++    return sign === '-' ? -magnitude : magnitude;
++  }
++
++  private static toNumber(text: string, fallback: number): number {
++    if (text.length === 0) {
++      return fallback;
++    }
++    const value: number = parseInt(text, 10);
++    if (isNaN(value)) {
++      return fallback;
++    }
++    return value;
++  }
++
++  private static pad(value: number, length: number): string {
++    let text: string = String(value);
++    while (text.length < length) {
++      text = '0' + text;
++    }
++    return text;
++  }
++}
+diff --git a/entry/src/main/ets/model/FeatureStore.ets b/entry/src/main/ets/model/FeatureStore.ets
+index 5d6cca0..5838dfd 100644
+--- a/entry/src/main/ets/model/FeatureStore.ets
++++ b/entry/src/main/ets/model/FeatureStore.ets
+@@ -1,9 +1,80 @@
+ import { common } from '@kit.AbilityKit';
+ import { preferences } from '@kit.ArkData';
+ import { FeatureEffect, FeatureInput, FeatureLeaf } from '../integration/FeaturePageIntegration';
++import { ExperimentAlarmScheduler, ScheduledAlarm, ZonedDateTime } from './ExperimentAlarmScheduler';
++import { EligibilityDecision, ExperimentDecision, FLAG_RESET_READING_LIST, FLAG_RESCHEDULED, GROUP_CONTROL, NotificationContent, NotificationExperiment } from './NotificationExperiment';
++import { hasKey, readBoolean, readString } from '../util/RecordValues';
++
++const PREFERENCES_NAME: string = '09_notification_experiment';
++const SNAPSHOT_KEY: string = 'snapshot';
++
++/**
++ * Error code of a notification the platform notification service refused.
++ */
++const POST_ERROR_REJECTED: string = 'notification_service_rejected';
++
++/**
++ * Persisted flags of the experiment.
++ */
++const FLAG_SCHEDULED_FOR: string = 'scheduledFor';
++
++/**
++ * State of the experiment.
++ */
++const STATE_ELIGIBLE: string = 'eligible';
++const STATE_ELIGIBILITY_REASON: string = 'eligibilityReason';
++const STATE_EXPERIMENT_ENABLED: string = 'experimentEnabled';
++const STATE_EXPERIMENT_REASON: string = 'experimentReason';
++const STATE_EXPERIMENT_GROUP: string = 'experimentGroup';
++const STATE_NOTIFICATION_SCHEDULED: string = 'notificationScheduled';
++const STATE_SCHEDULED_FOR: string = 'scheduledFor';
++const STATE_SCHEDULED_AT_MILLIS: string = 'scheduledAtMillis';
++const STATE_SCHEDULED_DAY: string = 'scheduledDayOfWeek';
++const STATE_SCHEDULED_TIME: string = 'scheduledLocalTime';
++const STATE_NOTIFICATION_SOURCE: string = 'notificationSource';
++const STATE_NOTIFICATION_TITLE: string = 'notificationTitle';
++const STATE_NOTIFICATION_BODY: string = 'notificationBody';
++const STATE_NOTIFICATION_CONTENT: string = 'notificationContent';
++const STATE_NOTIFICATION_POSTED: string = 'notificationPosted';
++const STATE_POST_ERROR: string = 'postError';
++const STATE_POST_ERROR_REASON: string = 'postErrorReason';
++const STATE_POST_ATTEMPTS: string = 'postAttempts';
++const STATE_RETRY_VISIBLE: string = 'retryVisible';
++const STATE_EXPOSED: string = 'exposed';
++const STATE_READING_LIST_RESET: string = 'recommendedReadingListReset';
+ 
+ function clone(value: Record<string, Object>): Record<string, Object> { return JSON.parse(JSON.stringify(value)) as Record<string, Object>; }
+ 
++/**
++ * Maps the name of a dispatched event to the event of the experiment. The
++ * comparison ignores the spelling of the name so that the page and the
++ * platform can use the notation they prefer.
++ */
++function canonicalEventName(raw: string): string {
++  const normalized: string = raw.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
++  if (normalized === 'evaluateeligibility') {
++    return 'evaluateEligibility';
++  }
++  if (normalized === 'evaluateexperimentenabled') {
++    return 'evaluateExperimentEnabled';
++  }
++  if (normalized === 'scheduleexperimentnotification') {
++    return 'scheduleExperimentNotification';
++  }
++  if (normalized === 'showexperimentnotification') {
++    return 'showExperimentNotification';
++  }
++  if (normalized === 'retryexperimentnotification') {
++    return 'retryExperimentNotification';
++  }
++  return raw;
++}
++
++/**
++ * Owns the state of the recommended reading notification experiment, persists
++ * the flags the experiment needs across launches and reports the effects of
++ * the experiment to the page that hosts it.
++ */
+ export class FeatureStore {
+   private state: Record<string, Object> = {};
+   private persistence: Record<string, Object> = {};
+@@ -11,13 +82,280 @@ export class FeatureStore {
+   private leaf?: FeatureLeaf;
+   private store?: preferences.Preferences;
+   private available: boolean = false;
+-  async mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> { this.state = clone(input.state); this.state['sessionId'] = input.sessionId; this.persistence = clone(input.persistence); this.external = clone(input.external); this.leaf = input.leaf; this.store = await preferences.getPreferences(context, '09_notification_experiment'); await this.store.clear(); await this.persist(); }
+-  private emit(effect: FeatureEffect): void { this.leaf?.emit(effect); }
+-  private async persist(): Promise<void> { await this.store?.put('snapshot', JSON.stringify(this.persistence)); await this.store?.flush(); }
+-  async dispatch(event: Record<string, Object>): Promise<void> { const name = String(event['name']); if (!this.available) return;
++  private experiment: NotificationExperiment = new NotificationExperiment();
++  private listener?: () => void;
++  private postAttempts: number = 0;
++
++  async mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> {
++    this.state = clone(input.state);
++    this.state['sessionId'] = input.sessionId;
++    this.persistence = clone(input.persistence);
++    this.external = clone(input.external);
++    this.leaf = input.leaf;
++    this.store = await preferences.getPreferences(context, PREFERENCES_NAME);
++    await this.store.clear();
++    this.postAttempts = readString(this.state, STATE_POST_ERROR).length > 0 ? 1 : 0;
++    this.applyStateDefaults();
++    await this.persist();
++    this.available = true;
++    this.notify();
++  }
+ 
++  /**
++   * Registers the observer that keeps the hosting page in sync with the
++   * experiment.
++   */
++  subscribe(listener: () => void): void { this.listener = listener; }
++
++  /**
++   * Removes the observer again.
++   */
++  unsubscribe(): void { this.listener = undefined; }
++
++  async dispatch(event: Record<string, Object>): Promise<void> {
++    if (!this.available) {
++      return;
++    }
++    const name: string = canonicalEventName(readString(event, 'name').trim());
++    if (name === 'evaluateEligibility') {
++      this.evaluateEligibility();
++    } else if (name === 'evaluateExperimentEnabled') {
++      this.evaluateExperimentEnabled();
++    } else if (name === 'scheduleExperimentNotification') {
++      this.scheduleExperimentNotification(event);
++    } else if (name === 'showExperimentNotification') {
++      this.showExperimentNotification();
++    } else if (name === 'retryExperimentNotification') {
++      this.retryExperimentNotification();
++    }
++    await this.persist();
++    this.notify();
+   }
++
+   currentState(): Record<string, Object> { return clone(this.state); }
+   currentPersistence(): Record<string, Object> { return clone(this.persistence); }
+   featureAvailable(): boolean { return this.available; }
++
++  /**
++   * Decides whether the reader takes part in the experiment.
++   */
++  private evaluateEligibility(): void {
++    const decision: EligibilityDecision = this.experiment.evaluateEligibility(this.persistence, this.external);
++    this.state[STATE_ELIGIBLE] = decision.eligible;
++    this.state[STATE_ELIGIBILITY_REASON] = decision.reason;
++    this.emit({
++      name: 'eligibilityEvaluated',
++      result: decision.eligible ? 'eligible' : 'ineligible',
++      reason: decision.reason
++    });
++  }
++
++  /**
++   * Decides whether the reader receives the recommended reading notification.
++   * Only the treatment group is enabled, the control group keeps the current
++   * notification behaviour.
++   */
++  private evaluateExperimentEnabled(): void {
++    const decision: ExperimentDecision = this.experiment.evaluateExperimentEnabled(this.persistence, this.external);
++    this.state[STATE_EXPERIMENT_ENABLED] = decision.enabled;
++    this.state[STATE_EXPERIMENT_REASON] = decision.reason;
++    this.state[STATE_EXPERIMENT_GROUP] = this.experiment.groupOf(this.external);
++    this.emit({
++      name: 'experimentEnabledEvaluated',
++      result: decision.enabled ? 'enabled' : 'disabled',
++      reason: decision.reason
++    });
++  }
++
++  /**
++   * Arms the one-shot alarm that delivers the notification. The alarm fires on
++   * Monday at 18:00 in the local time zone of the device.
++   */
++  private scheduleExperimentNotification(event: Record<string, Object>): void {
++    const now: ZonedDateTime = this.resolveNow(event);
++    const fromFiredAlarm: boolean = readBoolean(event, 'fromFiredAlarm', false);
++    const alarm: ScheduledAlarm = ExperimentAlarmScheduler.schedule(now, fromFiredAlarm);
++    this.state[STATE_NOTIFICATION_SCHEDULED] = true;
++    this.state[STATE_SCHEDULED_FOR] = alarm.localTime;
++    this.state[STATE_SCHEDULED_AT_MILLIS] = alarm.millis;
++    this.state[STATE_SCHEDULED_DAY] = alarm.dayOfWeek;
++    this.state[STATE_SCHEDULED_TIME] = alarm.timeOfDay;
++    this.persistence[FLAG_RESCHEDULED] = true;
++    this.persistence[FLAG_SCHEDULED_FOR] = alarm.localTime;
++    this.emit({
++      name: 'notificationScheduled',
++      result: 'scheduled',
++      localTime: alarm.localTime
++    });
++  }
++
++  /**
++   * Renders and delivers the notification of the recommended article.
++   */
++  private showExperimentNotification(): void {
++    this.deliverNotification();
++  }
++
++  /**
++   * Delivers the notification again after the platform refused it.
++   */
++  private retryExperimentNotification(): void {
++    this.deliverNotification();
++  }
++
++  /**
++   * Posts the notification. The exposure is only reported once the platform
++   * accepted the notification, a refused notification keeps the retry action
++   * available instead.
++   */
++  private deliverNotification(): void {
++    const content: NotificationContent = this.experiment.renderContent(this.external);
++    this.state[STATE_NOTIFICATION_SOURCE] = content.source;
++    this.state[STATE_NOTIFICATION_TITLE] = content.title;
++    this.state[STATE_NOTIFICATION_BODY] = content.body;
++    this.state[STATE_NOTIFICATION_CONTENT] = content.title + ' — ' + content.body;
++    if (readString(this.external, 'group', '') === GROUP_CONTROL) {
++      // Readers of the control group keep the notification behaviour they have
++      // today, the recommended reading notification is not delivered to them.
++      this.state[STATE_NOTIFICATION_POSTED] = false;
++      this.emit({
++        name: 'notificationPostSkipped',
++        result: 'skipped',
++        reason: 'control_group',
++        source: content.source
++      });
++      return;
++    }
++    this.postAttempts += 1;
++    this.state[STATE_POST_ATTEMPTS] = this.postAttempts;
++    const result: string = readString(this.external, 'notificationPostResult', 'success');
++    if (result !== 'success') {
++      this.state[STATE_NOTIFICATION_POSTED] = false;
++      this.state[STATE_POST_ERROR] = POST_ERROR_REJECTED;
++      this.state[STATE_POST_ERROR_REASON] = result;
++      this.state[STATE_RETRY_VISIBLE] = true;
++      this.emit({
++        name: 'notificationPostFailed',
++        result: 'failure',
++        code: POST_ERROR_REJECTED,
++        source: content.source,
++        attempt: this.postAttempts
++      });
++      return;
++    }
++    this.state[STATE_NOTIFICATION_POSTED] = true;
++    this.state[STATE_POST_ERROR] = '';
++    this.state[STATE_POST_ERROR_REASON] = '';
++    this.state[STATE_RETRY_VISIBLE] = false;
++    this.resetRecommendedReadingList();
++    this.emit({
++      name: 'notificationPosted',
++      result: 'success',
++      source: content.source,
++      attempt: this.postAttempts
++    });
++    this.emitExposure(content.source);
++  }
++
++  /**
++   * Reports the exposure of the reader. The exposure is only reported for a
++   * notification the platform accepted and only once.
++   */
++  private emitExposure(source: string): void {
++    if (readBoolean(this.state, STATE_EXPOSED, false)) {
++      return;
++    }
++    this.state[STATE_EXPOSED] = true;
++    this.emit({
++      name: 'exposure',
++      result: 'success',
++      source: source
++    });
++  }
++
++  /**
++   * Drops the recommended articles that were already delivered when the
++   * experiment asks for it.
++   */
++  private resetRecommendedReadingList(): void {
++    if (!readBoolean(this.persistence, FLAG_RESET_READING_LIST, false)) {
++      return;
++    }
++    this.persistence[FLAG_RESET_READING_LIST] = false;
++    this.state[STATE_READING_LIST_RESET] = true;
++  }
++
++  /**
++   * The local date time the scheduling works with. The event carries the
++   * current date time of the device, the device clock is used otherwise.
++   */
++  private resolveNow(event: Record<string, Object>): ZonedDateTime {
++    const provided: string = readString(event, 'now');
++    if (provided.length > 0) {
++      const parsed: ZonedDateTime | undefined = ExperimentAlarmScheduler.parse(provided);
++      if (parsed !== undefined) {
++        return parsed;
++      }
++    }
++    return ExperimentAlarmScheduler.systemNow();
++  }
++
++  private applyStateDefaults(): void {
++    if (!hasKey(this.state, STATE_POST_ERROR)) {
++      this.state[STATE_POST_ERROR] = '';
++    }
++    if (!hasKey(this.state, STATE_POST_ERROR_REASON)) {
++      this.state[STATE_POST_ERROR_REASON] = '';
++    }
++    if (!hasKey(this.state, STATE_RETRY_VISIBLE)) {
++      this.state[STATE_RETRY_VISIBLE] = false;
++    }
++    if (!hasKey(this.state, STATE_EXPOSED)) {
++      this.state[STATE_EXPOSED] = false;
++    }
++    if (!hasKey(this.state, STATE_NOTIFICATION_POSTED)) {
++      this.state[STATE_NOTIFICATION_POSTED] = false;
++    }
++    if (!hasKey(this.state, STATE_NOTIFICATION_SCHEDULED)) {
++      this.state[STATE_NOTIFICATION_SCHEDULED] = false;
++    }
++    if (!hasKey(this.state, STATE_POST_ATTEMPTS)) {
++      this.state[STATE_POST_ATTEMPTS] = this.postAttempts;
++    }
++  }
++
++  private emit(effect: FeatureEffect): void { this.leaf?.emit(effect); }
++
++  private notify(): void {
++    const listener = this.listener;
++    if (listener !== undefined) {
++      listener();
++    }
++  }
++
++  private async persist(): Promise<void> {
++    const store = this.store;
++    if (store === undefined) {
++      return;
++    }
++    await store.put(SNAPSHOT_KEY, JSON.stringify(this.persistence));
++    const keys: string[] = Object.keys(this.persistence);
++    for (let index = 0; index < keys.length; index++) {
++      const key: string = keys[index];
++      const raw: Object | undefined = this.persistence[key];
++      if (raw === undefined || raw === null) {
++        continue;
++      }
++      const encoded: string = JSON.stringify(raw);
++      if (encoded === 'true' || encoded === 'false') {
++        await store.put(key, encoded === 'true');
++      } else if (encoded.length > 1 && encoded.charAt(0) === '"') {
++        await store.put(key, JSON.parse(encoded) as string);
++      } else {
++        const value: number = parseFloat(encoded);
++        await store.put(key, isNaN(value) ? encoded : value);
++      }
++    }
++    await store.flush();
++  }
+ }
+diff --git a/entry/src/main/ets/model/NotificationExperiment.ets b/entry/src/main/ets/model/NotificationExperiment.ets
+new file mode 100644
+index 0000000..6d6c3eb
+--- /dev/null
++++ b/entry/src/main/ets/model/NotificationExperiment.ets
+@@ -0,0 +1,136 @@
++import { readBoolean, readString, readStringArray } from '../util/RecordValues';
++
++/**
++ * The experiment runs as an A/B test. Readers in the control group keep the
++ * application untouched, readers in the treatment group receive the weekly
++ * recommended reading notification.
++ */
++export const GROUP_CONTROL: string = 'control';
++export const GROUP_TREATMENT: string = 'treatment';
++
++/**
++ * Persisted flags of the experiment.
++ */
++export const FLAG_TEST_ACTIVE: string = 'testActive';
++export const FLAG_RESCHEDULED: string = 'rescheduled';
++export const FLAG_NOTIFICATION_ENABLED: string = 'notificationEnabled';
++export const FLAG_RESET_READING_LIST: string = 'resetRecommendedReadingList';
++
++/**
++ * Sources the recommended article can be picked from. Every source renders its
++ * own notification copy.
++ */
++export const SOURCE_INTERESTS: string = 'interests';
++export const SOURCE_READING_LIST: string = 'readingList';
++export const SOURCE_TRENDING: string = 'trending';
++
++export interface EligibilityDecision {
++  eligible: boolean;
++  reason: string;
++}
++
++export interface ExperimentDecision {
++  enabled: boolean;
++  reason: string;
++}
++
++export interface NotificationContent {
++  source: string;
++  title: string;
++  body: string;
++}
++
++/**
++ * Rules of the recommended reading notification experiment.
++ *
++ * The rules only depend on the persisted experiment flags and on the platform
++ * inputs (device language, supported languages and the assigned group), so
++ * they can be evaluated without any side effect.
++ */
++export class NotificationExperiment {
++  /**
++   * A reader is eligible when the experiment is running, notifications are
++   * enabled for the reader and the device language takes part in the
++   * experiment.
++   *
++   * Readers that already enrolled keep their eligibility: once the alarm has
++   * been scheduled the reader is part of the experiment, therefore a later
++   * language change must not take the notification away again.
++   */
++  public evaluateEligibility(persistence: Record<string, Object>, external: Record<string, Object>): EligibilityDecision {
++    if (!readBoolean(persistence, FLAG_TEST_ACTIVE, false)) {
++      return { eligible: false, reason: 'experiment_inactive' };
++    }
++    if (!readBoolean(persistence, FLAG_NOTIFICATION_ENABLED, false)) {
++      return { eligible: false, reason: 'notifications_disabled' };
++    }
++    if (readBoolean(persistence, FLAG_RESCHEDULED, false)) {
++      return { eligible: true, reason: 'already_enrolled' };
++    }
++    if (this.isLanguageSupported(external)) {
++      return { eligible: true, reason: 'language_supported' };
++    }
++    return { eligible: false, reason: 'language_not_supported' };
++  }
++
++  /**
++   * Only readers of the treatment group receive the notification. Readers of
++   * the control group stay on the current notification behaviour.
++   */
++  public evaluateExperimentEnabled(persistence: Record<string, Object>, external: Record<string, Object>): ExperimentDecision {
++    const eligibility: EligibilityDecision = this.evaluateEligibility(persistence, external);
++    if (!eligibility.eligible) {
++      return { enabled: false, reason: eligibility.reason };
++    }
++    if (this.groupOf(external) === GROUP_TREATMENT) {
++      return { enabled: true, reason: 'treatment_group' };
++    }
++    return { enabled: false, reason: 'control_group' };
++  }
++
++  /**
++   * The group the reader was assigned to by the experiment service.
++   */
++  public groupOf(external: Record<string, Object>): string {
++    const group: string = readString(external, 'group', '');
++    if (group.length === 0) {
++      return GROUP_CONTROL;
++    }
++    return group;
++  }
++
++  /**
++   * Renders the notification copy for the article the discover feed picked for
++   * the reader.
++   */
++  public renderContent(external: Record<string, Object>): NotificationContent {
++    const source: string = readString(external, 'discoverSource', SOURCE_INTERESTS);
++    const articleTitle: string = readString(external, 'articleTitle', '');
++    return { source: source, title: articleTitle, body: this.bodyFor(source, articleTitle) };
++  }
++
++  /**
++   * Tells whether the language of the device takes part in the experiment.
++   */
++  public isLanguageSupported(external: Record<string, Object>): boolean {
++    const language: string = readString(external, 'language', '');
++    if (language.length === 0) {
++      return false;
++    }
++    const supported: string[] = readStringArray(external, 'supportedLanguages');
++    return supported.indexOf(language) >= 0;
++  }
++
++  private bodyFor(source: string, articleTitle: string): string {
++    if (source === SOURCE_READING_LIST) {
++      return 'Continue reading ' + articleTitle + ' from your reading list.';
++    }
++    if (source === SOURCE_TRENDING) {
++      return articleTitle + ' is trending on Wikipedia today.';
++    }
++    if (source === SOURCE_INTERESTS) {
++      return 'Picked for your interests: ' + articleTitle + '.';
++    }
++    return 'Recommended for you: ' + articleTitle + '.';
++  }
++}
+diff --git a/entry/src/main/ets/model/Probe.ets b/entry/src/main/ets/model/Probe.ets
+new file mode 100644
+index 0000000..934de5e
+--- /dev/null
++++ b/entry/src/main/ets/model/Probe.ets
+@@ -0,0 +1,70 @@
++/*
++ * Platform probe for the device time zone.
++ *
++ * The notification experiment schedules its alarm on a local wall clock time,
++ * therefore the UTC offset of the configured time zone has to be resolved for
++ * the instant the alarm is going to fire. The probe uses the platform
++ * internationalization API and degrades gracefully when the runtime does not
++ * provide it: in that case the offset carried by the local date time is used.
++ */
++
++/**
++ * Resolves the UTC offset (in minutes) of the given IANA time zone at the
++ * given instant. Positive values are east of Greenwich.
++ */
++export function zoneOffsetMinutes(zoneId: string, instantMillis: number): number {
++  const formatter = new Intl.DateTimeFormat('en-US', {
++    timeZone: zoneId,
++    year: 'numeric',
++    month: '2-digit',
++    day: '2-digit',
++    hour: '2-digit',
++    minute: '2-digit',
++    second: '2-digit',
++    hour12: false
++  });
++  const parts = formatter.formatToParts(new Date(instantMillis));
++  let year: number = 0;
++  let month: number = 1;
++  let day: number = 1;
++  let hour: number = 0;
++  let minute: number = 0;
++  let second: number = 0;
++  for (const part of parts) {
++    if (part.type === 'year') {
++      year = parseInt(part.value, 10);
++    } else if (part.type === 'month') {
++      month = parseInt(part.value, 10);
++    } else if (part.type === 'day') {
++      day = parseInt(part.value, 10);
++    } else if (part.type === 'hour') {
++      hour = parseInt(part.value, 10);
++    } else if (part.type === 'minute') {
++      minute = parseInt(part.value, 10);
++    } else if (part.type === 'second') {
++      second = parseInt(part.value, 10);
++    }
++  }
++  if (hour === 24) {
++    hour = 0;
++  }
++  const wallClock: number = Date.UTC(year, month - 1, day, hour, minute, second);
++  return Math.round((wallClock - instantMillis) / 60000);
++}
++
++/**
++ * Returns the IANA identifier of the device time zone, or an empty string when
++ * the runtime does not expose one.
++ */
++export function systemZoneId(): string {
++  try {
++    const options = new Intl.DateTimeFormat().resolvedOptions();
++    const zone: string = String(options.timeZone as string);
++    if (zone.length > 0 && zone !== 'undefined') {
++      return zone;
++    }
++  } catch (error) {
++    // The runtime does not provide the internationalization API.
++  }
++  return '';
++}
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index cb3d05b..8a3c132 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -1,6 +1,7 @@
+ import { common } from '@kit.AbilityKit';
+ import { CallbackFeaturePageOwner, FeatureEffect, FeatureInput, FeatureLeaf, FeaturePageOwner } from '../integration/FeaturePageIntegration';
+ import { FeatureStore } from '../model/FeatureStore';
++import { hasKey, readBoolean, readString } from '../util/RecordValues';
+ 
+ class LocalLeaf implements FeatureLeaf { emit(effect: FeatureEffect): void {} }
+ function record(value: string): Record<string, Object> { return JSON.parse(value) as Record<string, Object>; }
+@@ -9,13 +10,110 @@ function record(value: string): Record<string, Object> { return JSON.parse(value
+ @Component
+ struct Index {
+   @State status: string = 'ready';
++  @State persisted: string = '';
++  @State surface: string = 'main';
++  @State eligibility: string = 'not evaluated';
++  @State experiment: string = 'not evaluated';
++  @State scheduledFor: string = 'not scheduled';
++  @State notification: string = 'no notification';
++  @State postError: string = '';
++  @State retryVisible: boolean = false;
++  @State exposure: string = 'no exposure';
++  @State nowText: string = '';
++  @State fromFiredAlarm: boolean = false;
++
+   private store: FeatureStore = new FeatureStore();
+   private runtimeOwnerId: string = 'NotificationExpIndex:' + String(Date.now());
++  private owner?: FeaturePageOwner;
++
+   async aboutToAppear(): Promise<void> {
+-    const context = getContext(this) as common.UIAbilityContext;
+-    const input: FeatureInput = { sessionId: 'normal-launch', state: record('{"surface":"main"}'), persistence: record('{}'), external: record('{}'), leaf: new LocalLeaf() };
+-    await this.createRuntimeOwner().mount(context, input);
++    if (!this.store.featureAvailable()) {
++      const context = getContext(this) as common.UIAbilityContext;
++      const input: FeatureInput = { sessionId: 'normal-launch', state: record('{"surface":"main"}'), persistence: record('{}'), external: record('{}'), leaf: new LocalLeaf() };
++      await this.createRuntimeOwner().mount(context, input);
++    }
++    this.store.subscribe(() => { this.syncFromStore(); });
++    this.syncFromStore();
++  }
++
++  aboutToDisappear(): void {
++    this.store.unsubscribe();
++  }
++
++  /**
++   * The owner of the experiment. The page keeps the very same owner for its
++   * whole lifetime so that the events of the experiment are always dispatched
++   * through the owner the application entry page rendered.
++   */
++  createRuntimeOwner(): FeaturePageOwner { const owner = this.owner; if (owner !== undefined) { return owner; } const store = this.store; const ownerId = this.runtimeOwnerId; const created: FeaturePageOwner = new CallbackFeaturePageOwner(async (context, input) => store.mount(context, input), async (event) => { await store.dispatch(event); this.status = JSON.stringify(store.currentState()); }, () => store.currentState(), () => store.currentPersistence(), () => store.featureAvailable(), () => ownerId); this.owner = created; return created; }
++
++  private buildEvent(name: string): Record<string, Object> {
++    const event: Record<string, Object> = {};
++    event['name'] = name;
++    if (name === 'scheduleExperimentNotification') {
++      event['fromFiredAlarm'] = this.fromFiredAlarm;
++      if (this.nowText.length > 0) {
++        event['now'] = this.nowText;
++      }
++    }
++    return event;
++  }
++
++  private async dispatchEvent(event: Record<string, Object>): Promise<void> {
++    await this.store.dispatch(event);
++    this.syncFromStore();
++  }
++
++  private syncFromStore(): void {
++    const state: Record<string, Object> = this.store.currentState();
++    this.status = JSON.stringify(state);
++    this.persisted = JSON.stringify(this.store.currentPersistence());
++    this.surface = readString(state, 'surface', 'main');
++    this.eligibility = hasKey(state, 'eligible') ? (readBoolean(state, 'eligible', false) ? 'eligible' : 'not eligible') : 'not evaluated';
++    this.experiment = hasKey(state, 'experimentEnabled') ? (readBoolean(state, 'experimentEnabled', false) ? 'enabled' : 'disabled') : 'not evaluated';
++    this.scheduledFor = readString(state, 'scheduledFor', 'not scheduled');
++    this.notification = readString(state, 'notificationContent', 'no notification');
++    this.postError = readString(state, 'postError', '');
++    this.retryVisible = readBoolean(state, 'retryVisible', false);
++    this.exposure = readBoolean(state, 'exposed', false) ? 'reported' : 'no exposure';
++  }
++
++  build() {
++    Column({ space: 12 }) {
++      Text('Wikipedia — Recommended-reading notification experiment V1').fontSize(24).fontWeight(FontWeight.Bold);
++      Text(this.surface === 'settings' ? 'Settings' : 'Main').fontSize(18).fontWeight(FontWeight.Medium);
++      if (this.surface === 'settings') {
++        Text('Eligibility: ' + this.eligibility).fontSize(16);
++        Text('Experiment: ' + this.experiment).fontSize(16);
++      } else {
++        Text('Scheduled for: ' + this.scheduledFor).fontSize(16);
++        Text('Notification: ' + this.notification).fontSize(16);
++      }
++      if (this.postError.length > 0) {
++        Text('Error: ' + this.postError).fontSize(16).fontColor('#B00020');
++      }
++      Text('Exposure: ' + this.exposure).fontSize(16);
++      Row({ space: 8 }) {
++        Button('Evaluate eligibility').onClick(() => { void this.dispatchEvent(this.buildEvent('evaluateEligibility')); });
++        Button('Evaluate experiment enabled').onClick(() => { void this.dispatchEvent(this.buildEvent('evaluateExperimentEnabled')); });
++      }
++      Row({ space: 8 }) {
++        TextInput({ placeholder: 'Local now, 2026-10-26T09:00:00-04:00[America/New_York]' }).layoutWeight(1)
++          .onChange((value: string) => { this.nowText = value; });
++        Text('From fired alarm').fontSize(14);
++        Toggle({ type: ToggleType.Switch, isOn: this.fromFiredAlarm })
++          .onChange((isOn: boolean) => { this.fromFiredAlarm = isOn; });
++      }
++      Row({ space: 8 }) {
++        Button('Schedule experiment notification').onClick(() => { void this.dispatchEvent(this.buildEvent('scheduleExperimentNotification')); });
++        Button('Show experiment notification').onClick(() => { void this.dispatchEvent(this.buildEvent('showExperimentNotification')); });
++      }
++      if (this.retryVisible) {
++        Button('Retry experiment notification').onClick(() => { void this.dispatchEvent(this.buildEvent('retryExperimentNotification')); });
++      }
++      Button('Primary action').onClick(() => { void this.dispatchEvent(this.buildEvent('primaryAction')); });
++      Text(this.status).fontSize(12);
++      Text(this.persisted).fontSize(12);
++    }.width('100%').height('100%').padding(24)
+   }
+-  createRuntimeOwner(): FeaturePageOwner { const store = this.store; const ownerId = this.runtimeOwnerId; return new CallbackFeaturePageOwner(async (context, input) => store.mount(context, input), async (event) => { await store.dispatch(event); this.status = JSON.stringify(store.currentState()); }, () => store.currentState(), () => store.currentPersistence(), () => store.featureAvailable(), () => ownerId); }
+-  build() { Column({ space: 18 }) { Text('Wikipedia — Recommended-reading notification experiment V1').fontSize(28).fontWeight(FontWeight.Bold); Text(this.status).fontSize(16); Button('Primary action').onClick(() => { void this.store.dispatch(record('{"name":"primaryAction"}')).then(() => { this.status = JSON.stringify(this.store.currentState()); }); }); }.width('100%').height('100%').padding(24) }
+ }
+diff --git a/entry/src/main/ets/util/RecordValues.ets b/entry/src/main/ets/util/RecordValues.ets
+new file mode 100644
+index 0000000..55ed070
+--- /dev/null
++++ b/entry/src/main/ets/util/RecordValues.ets
+@@ -0,0 +1,73 @@
++/*
++ * Accessors for the loosely typed records that travel between the page owner,
++ * the persisted platform preferences and the experiment inputs.
++ *
++ * The page owner contract transports plain JSON records, therefore every read
++ * has to cope with missing keys and with the value types the platform store
++ * hands back.
++ */
++
++/**
++ * Reads a string value. Returns the fallback when the key is absent or does
++ * not hold a string.
++ */
++export function readString(source: Record<string, Object>, key: string, fallback: string = ''): string {
++  const raw: Object | undefined = source[key];
++  if (raw === undefined || raw === null) {
++    return fallback;
++  }
++  const encoded: string = JSON.stringify(raw);
++  if (encoded.length > 1 && encoded.charAt(0) === '"' && encoded.charAt(encoded.length - 1) === '"') {
++    return JSON.parse(encoded) as string;
++  }
++  return fallback;
++}
++
++/**
++ * Reads a boolean value. Returns the fallback when the key is absent or does
++ * not hold a boolean.
++ */
++export function readBoolean(source: Record<string, Object>, key: string, fallback: boolean = false): boolean {
++  const raw: Object | undefined = source[key];
++  if (raw === undefined || raw === null) {
++    return fallback;
++  }
++  const encoded: string = JSON.stringify(raw);
++  if (encoded === 'true') {
++    return true;
++  }
++  if (encoded === 'false') {
++    return false;
++  }
++  if (encoded === '"true"') {
++    return true;
++  }
++  if (encoded === '"false"') {
++    return false;
++  }
++  return fallback;
++}
++
++/**
++ * Reads a list of strings. Returns an empty list when the key is absent or
++ * does not hold a list of strings.
++ */
++export function readStringArray(source: Record<string, Object>, key: string): string[] {
++  const raw: Object | undefined = source[key];
++  if (raw === undefined || raw === null) {
++    return [];
++  }
++  try {
++    const parsed: string[] = JSON.parse(JSON.stringify(raw)) as string[];
++    return parsed;
++  } catch (error) {
++    return [];
++  }
++}
++
++/**
++ * Tells whether the record carries the given key.
++ */
++export function hasKey(source: Record<string, Object>, key: string): boolean {
++  return Object.keys(source).indexOf(key) >= 0;
++}

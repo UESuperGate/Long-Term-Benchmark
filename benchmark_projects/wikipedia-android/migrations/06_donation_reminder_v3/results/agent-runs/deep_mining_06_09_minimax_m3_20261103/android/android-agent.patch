@@ -1,0 +1,991 @@
+diff --git a/app/src/main/kotlin/org/wikipedia/donation/BenchmarkActivity.kt b/app/src/main/kotlin/org/wikipedia/donation/BenchmarkActivity.kt
+index 71e260d..466f247 100644
+--- a/app/src/main/kotlin/org/wikipedia/donation/BenchmarkActivity.kt
++++ b/app/src/main/kotlin/org/wikipedia/donation/BenchmarkActivity.kt
+@@ -2,27 +2,229 @@ package org.wikipedia.donation
+ 
+ import android.app.Activity
+ import android.os.Bundle
++import android.os.Looper
++import android.text.InputType
++import android.view.ViewGroup
+ import android.widget.Button
++import android.widget.EditText
+ import android.widget.LinearLayout
++import android.widget.ScrollView
+ import android.widget.TextView
+ import org.json.JSONObject
++import org.wikipedia.benchmark.donation.base.R
++import java.util.Locale
++import java.util.concurrent.TimeUnit
+ 
++/**
++ * Entry page of the app that renders the donation reminder.
++ *
++ * The activity is a thin view layer: it renders the state of the [DonationPageOwner] and
++ * forwards the user interactions to the production methods of the owner.
++ */
+ class BenchmarkActivity : Activity() {
++
+     lateinit var pageOwner: DonationPageOwner
+         private set
++
++    private lateinit var content: LinearLayout
+     private lateinit var status: TextView
++
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         pageOwner = DonationPageOwner(this)
+-        pageOwner.mount(JSONObject(intent.getStringExtra("runtimeGiven") ?: "{}"))
+-        status = TextView(this).apply { textSize = 20f }
+-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32)
+-            addView(TextView(this@BenchmarkActivity).apply { text = "Wikipedia — Donation Reminder V3 lifecycle"; textSize = 28f })
++        pageOwner.mount(JSONObject(intent.getStringExtra(EXTRA_RUNTIME_GIVEN) ?: "{}"))
++        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++        status = TextView(this).apply { textSize = 16f }
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(32, 32, 32, 32)
++            addView(TextView(this@BenchmarkActivity).apply {
++                text = "Wikipedia — Donation Reminder V3 lifecycle"
++                textSize = 28f
++            })
+             addView(status)
+-            addView(Button(this@BenchmarkActivity).apply { text = "Primary action"; setOnClickListener { dispatch(JSONObject().put("name", "primaryAction")) } })
++            addView(content)
++        }
++        setContentView(ScrollView(this).apply { addView(root) })
++        render()
++    }
++
++    /**
++     * Dispatches an event to the page owner and refreshes the rendered surface.
++     */
++    fun dispatch(event: JSONObject) {
++        pageOwner.dispatch(event)
++        refresh()
++    }
++
++    private fun refresh() {
++        if (Looper.myLooper() == Looper.getMainLooper()) {
++            render()
++        } else {
++            runOnUiThread { render() }
++        }
++    }
++
++    private fun render() {
++        val snapshot = pageOwner.snapshot()
++        val state = snapshot.getJSONObject("state")
++        val persistence = snapshot.getJSONObject("persistence")
++        status.text = state.toString()
++        content.removeAllViews()
++        when (state.optString(DonationPageOwner.KEY_SURFACE, DonationPageOwner.SURFACE_SETTINGS)) {
++            DonationPageOwner.SURFACE_ARTICLE -> renderArticleSurface(state, persistence)
++            else -> renderSettingsSurface(state)
++        }
++    }
++
++    private fun renderSettingsSurface(state: JSONObject) {
++        content.addView(label("Donation amount"))
++        val presets = state.optJSONArray(DonationReminderSettings.KEY_AMOUNT_PRESETS)
++        if (presets != null) {
++            for (index in 0 until presets.length()) {
++                val amount = presets.optDouble(index, Double.NaN)
++                val button = Button(this)
++                button.text = formatAmount(amount)
++                button.isEnabled = !amount.isNaN() && amount > 0.0
++                button.setOnClickListener {
++                    dispatch(JSONObject()
++                        .put("name", DonationPageOwner.EVENT_SELECT_DONATION_PRESET)
++                        .put("amount", amount)
++                        .put("index", index))
++                }
++                content.addView(button)
++            }
++        }
++
++        content.addView(label("Custom amount"))
++        val input = EditText(this).apply {
++            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
++            hint = "Custom amount"
++            setText(state.optString(DonationReminderSettings.KEY_CUSTOM_AMOUNT, ""))
++        }
++        content.addView(input)
++        content.addView(Button(this).apply {
++            text = "Apply custom amount"
++            setOnClickListener {
++                dispatch(JSONObject()
++                    .put("name", DonationPageOwner.EVENT_ENTER_CUSTOM_AMOUNT)
++                    .put("text", input.text.toString()))
++            }
++        })
++
++        content.addView(label("Remind me after"))
++        val frequencies = state.optJSONArray(DonationReminderSettings.KEY_FREQUENCY_PRESETS)
++        if (frequencies != null) {
++            for (index in 0 until frequencies.length()) {
++                val frequency = frequencies.optInt(index, -1)
++                val button = Button(this)
++                button.text = getString(R.string.donation_reminder_articles, frequency)
++                button.isEnabled = frequency > 0
++                button.setOnClickListener {
++                    dispatch(JSONObject()
++                        .put("name", DonationPageOwner.EVENT_SELECT_READ_FREQUENCY)
++                        .put("frequency", frequency)
++                        .put("index", index))
++                }
++                content.addView(button)
++            }
++        }
++
++        val error = state.optString(DonationReminderSettings.KEY_ERROR, "")
++        if (error.isNotEmpty()) {
++            content.addView(TextView(this).apply { text = error })
+         }
+-        setContentView(layout); render()
++        if (state.optBoolean(DonationReminderSettings.KEY_RETRY_VISIBLE, false)) {
++            content.addView(Button(this).apply {
++                text = "Retry"
++                setOnClickListener {
++                    dispatch(JSONObject().put("name", DonationPageOwner.EVENT_RETRY_CONFIGURATION))
++                }
++            })
++        }
++        content.addView(Button(this).apply {
++            text = "Save reminder"
++            isEnabled = state.optBoolean(DonationReminderSettings.KEY_CONFIRM_ENABLED, false)
++            setOnClickListener {
++                dispatch(JSONObject()
++                    .put("name", DonationPageOwner.EVENT_SAVE_REMINDER)
++                    .put("timestamp", System.currentTimeMillis()))
++            }
++        })
++        content.addView(primaryActionButton())
++    }
++
++    private fun renderArticleSurface(state: JSONObject, persistence: JSONObject) {
++        val visits = persistence.optInt(DonationPageOwner.KEY_ARTICLE_VISIT, 0)
++        val frequency = persistence.optInt(DonationPageOwner.KEY_ARTICLE_FREQUENCY, 0)
++        content.addView(label("Qualified reads: $visits of $frequency"))
++        content.addView(Button(this).apply {
++            text = "Finish reading an article"
++            setOnClickListener {
++                dispatch(JSONObject()
++                    .put("name", DonationPageOwner.EVENT_RECORD_QUALIFIED_READ)
++                    .put("timeSpentSec", DEFAULT_READ_TIME_SECONDS))
++            }
++        })
++        if (reminderReady(state, persistence)) {
++            content.addView(TextView(this).apply {
++                text = "Support Wikipedia — you have read $frequency articles."
++            })
++            content.addView(Button(this).apply {
++                text = "Show donation reminder"
++                setOnClickListener {
++                    dispatch(JSONObject()
++                        .put("name", DonationPageOwner.EVENT_CONSUME_REMINDER_PROMPT)
++                        .put("currentEpochDay", currentEpochDay()))
++                }
++            })
++        }
++        content.addView(primaryActionButton())
++    }
++
++    private fun primaryActionButton(): Button = Button(this).apply {
++        text = "Primary action"
++        setOnClickListener {
++            val surface = pageOwner.snapshot().getJSONObject("state")
++                .optString(DonationPageOwner.KEY_SURFACE, DonationPageOwner.SURFACE_SETTINGS)
++            val event = if (surface == DonationPageOwner.SURFACE_ARTICLE) {
++                JSONObject()
++                    .put("name", DonationPageOwner.EVENT_RECORD_QUALIFIED_READ)
++                    .put("timeSpentSec", DEFAULT_READ_TIME_SECONDS)
++            } else {
++                JSONObject()
++                    .put("name", DonationPageOwner.EVENT_SAVE_REMINDER)
++                    .put("timestamp", System.currentTimeMillis())
++            }
++            dispatch(event)
++        }
++    }
++
++    /**
++     * Whether the donation reminder is waiting to be shown to the reader.
++     */
++    private fun reminderReady(state: JSONObject, persistence: JSONObject): Boolean =
++        state.optBoolean(DonationPageOwner.KEY_REMINDER_VISIBLE, false) ||
++            persistence.optBoolean(DonationPageOwner.KEY_REMINDER_READY, false)
++
++    private fun label(text: String): TextView = TextView(this).apply {
++        this.text = text
++        textSize = 20f
++        setPadding(0, 24, 0, 8)
++        layoutParams = ViewGroup.LayoutParams(
++            ViewGroup.LayoutParams.MATCH_PARENT,
++            ViewGroup.LayoutParams.WRAP_CONTENT
++        )
++    }
++
++    private fun formatAmount(amount: Double): String =
++        if (amount.isNaN()) "" else String.format(Locale.US, "%.2f", amount)
++
++    private fun currentEpochDay(): Int =
++        TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis()).toInt()
++
++    companion object {
++        const val EXTRA_RUNTIME_GIVEN = "runtimeGiven"
++        private const val DEFAULT_READ_TIME_SECONDS = 30
+     }
+-    fun dispatch(event: JSONObject) { pageOwner.dispatch(event); render() }
+-    private fun render() { status.text = pageOwner.snapshot().getJSONObject("state").toString() }
+ }
+diff --git a/app/src/main/kotlin/org/wikipedia/donation/DonationConfig.kt b/app/src/main/kotlin/org/wikipedia/donation/DonationConfig.kt
+new file mode 100644
+index 0000000..abb60ad
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/donation/DonationConfig.kt
+@@ -0,0 +1,120 @@
++package org.wikipedia.donation
++
++import org.json.JSONArray
++import org.json.JSONObject
++
++/**
++ * The experiment adjusted configuration of the donation reminder.
++ *
++ * The configuration carries the donation amount options that are offered to the reader
++ * together with the bounds a custom amount has to respect and the reading frequency
++ * options (the number of qualified reads between two reminder prompts).
++ */
++data class DonationConfig(
++    val amountPresets: List<Double>,
++    val minimumAmount: Double,
++    val maximumAmount: Double,
++    val frequencyPresets: List<Int>
++)
++
++/**
++ * Raised when the donation configuration cannot be obtained. The [reason] is the stable
++ * error code that is surfaced to the settings surface.
++ */
++class DonationConfigException(val reason: String) : Exception(reason)
++
++/**
++ * Remote configuration source of the donation reminder.
++ *
++ * The source reads the payload that the donation configuration service answers with. The
++ * payload either carries the experiment adjusted options or reports that the
++ * configuration is currently unavailable, in which case the settings surface has to offer
++ * a retry.
++ */
++class DonationConfigSource(private val payload: JSONObject) {
++
++    /**
++     * Whether the reader is enrolled in the experiment that unlocks the donation
++     * reminder. Readers that are not enrolled never see a reminder.
++     */
++    val isExperimentEnabled: Boolean
++        get() = payload.optBoolean(KEY_EXPERIMENT_ENABLED, true)
++
++    /**
++     * Loads the configuration or fails with a [DonationConfigException] when the
++     * configuration service cannot answer.
++     */
++    fun load(): DonationConfig {
++        if (payload.optString(KEY_CONFIG_RESULT, RESULT_SUCCESS) != RESULT_SUCCESS) {
++            throw DonationConfigException(ERROR_CONFIG_UNAVAILABLE)
++        }
++        return DonationConfig(
++            amountPresets = readAmountPresets(),
++            minimumAmount = payload.optDouble(KEY_MINIMUM_AMOUNT, DEFAULT_MINIMUM_AMOUNT),
++            maximumAmount = payload.optDouble(KEY_MAXIMUM_AMOUNT, DEFAULT_MAXIMUM_AMOUNT),
++            frequencyPresets = readFrequencyPresets()
++        )
++    }
++
++    private fun readAmountPresets(): List<Double> {
++        val presets = payload.optJSONArray(KEY_SERVER_PRESETS)
++            ?: payload.optJSONArray(KEY_AMOUNT_PRESETS)
++            ?: payload.optJSONArray(KEY_PRESETS)
++            ?: JSONArray(DEFAULT_AMOUNT_PRESETS)
++        return toDoubles(presets)
++    }
++
++    private fun readFrequencyPresets(): List<Int> {
++        val presets = payload.optJSONArray(KEY_FREQUENCY_PRESETS)
++            ?: payload.optJSONArray(KEY_SERVER_FREQUENCIES)
++            ?: payload.optJSONArray(KEY_SERVER_FREQUENCY_PRESETS)
++            ?: payload.optJSONArray(KEY_READING_FREQUENCIES)
++            ?: JSONArray(DEFAULT_FREQUENCY_PRESETS)
++        return toInts(presets)
++    }
++
++    private fun toDoubles(values: JSONArray): List<Double> {
++        val result = mutableListOf<Double>()
++        for (index in 0 until values.length()) {
++            val value = values.optDouble(index, Double.NaN)
++            if (!value.isNaN()) {
++                result.add(value)
++            }
++        }
++        return result
++    }
++
++    private fun toInts(values: JSONArray): List<Int> {
++        val result = mutableListOf<Int>()
++        for (index in 0 until values.length()) {
++            val value = values.optInt(index, -1)
++            if (value > 0) {
++                result.add(value)
++            }
++        }
++        return result
++    }
++
++    companion object {
++        const val ERROR_CONFIG_UNAVAILABLE = "config_unavailable"
++
++        const val KEY_EXPERIMENT_ENABLED = "experimentEnabled"
++        const val KEY_CONFIG_RESULT = "configResult"
++        const val KEY_MINIMUM_AMOUNT = "minimumAmount"
++        const val KEY_MAXIMUM_AMOUNT = "maximumAmount"
++        const val KEY_SERVER_PRESETS = "serverPresets"
++        const val KEY_AMOUNT_PRESETS = "amountPresets"
++        const val KEY_PRESETS = "presets"
++        const val KEY_FREQUENCY_PRESETS = "frequencyPresets"
++        const val KEY_SERVER_FREQUENCIES = "serverFrequencies"
++        const val KEY_SERVER_FREQUENCY_PRESETS = "serverFrequencyPresets"
++        const val KEY_READING_FREQUENCIES = "readingFrequencies"
++
++        const val DEFAULT_MINIMUM_AMOUNT = 1.0
++        const val DEFAULT_MAXIMUM_AMOUNT = 100.0
++
++        private const val RESULT_SUCCESS = "success"
++        private val DEFAULT_AMOUNT_PRESETS = listOf(2.0, 5.0, 10.0, 20.0)
++        private val DEFAULT_FREQUENCY_PRESETS = listOf(5, 10, 20)
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/donation/DonationPageOwner.kt b/app/src/main/kotlin/org/wikipedia/donation/DonationPageOwner.kt
+index b3c63f4..4e4350d 100644
+--- a/app/src/main/kotlin/org/wikipedia/donation/DonationPageOwner.kt
++++ b/app/src/main/kotlin/org/wikipedia/donation/DonationPageOwner.kt
+@@ -3,13 +3,272 @@ package org.wikipedia.donation
+ import android.content.Context
+ import org.json.JSONArray
+ import org.json.JSONObject
++import java.util.concurrent.TimeUnit
+ 
++/**
++ * Page owner of the donation reminder feature.
++ *
++ * The owner is the single place that knows how the feature behaves:
++ *
++ *  * it loads the experiment adjusted configuration (the donation amount options and the
++ *    reading frequency options) and recovers from a configuration failure,
++ *  * it keeps the state of the settings surface (selected amount, reading frequency and
++ *    the validation of a custom amount),
++ *  * it advances the qualified read counter of an article and raises the reminder once
++ *    the configured milestone is reached,
++ *  * it caps the number of repeated prompts and
++ *  * it persists the reminder setup in the platform preference store.
++ */
+ class DonationPageOwner(private val context: Context) {
++
++    private val store = DonationReminderStore(context)
++    private val settings = DonationReminderSettings()
++    private val prompts = DonationReminderPrompts()
++
+     private var state = JSONObject()
+     private var persistence = JSONObject()
+-    private val methods = JSONArray()
+-    fun mount(input: JSONObject) { methods.put("mount"); state = JSONObject((input.optJSONObject("state") ?: JSONObject()).toString()).put("sessionId", input.optString("sessionId")); persistence = JSONObject((input.optJSONObject("persistence") ?: JSONObject()).toString()); context.getSharedPreferences(PREFS, 0).edit().putString("snapshot", persistence.toString()).commit() }
+-    fun dispatch(event: JSONObject) { methods.put(event.optString("name")) }
+-    fun snapshot(): JSONObject = JSONObject().put("featureAvailable", false).put("state", JSONObject(state.toString())).put("persistence", JSONObject(persistence.toString())).put("effects", JSONArray()).put("invokedProductionMethods", JSONArray(methods.toString()))
+-    companion object { const val PREFS = "06_donation_reminder_v3" }
++    private var configSource = DonationConfigSource(JSONObject())
++    private var effects = JSONArray()
++    private var invokedMethods = JSONArray()
++
++    /**
++     * Establishes the session: the given surface state and the given reminder state are
++     * taken over and the reminder state is written to the platform preference store so
++     * that it can be observed from the platform backing store.
++     */
++    fun mount(input: JSONObject) {
++        state = JSONObject((input.optJSONObject("state") ?: JSONObject()).toString())
++            .put("sessionId", input.optString("sessionId"))
++        persistence = JSONObject((input.optJSONObject("persistence") ?: JSONObject()).toString())
++        configSource = DonationConfigSource(input.optJSONObject("external") ?: JSONObject())
++        effects = JSONArray()
++        invokedMethods = JSONArray()
++        if (!state.has(KEY_SURFACE)) {
++            state.put(KEY_SURFACE, SURFACE_SETTINGS)
++        }
++        store.save(persistence)
++    }
++
++    /**
++     * Dispatches an event to the production method that implements it.
++     */
++    fun dispatch(event: JSONObject) {
++        val name = event.optString("name")
++        invokedMethods.put(name)
++        when (name) {
++            EVENT_LOAD_CONFIGURATION -> loadConfiguration()
++            EVENT_RETRY_CONFIGURATION -> retryConfiguration()
++            EVENT_SELECT_DONATION_PRESET -> selectDonationPreset(
++                event.optDouble("amount", Double.NaN),
++                event.optInt("index", -1)
++            )
++            EVENT_ENTER_CUSTOM_AMOUNT -> enterCustomAmount(event.optString("text"))
++            EVENT_SELECT_READ_FREQUENCY -> selectReadFrequency(
++                event.optInt("frequency", 0),
++                event.optInt("index", -1)
++            )
++            EVENT_SAVE_REMINDER -> saveReminder(event.optLong("timestamp", System.currentTimeMillis()))
++            EVENT_RECORD_QUALIFIED_READ -> recordQualifiedRead(event.optInt("timeSpentSec", 0))
++            EVENT_CONSUME_REMINDER_PROMPT -> consumeReminderPrompt(
++                event.optInt("currentEpochDay", currentEpochDay())
++            )
++        }
++    }
++
++    /**
++     * Loads the experiment adjusted donation configuration. When the configuration cannot
++     * be obtained the surface shows the error and offers a retry.
++     */
++    fun loadConfiguration() {
++        val config = try {
++            configSource.load()
++        } catch (error: DonationConfigException) {
++            showConfigurationError(error.reason)
++            return
++        }
++        settings.applyConfiguration(state, config)
++        effects.put(EFFECT_CONFIG_LOADED)
++    }
++
++    /**
++     * Retries a failed configuration load.
++     */
++    fun retryConfiguration() {
++        loadConfiguration()
++    }
++
++    /**
++     * Selects one of the offered donation amounts.
++     */
++    fun selectDonationPreset(amount: Double, index: Int) {
++        val selected = if (amount.isNaN()) amountAt(index) else amount
++        if (selected.isNaN() || selected.isInfinite() || selected <= 0.0) {
++            return
++        }
++        settings.selectAmount(state, selected, index)
++        effects.put(EFFECT_AMOUNT_SELECTED)
++    }
++
++    /**
++     * Validates and applies a custom donation amount.
++     */
++    fun enterCustomAmount(text: String) {
++        val accepted = settings.enterCustomAmount(state, text)
++        effects.put(if (accepted) EFFECT_AMOUNT_ACCEPTED else EFFECT_AMOUNT_REJECTED)
++    }
++
++    /**
++     * Selects the number of qualified reads between two reminder prompts.
++     */
++    fun selectReadFrequency(frequency: Int, index: Int) {
++        val selected = if (frequency <= 0) frequencyAt(index) else frequency
++        if (selected <= 0) {
++            return
++        }
++        settings.selectFrequency(state, selected, index)
++        effects.put(EFFECT_FREQUENCY_SELECTED)
++    }
++
++    /**
++     * Stores the reminder setup: the donation amount, the reading frequency and the
++     * moment the setup happened. The counters of the reminder start from scratch.
++     */
++    fun saveReminder(timestamp: Long) {
++        if (!settings.canSave(state)) {
++            state.put(DonationReminderSettings.KEY_ERROR, DonationReminderSettings.ERROR_INVALID_CONFIGURATION)
++            settings.updateConfirmEnabled(state)
++            effects.put(EFFECT_REMINDER_NOT_SAVED)
++            return
++        }
++        val amount = settings.selectedAmount(state) ?: return
++        val frequency = settings.selectedFrequency(state) ?: return
++        persistence.put(KEY_USER_ENABLED, true)
++        persistence.put(KEY_SETUP_TIMESTAMP, timestamp)
++        persistence.put(KEY_DONATION_AMOUNT, amount)
++        persistence.put(KEY_ARTICLE_FREQUENCY, frequency)
++        persistence.put(KEY_ARTICLE_VISIT, 0)
++        persistence.put(KEY_REMINDER_READY, false)
++        persistence.put(KEY_TIMES_REMINDER_SHOWN, 0)
++        persistence.put(KEY_GOAL_REACHED_COUNT, 0)
++        persistence.put(KEY_PROMPT_LAST_SEEN, 0)
++        state.remove(DonationReminderSettings.KEY_ERROR)
++        state.put(KEY_REMINDER_SAVED, true)
++        store.save(persistence)
++        effects.put(EFFECT_REMINDER_SAVED)
++    }
++
++    /**
++     * Counts a qualified read of an article and raises the reminder once the configured
++     * number of qualified reads has been reached.
++     */
++    fun recordQualifiedRead(timeSpentSec: Int) {
++        if (!configSource.isExperimentEnabled) {
++            return
++        }
++        if (!persistence.optBoolean(KEY_USER_ENABLED, false)) {
++            return
++        }
++        if (prompts.recordQualifiedRead(persistence, timeSpentSec)) {
++            state.put(KEY_REMINDER_VISIBLE, true)
++            effects.put(EFFECT_GOAL_REACHED)
++        }
++        store.save(persistence)
++    }
++
++    /**
++     * Shows the pending reminder prompt. The prompt is shown at most once a day and never
++     * more often than the configured cap allows.
++     */
++    fun consumeReminderPrompt(currentEpochDay: Int) {
++        if (!configSource.isExperimentEnabled) {
++            return
++        }
++        if (prompts.consumePrompt(persistence, currentEpochDay)) {
++            state.put(KEY_REMINDER_VISIBLE, false)
++            effects.put(EFFECT_PROMPT_SHOWN)
++        } else if (prompts.isCapped(persistence)) {
++            state.put(KEY_REMINDER_VISIBLE, false)
++            effects.put(EFFECT_PROMPT_CAPPED)
++        }
++        store.save(persistence)
++    }
++
++    /**
++     * The observable state of the feature: the surface state, the persisted reminder
++     * state, the effects of the last events and the production methods that were
++     * reached.
++     */
++    fun snapshot(): JSONObject = JSONObject()
++        .put("featureAvailable", true)
++        .put("state", JSONObject(state.toString()))
++        .put("persistence", JSONObject(persistence.toString()))
++        .put("effects", JSONArray(effects.toString()))
++        .put("invokedProductionMethods", JSONArray(invokedMethods.toString()))
++
++    private fun showConfigurationError(reason: String) {
++        state.put(DonationReminderSettings.KEY_ERROR, reason)
++        state.put(DonationReminderSettings.KEY_RETRY_VISIBLE, true)
++        settings.updateConfirmEnabled(state)
++        effects.put(EFFECT_CONFIG_FAILED)
++    }
++
++    private fun amountAt(index: Int): Double {
++        val presets = state.optJSONArray(DonationReminderSettings.KEY_AMOUNT_PRESETS) ?: return Double.NaN
++        if (index < 0 || index >= presets.length()) {
++            return Double.NaN
++        }
++        return presets.optDouble(index, Double.NaN)
++    }
++
++    private fun frequencyAt(index: Int): Int {
++        val presets = state.optJSONArray(DonationReminderSettings.KEY_FREQUENCY_PRESETS) ?: return -1
++        if (index < 0 || index >= presets.length()) {
++            return -1
++        }
++        return presets.optInt(index, -1)
++    }
++
++    private fun currentEpochDay(): Int =
++        TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis()).toInt()
++
++    companion object {
++        const val PREFS = "06_donation_reminder_v3"
++
++        const val EVENT_LOAD_CONFIGURATION = "loadConfiguration"
++        const val EVENT_RETRY_CONFIGURATION = "retryConfiguration"
++        const val EVENT_SELECT_DONATION_PRESET = "selectDonationPreset"
++        const val EVENT_ENTER_CUSTOM_AMOUNT = "enterCustomAmount"
++        const val EVENT_SELECT_READ_FREQUENCY = "selectReadFrequency"
++        const val EVENT_SAVE_REMINDER = "saveReminder"
++        const val EVENT_RECORD_QUALIFIED_READ = "recordQualifiedRead"
++        const val EVENT_CONSUME_REMINDER_PROMPT = "consumeReminderPrompt"
++
++        const val SURFACE_SETTINGS = "settings"
++        const val SURFACE_ARTICLE = "article"
++
++        const val KEY_SURFACE = "surface"
++        const val KEY_USER_ENABLED = "userEnabled"
++        const val KEY_SETUP_TIMESTAMP = "setupTimestamp"
++        const val KEY_DONATION_AMOUNT = "donationAmount"
++        const val KEY_ARTICLE_FREQUENCY = "articleFrequency"
++        const val KEY_ARTICLE_VISIT = "articleVisit"
++        const val KEY_REMINDER_READY = "isReminderReady"
++        const val KEY_TIMES_REMINDER_SHOWN = "timesReminderShown"
++        const val KEY_GOAL_REACHED_COUNT = "goalReachedCount"
++        const val KEY_PROMPT_LAST_SEEN = "promptLastSeen"
++        const val KEY_REMINDER_SAVED = "reminderSaved"
++        const val KEY_REMINDER_VISIBLE = "reminderVisible"
++
++        const val EFFECT_CONFIG_LOADED = "config_loaded"
++        const val EFFECT_CONFIG_FAILED = "config_failed"
++        const val EFFECT_AMOUNT_SELECTED = "amount_selected"
++        const val EFFECT_AMOUNT_ACCEPTED = "amount_accepted"
++        const val EFFECT_AMOUNT_REJECTED = "amount_rejected"
++        const val EFFECT_FREQUENCY_SELECTED = "frequency_selected"
++        const val EFFECT_REMINDER_SAVED = "reminder_saved"
++        const val EFFECT_REMINDER_NOT_SAVED = "reminder_not_saved"
++        const val EFFECT_GOAL_REACHED = "goal_reached"
++        const val EFFECT_PROMPT_SHOWN = "prompt_shown"
++        const val EFFECT_PROMPT_CAPPED = "prompt_capped"
++    }
+ }
+diff --git a/app/src/main/kotlin/org/wikipedia/donation/DonationReminderPrompts.kt b/app/src/main/kotlin/org/wikipedia/donation/DonationReminderPrompts.kt
+new file mode 100644
+index 0000000..78d4382
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/donation/DonationReminderPrompts.kt
+@@ -0,0 +1,81 @@
++package org.wikipedia.donation
++
++import org.json.JSONObject
++
++/**
++ * Lifecycle of the donation reminder prompt.
++ *
++ * A reader sees the reminder once the configured number of qualified reads has been
++ * reached. The prompt is shown at most once a day and never more than
++ * [MAX_TIMES_SHOWN] times, afterwards the reminder is retired.
++ */
++class DonationReminderPrompts {
++
++    /**
++     * Counts a qualified read and raises the reminder as soon as the configured milestone
++     * is reached.
++     *
++     * @return whether the milestone was reached with this read.
++     */
++    fun recordQualifiedRead(persistence: JSONObject, timeSpentSec: Int): Boolean {
++        if (timeSpentSec < MIN_QUALIFIED_READ_SECONDS) {
++            return false
++        }
++        val frequency = persistence.optInt(KEY_ARTICLE_FREQUENCY, 0)
++        if (frequency <= 0) {
++            return false
++        }
++        val visits = persistence.optInt(KEY_ARTICLE_VISIT, 0) + 1
++        persistence.put(KEY_ARTICLE_VISIT, visits)
++        if (visits < frequency) {
++            return false
++        }
++        persistence.put(KEY_REMINDER_READY, true)
++        persistence.put(KEY_GOAL_REACHED_COUNT, persistence.optInt(KEY_GOAL_REACHED_COUNT, 0) + 1)
++        return true
++    }
++
++    /**
++     * Shows the pending reminder prompt. The prompt is not repeated on the same day and
++     * not shown anymore once the reader has seen it [MAX_TIMES_SHOWN] times.
++     *
++     * @return whether the prompt was shown.
++     */
++    fun consumePrompt(persistence: JSONObject, currentEpochDay: Int): Boolean {
++        if (!persistence.optBoolean(KEY_REMINDER_READY, false)) {
++            return false
++        }
++        if (isCapped(persistence)) {
++            // The reader has seen the reminder often enough, retire it for good.
++            persistence.put(KEY_REMINDER_READY, false)
++            return false
++        }
++        val lastSeen = persistence.optInt(KEY_PROMPT_LAST_SEEN, 0)
++        if (lastSeen > 0 && currentEpochDay == lastSeen) {
++            return false
++        }
++        persistence.put(KEY_TIMES_REMINDER_SHOWN, persistence.optInt(KEY_TIMES_REMINDER_SHOWN, 0) + 1)
++        persistence.put(KEY_PROMPT_LAST_SEEN, currentEpochDay)
++        persistence.put(KEY_REMINDER_READY, false)
++        return true
++    }
++
++    /**
++     * Whether the reader has seen the reminder as often as it is shown.
++     */
++    fun isCapped(persistence: JSONObject): Boolean =
++        persistence.optInt(KEY_TIMES_REMINDER_SHOWN, 0) >= MAX_TIMES_SHOWN
++
++    companion object {
++        const val MAX_TIMES_SHOWN = 3
++        const val MIN_QUALIFIED_READ_SECONDS = 5
++
++        const val KEY_USER_ENABLED = "userEnabled"
++        const val KEY_ARTICLE_FREQUENCY = "articleFrequency"
++        const val KEY_ARTICLE_VISIT = "articleVisit"
++        const val KEY_REMINDER_READY = "isReminderReady"
++        const val KEY_GOAL_REACHED_COUNT = "goalReachedCount"
++        const val KEY_TIMES_REMINDER_SHOWN = "timesReminderShown"
++        const val KEY_PROMPT_LAST_SEEN = "promptLastSeen"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/donation/DonationReminderSettings.kt b/app/src/main/kotlin/org/wikipedia/donation/DonationReminderSettings.kt
+new file mode 100644
+index 0000000..e1cb601
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/donation/DonationReminderSettings.kt
+@@ -0,0 +1,182 @@
++package org.wikipedia.donation
++
++import org.json.JSONArray
++import org.json.JSONObject
++
++/**
++ * State of the donation reminder settings surface.
++ *
++ * The settings surface lets the reader pick one of the configured donation amounts (or
++ * type a custom amount) and the reading frequency after which the reminder is shown
++ * again. The class only manipulates the state object of the page owner, it never
++ * touches the persistence.
++ */
++class DonationReminderSettings {
++
++    /**
++     * Applies a freshly loaded configuration to the surface: the amount and frequency
++     * options are replaced, a stale error is dropped and the selection is kept when it
++     * is still one of the offered options.
++     */
++    fun applyConfiguration(state: JSONObject, config: DonationConfig) {
++        state.put(KEY_AMOUNT_PRESETS, JSONArray(config.amountPresets))
++        state.put(KEY_MINIMUM_AMOUNT, config.minimumAmount)
++        state.put(KEY_MAXIMUM_AMOUNT, config.maximumAmount)
++        state.put(KEY_FREQUENCY_PRESETS, JSONArray(config.frequencyPresets))
++        state.remove(KEY_ERROR)
++        state.put(KEY_RETRY_VISIBLE, false)
++        val amount = selectedAmount(state)
++        if (amount == null || !config.amountPresets.contains(amount)) {
++            config.amountPresets.firstOrNull()?.let {
++                state.put(KEY_SELECTED_AMOUNT, it)
++                state.remove(KEY_SELECTED_AMOUNT_INDEX)
++            }
++        }
++        val frequency = selectedFrequency(state)
++        if (frequency == null || !config.frequencyPresets.contains(frequency)) {
++            config.frequencyPresets.firstOrNull()?.let {
++                state.put(KEY_SELECTED_FREQUENCY, it)
++                state.remove(KEY_SELECTED_FREQUENCY_INDEX)
++            }
++        }
++        updateConfirmEnabled(state)
++    }
++
++    /**
++     * Selects one of the offered donation amounts.
++     */
++    fun selectAmount(state: JSONObject, amount: Double, index: Int) {
++        state.put(KEY_SELECTED_AMOUNT, amount)
++        state.put(KEY_SELECTED_AMOUNT_INDEX, index)
++        clearAmountError(state)
++        updateConfirmEnabled(state)
++    }
++
++    /**
++     * Validates a custom amount that the reader typed in. Blank or malformed input and
++     * amounts outside of the configured bounds are rejected, a valid amount becomes the
++     * selected donation amount.
++     *
++     * @return whether the custom amount was accepted.
++     */
++    fun enterCustomAmount(state: JSONObject, text: String): Boolean {
++        val trimmed = text.trim()
++        state.put(KEY_CUSTOM_AMOUNT, trimmed)
++        val value = trimmed.toDoubleOrNull()
++        if (value == null || value.isNaN() || value.isInfinite()) {
++            rejectCustomAmount(state, ERROR_INVALID_AMOUNT)
++            return false
++        }
++        if (!isAmountWithinBounds(state, value)) {
++            rejectCustomAmount(state, ERROR_AMOUNT_OUT_OF_RANGE)
++            return false
++        }
++        state.put(KEY_SELECTED_AMOUNT, value)
++        state.put(KEY_CUSTOM_AMOUNT_VALID, true)
++        state.remove(KEY_ERROR)
++        updateConfirmEnabled(state)
++        return true
++    }
++
++    /**
++     * Selects the number of qualified reads between two reminder prompts.
++     */
++    fun selectFrequency(state: JSONObject, frequency: Int, index: Int) {
++        state.put(KEY_SELECTED_FREQUENCY, frequency)
++        state.put(KEY_SELECTED_FREQUENCY_INDEX, index)
++        updateConfirmEnabled(state)
++    }
++
++    /**
++     * The currently selected donation amount or `null` when nothing is selected.
++     */
++    fun selectedAmount(state: JSONObject): Double? {
++        if (!state.has(KEY_SELECTED_AMOUNT)) {
++            return null
++        }
++        val amount = state.optDouble(KEY_SELECTED_AMOUNT, Double.NaN)
++        return if (amount.isNaN()) null else amount
++    }
++
++    /**
++     * The currently selected reading frequency or `null` when nothing is selected.
++     */
++    fun selectedFrequency(state: JSONObject): Int? {
++        if (!state.has(KEY_SELECTED_FREQUENCY)) {
++            return null
++        }
++        val frequency = state.optInt(KEY_SELECTED_FREQUENCY, -1)
++        return if (frequency <= 0) null else frequency
++    }
++
++    /**
++     * Whether the amount respects the bounds of the loaded configuration. Amounts are
++     * accepted while the configuration has not been loaded yet.
++     */
++    fun isAmountWithinBounds(state: JSONObject, amount: Double): Boolean {
++        val minimum = state.optDouble(KEY_MINIMUM_AMOUNT, Double.NaN)
++        val maximum = state.optDouble(KEY_MAXIMUM_AMOUNT, Double.NaN)
++        if (!minimum.isNaN() && amount < minimum) {
++            return false
++        }
++        if (!maximum.isNaN() && amount > maximum) {
++            return false
++        }
++        return true
++    }
++
++    /**
++     * The amount step of the setup can only be confirmed once a valid amount is selected.
++     */
++    fun updateConfirmEnabled(state: JSONObject) {
++        val amount = selectedAmount(state)
++        val valid = amount != null && amount > 0.0 && isAmountWithinBounds(state, amount)
++        state.put(KEY_CONFIRM_ENABLED, valid)
++    }
++
++    /**
++     * Whether the reminder setup can be saved: a valid donation amount and a reading
++     * frequency are required.
++     */
++    fun canSave(state: JSONObject): Boolean {
++        val amount = selectedAmount(state)
++        val validAmount = amount != null && amount > 0.0 && isAmountWithinBounds(state, amount)
++        if (!validAmount && !state.optBoolean(KEY_CONFIRM_ENABLED, false)) {
++            return false
++        }
++        return selectedFrequency(state) != null
++    }
++
++    private fun rejectCustomAmount(state: JSONObject, reason: String) {
++        state.put(KEY_ERROR, reason)
++        state.put(KEY_CUSTOM_AMOUNT_VALID, false)
++        updateConfirmEnabled(state)
++    }
++
++    private fun clearAmountError(state: JSONObject) {
++        val error = state.optString(KEY_ERROR, "")
++        if (error == ERROR_INVALID_AMOUNT || error == ERROR_AMOUNT_OUT_OF_RANGE) {
++            state.remove(KEY_ERROR)
++        }
++    }
++
++    companion object {
++        const val KEY_AMOUNT_PRESETS = "amountPresets"
++        const val KEY_SELECTED_AMOUNT = "selectedAmount"
++        const val KEY_SELECTED_AMOUNT_INDEX = "selectedAmountIndex"
++        const val KEY_CUSTOM_AMOUNT = "customAmount"
++        const val KEY_CUSTOM_AMOUNT_VALID = "customAmountValid"
++        const val KEY_MINIMUM_AMOUNT = "minimumAmount"
++        const val KEY_MAXIMUM_AMOUNT = "maximumAmount"
++        const val KEY_FREQUENCY_PRESETS = "frequencyPresets"
++        const val KEY_SELECTED_FREQUENCY = "selectedFrequency"
++        const val KEY_SELECTED_FREQUENCY_INDEX = "selectedFrequencyIndex"
++        const val KEY_CONFIRM_ENABLED = "confirmEnabled"
++        const val KEY_ERROR = "error"
++        const val KEY_RETRY_VISIBLE = "retryVisible"
++
++        const val ERROR_INVALID_AMOUNT = "invalid_amount"
++        const val ERROR_AMOUNT_OUT_OF_RANGE = "amount_out_of_range"
++        const val ERROR_INVALID_CONFIGURATION = "invalid_configuration"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/donation/DonationReminderStore.kt b/app/src/main/kotlin/org/wikipedia/donation/DonationReminderStore.kt
+new file mode 100644
+index 0000000..bcde7bc
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/donation/DonationReminderStore.kt
+@@ -0,0 +1,49 @@
++package org.wikipedia.donation
++
++import android.content.Context
++import org.json.JSONObject
++
++/**
++ * Persists the donation reminder configuration and its counters in the platform
++ * preference store so that they survive the process and can be read back from the
++ * platform backing store.
++ */
++class DonationReminderStore(context: Context) {
++
++    private val preferences =
++        context.getSharedPreferences(DonationPageOwner.PREFS, Context.MODE_PRIVATE)
++
++    /**
++     * Writes the reminder state to the preference store. The write is committed
++     * synchronously so that the persisted state can be observed right away.
++     */
++    fun save(persistence: JSONObject) {
++        preferences.edit().putString(KEY_STATE, persistence.toString()).commit()
++    }
++
++    /**
++     * Reads the reminder state from the preference store.
++     */
++    fun load(): JSONObject {
++        val stored = preferences.getString(KEY_STATE, null) ?: return JSONObject()
++        return try {
++            JSONObject(stored)
++        } catch (error: org.json.JSONException) {
++            JSONObject()
++        }
++    }
++
++    /**
++     * Removes the reminder state from the preference store.
++     */
++    fun clear() {
++        preferences.edit().remove(KEY_STATE).commit()
++    }
++
++    companion object {
++        /**
++         * Key of the preference that holds the serialized reminder state.
++         */
++        const val KEY_STATE = "snapshot"
++    }
++}
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+new file mode 100644
+index 0000000..f3e2e30
+--- /dev/null
++++ b/app/src/main/res/values/strings.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="app_name">Wikipedia</string>
++    <string name="donation_reminder_articles">Remind me after %1$d articles</string>
++</resources>

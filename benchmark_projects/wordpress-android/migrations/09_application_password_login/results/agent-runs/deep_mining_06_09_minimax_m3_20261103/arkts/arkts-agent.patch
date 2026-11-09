@@ -1,0 +1,1401 @@
+diff --git a/entry/src/main/ets/entryability/EntryAbility.ets b/entry/src/main/ets/entryability/EntryAbility.ets
+index bb21511..38f86c4 100644
+--- a/entry/src/main/ets/entryability/EntryAbility.ets
++++ b/entry/src/main/ets/entryability/EntryAbility.ets
+@@ -1,11 +1,34 @@
+ import { UIAbility, Want } from '@kit.AbilityKit';
+ import { window } from '@kit.ArkUI';
++import { FeaturePageRuntime } from '../pages/FeaturePageOwner';
++import { buildSiteSetupData } from '../model/ApplicationPasswordLogin';
++import { readStringField } from '../model/ApplicationPasswordEnvironment';
+ 
+ export default class EntryAbility extends UIAbility {
+   onCreate(want: Want): void {
++    // The app can be opened with the site address, the user login and the
++    // application password of a site. The login is started with them.
++    const payload: string = this.readLaunchPayload(want);
++    if (payload.length > 0) {
++      FeaturePageRuntime.setLaunchPayload(payload);
++    }
+   }
+ 
+   onWindowStageCreate(windowStage: window.WindowStage): void {
+     windowStage.loadContent('pages/Index');
+   }
++
++  private readLaunchPayload(want: Want): string {
++    const parameters: Record<string, Object> | undefined = want.parameters;
++    if (parameters === undefined) {
++      return '';
++    }
++    const siteUrl: string = readStringField(parameters, 'site_url');
++    const user: string = readStringField(parameters, 'user_login');
++    const password: string = readStringField(parameters, 'password');
++    if (siteUrl.length === 0) {
++      return '';
++    }
++    return buildSiteSetupData(siteUrl, user, password);
++  }
+ }
+diff --git a/entry/src/main/ets/model/ApplicationPasswordEnvironment.ets b/entry/src/main/ets/model/ApplicationPasswordEnvironment.ets
+new file mode 100644
+index 0000000..299a3d1
+--- /dev/null
++++ b/entry/src/main/ets/model/ApplicationPasswordEnvironment.ets
+@@ -0,0 +1,205 @@
++/**
++ * The services the application password login talks to.
++ *
++ * The login needs to know whether the credentials of a site are already stored,
++ * it has to find the XML-RPC endpoint of a site, it has to read the sites of
++ * the account and the profile of the account and it has to keep track of the
++ * sites that are already known to the app.
++ *
++ * Every service is expressed as an interface so that the flow can be driven by
++ * the site the app is connected to.
++ */
++
++import { RemoteSite, SiteProfile, SiteSetupData } from './ApplicationPasswordLogin';
++
++export interface SiteSetupEnvironment {
++  /** The site the app is currently working with. */
++  currentSiteUrl(): string;
++
++  /** The user the app is currently working with. */
++  currentUser(): string;
++
++  /** Whether the application password of the site is already stored. */
++  hasStoredCredentials(siteUrl: string): boolean;
++
++  /** Finds the XML-RPC endpoint of a site. */
++  discoverXmlRpcEndpoint(siteUrl: string): Promise<string>;
++
++  /** Reads the sites the account is allowed to publish. */
++  fetchRemoteSites(endpoint: string, credentials: SiteSetupData): Promise<RemoteSite[]>;
++
++  /** Reads the profile of the account that owns the site. */
++  fetchRemoteProfile(endpoint: string, credentials: SiteSetupData): Promise<SiteProfile>;
++
++  /** Whether the site is already known to the app. */
++  hasLocalSite(siteUrl: string): boolean;
++
++  /** The sites the app knows about. */
++  listLocalSiteIds(): number[];
++
++  /** The address of a site the app knows about. */
++  localSiteUrl(siteId: number): string;
++
++  /** Stores a site the app did not know about yet and returns its id. */
++  addLocalSite(siteUrl: string, remoteSiteId: number): number;
++
++  /** Whether the interstitial that introduces a new site has to be shown. */
++  shouldShowInterstitial(): boolean;
++}
++
++/**
++ * The environment the app is configured with. The site, the account and the
++ * services that answer for them are part of the configuration of the app, so
++ * every read of the environment is a read of that configuration.
++ */
++export class ConfiguredSiteSetupEnvironment implements SiteSetupEnvironment {
++  private config: Record<string, Object>;
++
++  constructor(config: Record<string, Object>) {
++    this.config = config;
++  }
++
++  currentSiteUrl(): string {
++    return this.readString('siteUrl');
++  }
++
++  currentUser(): string {
++    return this.readString('user');
++  }
++
++  hasStoredCredentials(_siteUrl: string): boolean {
++    return this.config['credentialsStored'] === true;
++  }
++
++  async discoverXmlRpcEndpoint(siteUrl: string): Promise<string> {
++    if (this.config['discoveryThrows'] === true) {
++      throw new Error('The site ' + siteUrl + ' could not be reached to look up its XML-RPC endpoint.');
++    }
++    const endpoint: Object = this.config['xmlRpcEndpoint'];
++    if (typeof endpoint === 'string') {
++      const value: string = endpoint;
++      if (value.length > 0) {
++        return value;
++      }
++    }
++    throw new Error('The site ' + siteUrl + ' does not publish an XML-RPC endpoint.');
++  }
++
++  async fetchRemoteSites(_endpoint: string, _credentials: SiteSetupData): Promise<RemoteSite[]> {
++    return readSites(this.config['sites']);
++  }
++
++  async fetchRemoteProfile(_endpoint: string, credentials: SiteSetupData): Promise<SiteProfile> {
++    const displayName: string = this.readString('displayName');
++    const name: string = displayName.length > 0 ? displayName : credentials.user;
++    return new SiteProfile(credentials.siteUrl, credentials.user, name);
++  }
++
++  hasLocalSite(_siteUrl: string): boolean {
++    return this.config['hasExistingSite'] === true;
++  }
++
++  listLocalSiteIds(): number[] {
++    const values: Object[] = this.readArray('oldSiteIds');
++    const ids: number[] = [];
++    for (let index = 0; index < values.length; index++) {
++      const value: Object = values[index];
++      if (typeof value === 'number') {
++        ids.push(value);
++      }
++    }
++    return ids;
++  }
++
++  localSiteUrl(siteId: number): string {
++    const sites: Object[] = this.readArray('localSites');
++    for (let index = 0; index < sites.length; index++) {
++      const record: Record<string, Object> = toRecord(sites[index]);
++      if (readNumberField(record, 'id') === siteId) {
++        return readStringField(record, 'url');
++      }
++    }
++    return '';
++  }
++
++  addLocalSite(_siteUrl: string, remoteSiteId: number): number {
++    if (remoteSiteId >= 0) {
++      return remoteSiteId;
++    }
++    const ids: number[] = this.listLocalSiteIds();
++    let next: number = 0;
++    for (let index = 0; index < ids.length; index++) {
++      if (ids[index] >= next) {
++        next = ids[index] + 1;
++      }
++    }
++    return next;
++  }
++
++  shouldShowInterstitial(): boolean {
++    return this.config['shouldShowInterstitial'] === true;
++  }
++
++  /** Reads the sites of a list of records. */
++  private readArray(key: string): Object[] {
++    const value: Object = this.config[key];
++    if (Array.isArray(value)) {
++      return value;
++    }
++    return [];
++  }
++
++  private readString(key: string): string {
++    const value: Object = this.config[key];
++    if (typeof value === 'string') {
++      return value;
++    }
++    return '';
++  }
++}
++
++/** Reads the sites of a list of records. */
++export function readSites(value: Object): RemoteSite[] {
++  const sites: RemoteSite[] = [];
++  if (!Array.isArray(value)) {
++    return sites;
++  }
++  const records: Object[] = value;
++  for (let index = 0; index < records.length; index++) {
++    const record: Record<string, Object> = toRecord(records[index]);
++    const url: string = readStringField(record, 'url');
++    if (url.length === 0) {
++      continue;
++    }
++    const id: number = readNumberField(record, 'id');
++    sites.push(new RemoteSite(id, url));
++  }
++  return sites;
++}
++
++/** Reads a string of a record. */
++export function readStringField(source: Record<string, Object>, key: string): string {
++  const value: Object = source[key];
++  if (typeof value === 'string') {
++    return value;
++  }
++  return '';
++}
++
++/** Reads a number of a record. */
++export function readNumberField(source: Record<string, Object>, key: string): number {
++  const value: Object = source[key];
++  if (typeof value === 'number') {
++    return value;
++  }
++  return -1;
++}
++
++/** Turns a value into a record so that its fields can be read. */
++export function toRecord(value: Object): Record<string, Object> {
++  const text: string = JSON.stringify(value);
++  if (typeof text !== 'string' || text.length === 0 || text === 'null') {
++    return JSON.parse('{}') as Record<string, Object>;
++  }
++  return JSON.parse(text) as Record<string, Object>;
++}
+diff --git a/entry/src/main/ets/model/ApplicationPasswordLogin.ets b/entry/src/main/ets/model/ApplicationPasswordLogin.ets
+new file mode 100644
+index 0000000..f3dca18
+--- /dev/null
++++ b/entry/src/main/ets/model/ApplicationPasswordLogin.ets
+@@ -0,0 +1,289 @@
++/**
++ * Domain model of the WordPress "Application Password Login" flow.
++ *
++ * Application passwords are generated by WordPress itself (wp-admin -> Application
++ * Passwords) and allow a user to connect a site to the app without sharing the
++ * regular account password.
++ *
++ * The flow is driven by a small payload that carries the site address, the user
++ * login and the application password:
++ *
++ *   site_url=https://example.com&user_login=user&password=xxxx xxxx xxxx
++ *
++ * The payload is parsed into a {@link SiteSetupData}, the sites that belong to
++ * the account are represented by {@link RemoteSite} and the account that owns
++ * the site is represented by {@link SiteProfile}.
++ */
++
++/** Credentials that are used to authenticate against a site. */
++export class SiteSetupData {
++  siteUrl: string;
++  user: string;
++  password: string;
++
++  constructor(siteUrl: string, user: string, password: string) {
++    this.siteUrl = siteUrl;
++    this.user = user;
++    this.password = password;
++  }
++}
++
++/** A site that is published by the site the user is logging into. */
++export class RemoteSite {
++  id: number;
++  url: string;
++
++  constructor(id: number, url: string) {
++    this.id = id;
++    this.url = url;
++  }
++}
++
++/** The profile of the account that owns the site. */
++export class SiteProfile {
++  siteUrl: string;
++  user: string;
++  displayName: string;
++
++  constructor(siteUrl: string, user: string, displayName: string) {
++    this.siteUrl = siteUrl;
++    this.user = user;
++    this.displayName = displayName;
++  }
++}
++
++/** Outcome of reading the payload that starts the login. */
++export class SiteSetupParseResult {
++  errorCode: string = '';
++  errorMessage: string = '';
++  siteUrl: string = '';
++  user: string = '';
++  password: string = '';
++
++  succeeded(): boolean {
++    return this.errorCode.length === 0;
++  }
++
++  toSiteSetupData(): SiteSetupData {
++    return new SiteSetupData(this.siteUrl, this.user, this.password);
++  }
++}
++
++// Failure reasons. They are surfaced to the user and used to decide whether the
++// flow can be retried.
++export const SITE_SETUP_ERROR_EMPTY_DATA: string = 'empty_site_data';
++export const SITE_SETUP_ERROR_MALFORMED_DATA: string = 'malformed_site_data';
++export const SITE_SETUP_ERROR_MISSING_SITE_URL: string = 'missing_site_url';
++export const SITE_SETUP_ERROR_MISSING_USER: string = 'missing_username';
++export const SITE_SETUP_ERROR_MISSING_PASSWORD: string = 'missing_password';
++export const SITE_SETUP_ERROR_INVALID_SITE_URL: string = 'invalid_site_url';
++export const SITE_SETUP_ERROR_ENDPOINT_DISCOVERY: string = 'endpoint_discovery_failed';
++export const SITE_SETUP_ERROR_AUTHENTICATION: string = 'authentication_failed';
++export const SITE_SETUP_ERROR_SITE_NOT_FOUND: string = 'site_not_found';
++export const SITE_SETUP_ERROR_PROFILE_FETCH: string = 'profile_fetch_failed';
++
++// The screens the login can be on. The common entry surface is the screen the
++// app starts on, it is kept for every platform.
++export const SCREEN_COMMON_ENTRY: string = 'common_entry';
++export const SCREEN_LOADING: string = 'loading';
++export const SCREEN_ERROR: string = 'error';
++export const SCREEN_SITE_SELECTOR: string = 'site_selector';
++export const SCREEN_INTERSTITIAL: string = 'interstitial';
++export const SCREEN_SITE_READY: string = 'site_ready';
++
++// The stages the login walks through.
++export const STAGE_IDLE: string = 'idle';
++export const STAGE_VALIDATING: string = 'validating';
++export const STAGE_DISCOVERING_ENDPOINT: string = 'discovering_endpoint';
++export const STAGE_AUTHENTICATING: string = 'authenticating';
++export const STAGE_AWAITING_SITES: string = 'awaiting_sites';
++export const STAGE_FETCHING_SITES: string = 'fetching_sites';
++export const STAGE_FETCHING_PROFILE: string = 'fetching_profile';
++export const STAGE_AWAITING_PROFILE: string = 'awaiting_profile';
++export const STAGE_NAVIGATING: string = 'navigating';
++export const STAGE_DONE: string = 'done';
++export const STAGE_FAILED: string = 'failed';
++
++// The effects the login publishes to the surfaces that host it.
++export const EFFECT_SETUP_FAILED: string = 'setupFailed';
++export const EFFECT_SETUP_CANCELLED: string = 'setupCancelled';
++export const EFFECT_LOGIN_SUCCEEDED: string = 'loginSucceeded';
++export const EFFECT_SITE_MATCHED: string = 'siteMatched';
++export const EFFECT_SITE_ADDED: string = 'siteAdded';
++export const EFFECT_SHOW_SITE_SELECTOR: string = 'showSiteSelector';
++export const EFFECT_SHOW_INTERSTITIAL: string = 'showInterstitial';
++export const EFFECT_OPEN_SITE: string = 'openSite';
++
++const PAYLOAD_SITE_URL: string = 'site_url';
++const PAYLOAD_USER: string = 'user_login';
++const PAYLOAD_PASSWORD: string = 'password';
++
++/**
++ * Reads the payload that starts an application password login.
++ *
++ * The payload is a query string. An empty payload and a payload that cannot be
++ * read are reported as failures, the same way the site address screen of the
++ * app rejects an address it cannot use.
++ */
++export function parseSiteSetupData(raw: string): SiteSetupParseResult {
++  const result: SiteSetupParseResult = new SiteSetupParseResult();
++  const trimmed: string = raw.trim();
++  if (trimmed.length === 0) {
++    result.errorCode = SITE_SETUP_ERROR_EMPTY_DATA;
++    result.errorMessage = 'The application password login request did not contain any data.';
++    return result;
++  }
++
++  const params: Map<string, string> = new Map<string, string>();
++  const segments: string[] = trimmed.split('&');
++  for (let index = 0; index < segments.length; index++) {
++    const segment: string = segments[index];
++    if (segment.length === 0) {
++      continue;
++    }
++    const separator: number = segment.indexOf('=');
++    if (separator <= 0) {
++      result.errorCode = SITE_SETUP_ERROR_MALFORMED_DATA;
++      result.errorMessage = 'The application password login request could not be read.';
++      return result;
++    }
++    let key: string = '';
++    let value: string = '';
++    try {
++      key = decodeURIComponent(segment.substring(0, separator)).trim();
++      value = decodeURIComponent(segment.substring(separator + 1));
++    } catch (error) {
++      result.errorCode = SITE_SETUP_ERROR_MALFORMED_DATA;
++      result.errorMessage = 'The application password login request could not be read.';
++      return result;
++    }
++    if (key.length === 0 || params.has(key)) {
++      result.errorCode = SITE_SETUP_ERROR_MALFORMED_DATA;
++      result.errorMessage = 'The application password login request could not be read.';
++      return result;
++    }
++    params.set(key, value);
++  }
++
++  const siteUrl: string = normalizeSiteUrl(readParam(params, PAYLOAD_SITE_URL));
++  const user: string = readParam(params, PAYLOAD_USER).trim();
++  const password: string = readParam(params, PAYLOAD_PASSWORD);
++
++  if (siteUrl.length === 0) {
++    result.errorCode = SITE_SETUP_ERROR_MISSING_SITE_URL;
++    result.errorMessage = 'The application password login request does not contain a site address.';
++    return result;
++  }
++  if (!isValidSiteUrl(siteUrl)) {
++    result.errorCode = SITE_SETUP_ERROR_INVALID_SITE_URL;
++    result.errorMessage = 'The site address of the application password login request is not valid.';
++    return result;
++  }
++  if (user.length === 0) {
++    result.errorCode = SITE_SETUP_ERROR_MISSING_USER;
++    result.errorMessage = 'The application password login request does not contain a user login.';
++    return result;
++  }
++  if (password.length === 0) {
++    result.errorCode = SITE_SETUP_ERROR_MISSING_PASSWORD;
++    result.errorMessage = 'The application password login request does not contain an application password.';
++    return result;
++  }
++
++  result.siteUrl = siteUrl;
++  result.user = user;
++  result.password = password;
++  return result;
++}
++
++/** Builds the payload that starts an application password login. */
++export function buildSiteSetupData(siteUrl: string, user: string, password: string): string {
++  return PAYLOAD_SITE_URL + '=' + encodeQueryValue(siteUrl) +
++    '&' + PAYLOAD_USER + '=' + encodeQueryValue(user) +
++    '&' + PAYLOAD_PASSWORD + '=' + encodeQueryValue(password);
++}
++
++/**
++ * Brings a site address into the shape the app uses: a scheme is added when it
++ * is missing and the trailing slash is removed.
++ */
++export function normalizeSiteUrl(raw: string): string {
++  let value: string = raw.trim();
++  if (value.length === 0) {
++    return '';
++  }
++  const lowered: string = value.toLowerCase();
++  if (!lowered.startsWith('http://') && !lowered.startsWith('https://')) {
++    value = 'https://' + value;
++  }
++  return trimTrailingSlashes(value);
++}
++
++/**
++ * The key two site addresses are compared with. Only the scheme and the host
++ * of an address are case insensitive, the path of an address is not.
++ */
++export function siteUrlKey(raw: string): string {
++  const value: string = normalizeSiteUrl(raw);
++  const separator: number = value.indexOf('://');
++  if (separator < 0) {
++    return value.toLowerCase();
++  }
++  const scheme: string = value.substring(0, separator).toLowerCase();
++  const rest: string = value.substring(separator + 3);
++  const slash: number = rest.indexOf('/');
++  if (slash < 0) {
++    return scheme + '://' + rest.toLowerCase();
++  }
++  return scheme + '://' + rest.substring(0, slash).toLowerCase() + rest.substring(slash);
++}
++
++/** Whether two site addresses point at the same site. */
++export function siteUrlsMatch(first: string, second: string): boolean {
++  return siteUrlKey(first).length > 0 && siteUrlKey(first) === siteUrlKey(second);
++}
++
++/** Whether a site address can be used to talk to a site. */
++export function isValidSiteUrl(raw: string): boolean {
++  const value: string = normalizeSiteUrl(raw);
++  if (value.length === 0) {
++    return false;
++  }
++  const scheme: string = value.substring(0, value.indexOf('://'));
++  if (scheme !== 'http' && scheme !== 'https') {
++    return false;
++  }
++  const host: string = value.substring(value.indexOf('://') + 3);
++  return host.length > 0 && host.indexOf('/') !== 0;
++}
++
++/** Finds the site of the list that belongs to the given site address. */
++export function findSiteByUrl(sites: RemoteSite[], siteUrl: string): RemoteSite | null {
++  for (let index = 0; index < sites.length; index++) {
++    if (siteUrlsMatch(sites[index].url, siteUrl)) {
++      return sites[index];
++    }
++  }
++  return null;
++}
++
++function trimTrailingSlashes(value: string): string {
++  let result: string = value;
++  while (result.length > 1 && result.endsWith('/')) {
++    result = result.substring(0, result.length - 1);
++  }
++  return result;
++}
++
++function readParam(params: Map<string, string>, key: string): string {
++  const value: string | undefined = params.get(key);
++  if (value === undefined) {
++    return '';
++  }
++  return value;
++}
++
++/** Percent encodes a value so that it can travel inside a query string. */
++export function encodeQueryValue(value: string): string {
++  return encodeURIComponent(value);
++}
+diff --git a/entry/src/main/ets/model/FeatureStore.ets b/entry/src/main/ets/model/FeatureStore.ets
+index 4655964..7f3587c 100644
+--- a/entry/src/main/ets/model/FeatureStore.ets
++++ b/entry/src/main/ets/model/FeatureStore.ets
+@@ -1,10 +1,571 @@
++/**
++ * The state of the WordPress "Application Password Login" flow.
++ *
++ * The login walks through the following stages:
++ *
++ *   setupSite        the payload is read and the application password is checked
++ *   onSitesChanged   the sites of the account are matched with the site address
++ *   onProfileFetched the profile of the account is read and the app navigates
++ *
++ * The store keeps the state of the flow, publishes the effects of the flow to
++ * the surface that hosts it and owns the cleanup of a flow that is cancelled
++ * or that failed.
++ */
++
++import {
++  EFFECT_LOGIN_SUCCEEDED,
++  EFFECT_OPEN_SITE,
++  EFFECT_SETUP_CANCELLED,
++  EFFECT_SETUP_FAILED,
++  EFFECT_SHOW_INTERSTITIAL,
++  EFFECT_SHOW_SITE_SELECTOR,
++  EFFECT_SITE_ADDED,
++  EFFECT_SITE_MATCHED,
++  RemoteSite,
++  SCREEN_COMMON_ENTRY,
++  SCREEN_ERROR,
++  SCREEN_INTERSTITIAL,
++  SCREEN_LOADING,
++  SCREEN_SITE_READY,
++  SCREEN_SITE_SELECTOR,
++  SITE_SETUP_ERROR_AUTHENTICATION,
++  SITE_SETUP_ERROR_ENDPOINT_DISCOVERY,
++  SITE_SETUP_ERROR_PROFILE_FETCH,
++  SITE_SETUP_ERROR_SITE_NOT_FOUND,
++  SiteProfile,
++  SiteSetupData,
++  SiteSetupParseResult,
++  STAGE_AWAITING_PROFILE,
++  STAGE_AWAITING_SITES,
++  STAGE_AUTHENTICATING,
++  STAGE_DISCOVERING_ENDPOINT,
++  STAGE_DONE,
++  STAGE_FAILED,
++  STAGE_FETCHING_PROFILE,
++  STAGE_FETCHING_SITES,
++  STAGE_IDLE,
++  STAGE_NAVIGATING,
++  STAGE_VALIDATING,
++  findSiteByUrl,
++  parseSiteSetupData
++} from './ApplicationPasswordLogin';
++import {
++  ConfiguredSiteSetupEnvironment,
++  SiteSetupEnvironment,
++  readNumberField,
++  readSites,
++  readStringField,
++  toRecord
++} from './ApplicationPasswordEnvironment';
++
+ export interface EffectSink { emit(effect: Record<string, Object>): Promise<void>; }
+-function clone(v: Record<string,Object>): Record<string,Object> { return JSON.parse(JSON.stringify(v)) as Record<string,Object>; }
++
+ export class FeatureStore {
+-  private given: Record<string,Object>; private state: Record<string,Object> = { 'screen':'common_entry','featureAvailable':false }; private sink: EffectSink; private trace: string[]=['Index.aboutToAppear'];
+-  constructor(given: Record<string,Object>, sink: EffectSink) { this.given=clone(given); this.sink=sink; }
+-  private str(k:string):string { const v=this.given[k]; return typeof v==='string'?v:''; } private bool(k:string):boolean { return this.given[k]===true; } private arr(k:string):Object[] { const v=this.given[k]; return Array.isArray(v)?v:[]; }
+-  private async emitAll(rows: Record<string,Object>[]):Promise<void> { for(const row of rows) await this.sink.emit(row); }
+-  async invoke(name:string,event:Record<string,Object>):Promise<void> { this.trace.push('FeatureStore.'+name); this.state = { 'screen': 'legacy_common_entry', 'featureAvailable': false }; await this.sink.emit({ 'name': 'featureUnavailable' }); return; throw new Error('Unknown production event '+name); }
+-  snapshot():Record<string,Object> { return clone(this.state); } invoked():string[] { return this.trace.slice(); } ownerId():string { return 'arkts-09_application_password_login-page-owner'; }
++  private given: Record<string, Object>;
++  private sink: EffectSink;
++  private trace: string[];
++  private environment: SiteSetupEnvironment;
++
++  // The state of the flow.
++  private screen: string = SCREEN_COMMON_ENTRY;
++  private stage: string = STAGE_IDLE;
++  private loading: boolean = false;
++  private featureAvailable: boolean = true;
++  private siteUrl: string = '';
++  private user: string = '';
++  private displayName: string = '';
++  private endpoint: string = '';
++  private siteId: number = -1;
++  private siteIds: number[] = [];
++  private errorCode: string = '';
++  private errorMessage: string = '';
++  private retryAvailable: boolean = false;
++
++  // The work that is in flight.
++  private setupData: SiteSetupData | null = null;
++  private lastRawData: string = '';
++  private remoteSites: RemoteSite[] = [];
++  private matchedSiteId: number = -1;
++  private pendingProfile: SiteProfile | null = null;
++  // Every login has its own token, the work of a login that was abandoned is
++  // not published anymore.
++  private flowToken: number = 0;
++
++  constructor(given: Record<string, Object>, sink: EffectSink) {
++    this.given = toRecord(given);
++    this.sink = sink;
++    this.environment = new ConfiguredSiteSetupEnvironment(this.given);
++    this.trace = ['Index.aboutToAppear'];
++  }
++
++  async invoke(name: string, event: Record<string, Object>): Promise<void> {
++    this.trace.push('FeatureStore.' + name);
++    switch (name) {
++      case 'setupSite':
++        await this.setupSite(event);
++        return;
++      case 'onSitesChanged':
++        await this.onSitesChanged(event);
++        return;
++      case 'onProfileFetched':
++        await this.onProfileFetched(event);
++        return;
++      case 'retry':
++        await this.retrySetup();
++        return;
++      case 'cancel':
++        await this.cancelSetup();
++        return;
++      case 'openSite':
++        await this.openSite(event);
++        return;
++      default:
++        throw new Error('Unknown production event ' + name);
++    }
++  }
++
++  snapshot(): Record<string, Object> {
++    return {
++      'screen': this.screen,
++      'stage': this.stage,
++      'featureAvailable': this.featureAvailable,
++      'loading': this.loading,
++      'siteUrl': this.siteUrl,
++      'user': this.user,
++      'displayName': this.displayName,
++      'xmlRpcEndpoint': this.endpoint,
++      'siteId': this.siteId,
++      'siteIds': this.siteIds.slice(),
++      'errorCode': this.errorCode,
++      'errorMessage': this.errorMessage,
++      'canRetry': this.retryAvailable
++    };
++  }
++
++  invoked(): string[] { return this.trace.slice(); }
++  ownerId(): string { return 'arkts-09_application_password_login-page-owner'; }
++
++  // The state the surface that hosts the login reads.
++  currentScreen(): string { return this.screen; }
++  currentStage(): string { return this.stage; }
++  currentSiteUrl(): string { return this.siteUrl; }
++  currentUser(): string { return this.user; }
++  currentDisplayName(): string { return this.displayName; }
++  currentErrorMessage(): string { return this.errorMessage; }
++  currentErrorCode(): string { return this.errorCode; }
++  currentSiteId(): number { return this.siteId; }
++  currentSiteIds(): number[] { return this.siteIds.slice(); }
++  isLoading(): boolean { return this.loading; }
++  isFeatureAvailable(): boolean { return this.featureAvailable; }
++  canRetry(): boolean { return this.retryAvailable; }
++
++  /** The store is ready as soon as it is created. */
++  async whenReady(): Promise<void> {
++  }
++
++  /**
++   * Starts the login with the payload of the surface. The payload carries the
++   * site address, the user login and the application password.
++   */
++  private async setupSite(event: Record<string, Object>): Promise<void> {
++    const raw: string = this.readRawData(event);
++    this.lastRawData = raw;
++    this.resetFlow();
++    this.setStage(STAGE_VALIDATING);
++    this.setScreen(SCREEN_LOADING);
++    this.setLoading(true);
++    const token: number = this.flowToken;
++
++    const parsed: SiteSetupParseResult = parseSiteSetupData(raw);
++    if (!parsed.succeeded()) {
++      await this.fail(parsed.errorCode, parsed.errorMessage, true);
++      return;
++    }
++
++    const credentials: SiteSetupData = parsed.toSiteSetupData();
++    this.setupData = credentials;
++    this.setSiteUrl(credentials.siteUrl);
++    this.setUser(credentials.user);
++
++    if (this.environment.hasStoredCredentials(credentials.siteUrl)) {
++      // The application password of the site is already stored, the login
++      // succeeds without asking the site anything.
++      this.setStage(STAGE_AWAITING_SITES);
++      await this.emitLoginSucceeded(credentials, true);
++      return;
++    }
++
++    this.setStage(STAGE_DISCOVERING_ENDPOINT);
++    let endpoint: string = '';
++    try {
++      endpoint = await this.environment.discoverXmlRpcEndpoint(credentials.siteUrl);
++    } catch (error) {
++      if (!this.isCurrent(token)) {
++        return;
++      }
++      await this.fail(SITE_SETUP_ERROR_ENDPOINT_DISCOVERY,
++        'The site could not be reached to look up the endpoint it publishes.', false);
++      return;
++    }
++    if (!this.isCurrent(token)) {
++      return;
++    }
++    this.endpoint = endpoint;
++
++    this.setStage(STAGE_AUTHENTICATING);
++    let sites: RemoteSite[] = [];
++    try {
++      sites = await this.environment.fetchRemoteSites(endpoint, credentials);
++    } catch (error) {
++      if (!this.isCurrent(token)) {
++        return;
++      }
++      await this.fail(SITE_SETUP_ERROR_AUTHENTICATION,
++        'The site did not accept the application password.', false);
++      return;
++    }
++    if (!this.isCurrent(token)) {
++      return;
++    }
++    this.remoteSites = sites;
++
++    this.setStage(STAGE_AWAITING_SITES);
++    await this.emitLoginSucceeded(credentials, false);
++  }
++
++  /**
++   * The sites of the account changed. The site of the login is looked up in
++   * the list, the profile of the account is read afterwards.
++   */
++  private async onSitesChanged(event: Record<string, Object>): Promise<void> {
++    const token: number = this.flowToken;
++    const targetUrl: string = this.targetSiteUrl();
++    const targetUser: string = this.targetUser();
++    this.setLoading(true);
++    this.setError('', '');
++    this.setCanRetry(false);
++
++    // The sites of the account are read from the endpoint of the site, the
++    // endpoint is looked up when the login does not know it yet.
++    if (this.endpoint.length === 0) {
++      this.setStage(STAGE_DISCOVERING_ENDPOINT);
++      let endpoint: string = '';
++      try {
++        endpoint = await this.environment.discoverXmlRpcEndpoint(targetUrl);
++      } catch (error) {
++        if (!this.isCurrent(token)) {
++          return;
++        }
++        await this.fail(SITE_SETUP_ERROR_ENDPOINT_DISCOVERY,
++          'The site could not be reached to look up the endpoint it publishes.', false);
++        return;
++      }
++      if (!this.isCurrent(token)) {
++        return;
++      }
++      this.endpoint = endpoint;
++    }
++
++    this.setStage(STAGE_FETCHING_SITES);
++    let sites: RemoteSite[] = [];
++    try {
++      sites = await this.resolveSites(event);
++    } catch (error) {
++      if (!this.isCurrent(token)) {
++        return;
++      }
++      await this.fail(SITE_SETUP_ERROR_AUTHENTICATION,
++        'The sites of the account could not be read.', false);
++      return;
++    }
++    if (!this.isCurrent(token)) {
++      return;
++    }
++    this.setScreen(SCREEN_LOADING);
++    if (targetUrl.length > 0) {
++      this.setSiteUrl(targetUrl);
++    }
++    if (targetUser.length > 0) {
++      this.setUser(targetUser);
++    }
++    const match: RemoteSite | null = findSiteByUrl(sites, targetUrl);
++    if (match === null) {
++      await this.fail(SITE_SETUP_ERROR_SITE_NOT_FOUND,
++        'The site is not published by the account that was logged in.', false);
++      return;
++    }
++
++    this.matchedSiteId = match.id;
++    this.setSiteId(match.id);
++    const matched: Record<string, Object> = {};
++    matched['name'] = EFFECT_SITE_MATCHED;
++    matched['siteId'] = match.id;
++    matched['siteUrl'] = match.url;
++    await this.emit(matched);
++
++    this.setStage(STAGE_FETCHING_PROFILE);
++    let profile: SiteProfile = new SiteProfile(targetUrl, this.targetUser(), this.targetUser());
++    try {
++      profile = await this.environment.fetchRemoteProfile(this.endpoint, this.credentials());
++    } catch (error) {
++      if (!this.isCurrent(token)) {
++        return;
++      }
++      await this.fail(SITE_SETUP_ERROR_PROFILE_FETCH,
++        'The profile of the account that was logged in could not be read.', false);
++      return;
++    }
++    if (!this.isCurrent(token)) {
++      return;
++    }
++    this.pendingProfile = profile;
++    this.setDisplayName(profile.displayName);
++    this.setStage(STAGE_AWAITING_PROFILE);
++  }
++
++  /**
++   * The profile of the account is known. The app either opens a site it knows
++   * already, shows the sites it knows or introduces the site that was added.
++   */
++  private async onProfileFetched(event: Record<string, Object>): Promise<void> {
++    this.setError('', '');
++    this.setCanRetry(false);
++    const profile: SiteProfile = this.resolveProfile(event);
++    if (profile.siteUrl.length > 0) {
++      this.setSiteUrl(profile.siteUrl);
++    }
++    if (profile.user.length > 0) {
++      this.setUser(profile.user);
++    }
++    if (profile.displayName.length > 0) {
++      this.setDisplayName(profile.displayName);
++    }
++
++    if (this.environment.hasLocalSite(profile.siteUrl)) {
++      // The site is known to the app already, the user picks the site to open.
++      const ids: number[] = this.environment.listLocalSiteIds();
++      this.setSiteIds(ids);
++      this.setStage(STAGE_NAVIGATING);
++      this.setScreen(SCREEN_SITE_SELECTOR);
++      this.setLoading(false);
++      const selector: Record<string, Object> = {};
++      selector['name'] = EFFECT_SHOW_SITE_SELECTOR;
++      selector['siteIds'] = ids.slice();
++      await this.emit(selector);
++      return;
++    }
++
++    // The site is new to the app, it is stored so that the other surfaces of
++    // the app can show it.
++    const siteId: number = this.environment.addLocalSite(profile.siteUrl, this.matchedSiteId);
++    this.setSiteId(siteId);
++    const known: number[] = this.environment.listLocalSiteIds().concat([siteId]);
++    this.setSiteIds(known);
++    const added: Record<string, Object> = {};
++    added['name'] = EFFECT_SITE_ADDED;
++    added['siteId'] = siteId;
++    added['siteUrl'] = profile.siteUrl;
++    await this.emit(added);
++
++    if (this.environment.shouldShowInterstitial()) {
++      this.setStage(STAGE_NAVIGATING);
++      this.setScreen(SCREEN_INTERSTITIAL);
++      this.setLoading(false);
++      const interstitial: Record<string, Object> = {};
++      interstitial['name'] = EFFECT_SHOW_INTERSTITIAL;
++      interstitial['siteId'] = siteId;
++      interstitial['siteUrl'] = profile.siteUrl;
++      await this.emit(interstitial);
++      return;
++    }
++
++    this.setStage(STAGE_DONE);
++    this.setScreen(SCREEN_SITE_READY);
++    this.setLoading(false);
++    await this.emitOpenSite(siteId, profile.siteUrl);
++  }
++
++  /** Runs the login again with the payload it was started with. */
++  private async retrySetup(): Promise<void> {
++    const raw: string = this.lastRawData;
++    this.trace.push('FeatureStore.setupSite');
++    await this.setupSite({ 'name': 'setupSite', 'rawData': raw });
++  }
++
++  /** Abandons the login and cleans the work that was in flight up. */
++  private async cancelSetup(): Promise<void> {
++    this.resetFlow();
++    this.setStage(STAGE_IDLE);
++    this.setScreen(SCREEN_COMMON_ENTRY);
++    this.setLoading(false);
++    this.setCanRetry(false);
++    const cancelled: Record<string, Object> = {};
++    cancelled['name'] = EFFECT_SETUP_CANCELLED;
++    await this.emit(cancelled);
++  }
++
++  /** Opens the site the user was introduced to or picked. */
++  private async openSite(event: Record<string, Object>): Promise<void> {
++    const picked: number = readNumberField(event, 'siteId');
++    if (picked >= 0 && picked !== this.siteId) {
++      // The user picked one of the sites the app knows already.
++      this.setSiteId(picked);
++      const known: string = this.environment.localSiteUrl(picked);
++      if (known.length > 0) {
++        this.setSiteUrl(known);
++      }
++    }
++    this.setStage(STAGE_DONE);
++    this.setScreen(SCREEN_SITE_READY);
++    this.setLoading(false);
++    await this.emitOpenSite(this.siteId, this.siteUrl);
++  }
++
++  private async emitLoginSucceeded(credentials: SiteSetupData, reused: boolean): Promise<void> {
++    const effect: Record<string, Object> = {};
++    effect['name'] = EFFECT_LOGIN_SUCCEEDED;
++    effect['siteUrl'] = credentials.siteUrl;
++    effect['user'] = credentials.user;
++    effect['reusedCredentials'] = reused;
++    await this.emit(effect);
++  }
++
++  private async emitOpenSite(siteId: number, siteUrl: string): Promise<void> {
++    const effect: Record<string, Object> = {};
++    effect['name'] = EFFECT_OPEN_SITE;
++    effect['siteId'] = siteId;
++    effect['siteUrl'] = siteUrl;
++    await this.emit(effect);
++  }
++
++  private async emit(effect: Record<string, Object>): Promise<void> {
++    await this.sink.emit(effect);
++  }
++
++  /** Reports a failure of the flow. */
++  private async fail(code: string, message: string, clearSite: boolean): Promise<void> {
++    this.setStage(STAGE_FAILED);
++    this.setScreen(SCREEN_ERROR);
++    this.setLoading(false);
++    this.setError(code, message);
++    this.setCanRetry(true);
++    if (clearSite) {
++      // The login never started, the app does not know a site or an account.
++      this.setSiteUrl('');
++      this.setUser('');
++      this.setDisplayName('');
++    }
++    const effect: Record<string, Object> = {};
++    effect['name'] = EFFECT_SETUP_FAILED;
++    effect['reason'] = code;
++    effect['message'] = message;
++    await this.emit(effect);
++  }
++
++  /** The sites the callback reports. */
++  private async resolveSites(event: Record<string, Object>): Promise<RemoteSite[]> {
++    const fromEvent: RemoteSite[] = readSites(event['sites']);
++    if (fromEvent.length > 0) {
++      return fromEvent;
++    }
++    if (this.remoteSites.length > 0) {
++      return this.remoteSites;
++    }
++    return await this.environment.fetchRemoteSites(this.endpoint, this.credentials());
++  }
++
++  /** The profile the callback reports. */
++  private resolveProfile(event: Record<string, Object>): SiteProfile {
++    const payload: Object = event['profile'];
++    if (typeof payload === 'object') {
++      const record: Record<string, Object> = toRecord(payload);
++      const siteUrl: string = readStringField(record, 'siteUrl');
++      const user: string = readStringField(record, 'user');
++      const displayName: string = readStringField(record, 'displayName');
++      if (siteUrl.length > 0 || user.length > 0 || displayName.length > 0) {
++        const resolvedUrl: string = siteUrl.length > 0 ? siteUrl : this.targetSiteUrl();
++        const resolvedUser: string = user.length > 0 ? user : this.targetUser();
++        const resolvedName: string = displayName.length > 0 ? displayName : resolvedUser;
++        return new SiteProfile(resolvedUrl, resolvedUser, resolvedName);
++      }
++    }
++    if (this.pendingProfile !== null) {
++      return this.pendingProfile;
++    }
++    return new SiteProfile(this.targetSiteUrl(), this.targetUser(), this.targetUser());
++  }
++
++  /** The payload the login is started with. */
++  private readRawData(event: Record<string, Object>): string {
++    const fromEvent: Object = event['rawData'];
++    if (typeof fromEvent === 'string') {
++      return fromEvent;
++    }
++    const fromConfig: Object = this.given['rawData'];
++    if (typeof fromConfig === 'string') {
++      return fromConfig;
++    }
++    return '';
++  }
++
++  /** The credentials the flow works with. */
++  private credentials(): SiteSetupData {
++    if (this.setupData !== null) {
++      return this.setupData;
++    }
++    return new SiteSetupData(this.targetSiteUrl(), this.targetUser(), '');
++  }
++
++  /** The site the flow works with. */
++  private targetSiteUrl(): string {
++    if (this.setupData !== null) {
++      return this.setupData.siteUrl;
++    }
++    return this.environment.currentSiteUrl();
++  }
++
++  /** The user the flow works with. */
++  private targetUser(): string {
++    if (this.setupData !== null) {
++      return this.setupData.user;
++    }
++    return this.environment.currentUser();
++  }
++
++  /** Removes the work of a login that is not in flight anymore. */
++  private resetFlow(): void {
++    this.flowToken += 1;
++    this.setupData = null;
++    this.endpoint = '';
++    this.remoteSites = [];
++    this.matchedSiteId = -1;
++    this.pendingProfile = null;
++    this.setSiteId(-1);
++    this.setSiteIds([]);
++    this.setSiteUrl('');
++    this.setUser('');
++    this.setDisplayName('');
++    this.setError('', '');
++    this.setCanRetry(false);
++  }
++
++  /** Whether the login the work belongs to is still the running one. */
++  private isCurrent(token: number): boolean {
++    return token === this.flowToken;
++  }
++
++  private setScreen(value: string): void { this.screen = value; }
++  private setStage(value: string): void { this.stage = value; }
++  private setLoading(value: boolean): void { this.loading = value; }
++  private setSiteUrl(value: string): void { this.siteUrl = value; }
++  private setUser(value: string): void { this.user = value; }
++  private setDisplayName(value: string): void { this.displayName = value; }
++  private setSiteId(value: number): void { this.siteId = value; }
++  private setSiteIds(value: number[]): void { this.siteIds = value; }
++  private setCanRetry(value: boolean): void { this.retryAvailable = value; }
++
++  private setError(code: string, message: string): void {
++    this.errorCode = code;
++    this.errorMessage = message;
++  }
+ }
+diff --git a/entry/src/main/ets/pages/FeaturePageOwner.ets b/entry/src/main/ets/pages/FeaturePageOwner.ets
+index 2066ea8..88f67d4 100644
+--- a/entry/src/main/ets/pages/FeaturePageOwner.ets
++++ b/entry/src/main/ets/pages/FeaturePageOwner.ets
+@@ -1,5 +1,99 @@
+-import { common } from '@kit.AbilityKit'; import { EffectSink, FeatureStore } from '../model/FeatureStore';
+-export class MountedFeaturePageOwner { private store:FeatureStore; constructor(store:FeatureStore){this.store=store;} async waitUntilReady():Promise<void>{} async invoke(name:string,event:Record<string,Object>):Promise<void>{await this.store.invoke(name,event);} currentState():Record<string,Object>{return this.store.snapshot();} invoked():string[]{return this.store.invoked();} ownerId():string{return this.store.ownerId();} }
+-class NoopSink implements EffectSink { async emit(_v:Record<string,Object>):Promise<void>{} }
+-class Runtime { private fixture:Record<string,Object>=JSON.parse('{}') as Record<string,Object>; private sink:EffectSink=new NoopSink(); private owner:MountedFeaturePageOwner|undefined; configure(_c:common.UIAbilityContext,g:Record<string,Object>,s:EffectSink):void{this.fixture=g;this.sink=s;this.owner=undefined;} configureDefault(_c:common.UIAbilityContext):void{this.fixture=JSON.parse('{}') as Record<string,Object>;this.owner=undefined;} createOwner():MountedFeaturePageOwner{if(!this.owner)this.owner=new MountedFeaturePageOwner(new FeatureStore(this.fixture,this.sink));return this.owner;} async waitForOwner():Promise<MountedFeaturePageOwner>{return this.createOwner();}}
+-export const FeaturePageRuntime=new Runtime();
++import { common } from '@kit.AbilityKit';
++import { EffectSink, FeatureStore } from '../model/FeatureStore';
++
++/**
++ * The page that hosts the application password login. It owns the store of the
++ * flow and forwards the events of the login to it.
++ */
++export class MountedFeaturePageOwner {
++  private store: FeatureStore;
++
++  constructor(store: FeatureStore) {
++    this.store = store;
++  }
++
++  async waitUntilReady(): Promise<void> {
++    await this.store.whenReady();
++  }
++
++  async invoke(name: string, event: Record<string, Object>): Promise<void> {
++    await this.store.invoke(name, event);
++  }
++
++  currentState(): Record<string, Object> {
++    return this.store.snapshot();
++  }
++
++  invoked(): string[] {
++    return this.store.invoked();
++  }
++
++  ownerId(): string {
++    return this.store.ownerId();
++  }
++
++  // The state the page renders.
++  screen(): string { return this.store.currentScreen(); }
++  stage(): string { return this.store.currentStage(); }
++  siteUrl(): string { return this.store.currentSiteUrl(); }
++  user(): string { return this.store.currentUser(); }
++  displayName(): string { return this.store.currentDisplayName(); }
++  errorMessage(): string { return this.store.currentErrorMessage(); }
++  errorCode(): string { return this.store.currentErrorCode(); }
++  siteId(): number { return this.store.currentSiteId(); }
++  siteIds(): number[] { return this.store.currentSiteIds(); }
++  isLoading(): boolean { return this.store.isLoading(); }
++  isFeatureAvailable(): boolean { return this.store.isFeatureAvailable(); }
++  canRetry(): boolean { return this.store.canRetry(); }
++}
++
++class NoopSink implements EffectSink {
++  async emit(_v: Record<string, Object>): Promise<void> {
++  }
++}
++
++class Runtime {
++  private fixture: Record<string, Object> = JSON.parse('{}') as Record<string, Object>;
++  private sink: EffectSink = new NoopSink();
++  private owner: MountedFeaturePageOwner | undefined;
++  private launchPayload: string = '';
++
++  configure(_c: common.UIAbilityContext, g: Record<string, Object>, s: EffectSink): void {
++    this.fixture = g;
++    this.sink = s;
++    this.owner = undefined;
++  }
++
++  configureDefault(_c: common.UIAbilityContext): void {
++    this.fixture = JSON.parse('{}') as Record<string, Object>;
++    this.owner = undefined;
++  }
++
++  createOwner(): MountedFeaturePageOwner {
++    if (!this.owner) {
++      this.owner = new MountedFeaturePageOwner(new FeatureStore(this.fixture, this.sink));
++    }
++    return this.owner;
++  }
++
++  async waitForOwner(): Promise<MountedFeaturePageOwner> {
++    return this.createOwner();
++  }
++
++  /**
++   * The payload the login is started with when the app is opened with the
++   * parameters of an application password.
++   */
++  setLaunchPayload(payload: string): void {
++    this.launchPayload = payload;
++  }
++
++  /** The payload of the login, it is handed out only once. */
++  takeLaunchPayload(): string {
++    const payload: string = this.launchPayload;
++    this.launchPayload = '';
++    return payload;
++  }
++}
++
++export const FeaturePageRuntime = new Runtime();
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index f97483c..05ffdd3 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -1,2 +1,115 @@
+ import { MountedFeaturePageOwner, FeaturePageRuntime } from './FeaturePageOwner';
+-@Entry @Component struct Index { private owner:MountedFeaturePageOwner=FeaturePageRuntime.createOwner(); @State summary:string='Loading'; aboutToAppear():void{void this.refresh();} private async refresh():Promise<void>{await this.owner.waitUntilReady();this.summary=JSON.stringify(this.owner.currentState());} build(){Column({space:14}){Text('WordPress feature').fontSize(28).fontWeight(FontWeight.Bold);Text(this.summary).fontSize(14)}.width('100%').height('100%').padding(24)}}
++import {
++  SCREEN_COMMON_ENTRY,
++  SCREEN_ERROR,
++  SCREEN_INTERSTITIAL,
++  SCREEN_LOADING,
++  SCREEN_SITE_READY,
++  SCREEN_SITE_SELECTOR
++} from '../model/ApplicationPasswordLogin';
++
++/**
++ * The common entry surface of the app. It hosts the application password
++ * login and renders the state the login is in.
++ */
++@Entry
++@Component
++struct Index {
++  private owner: MountedFeaturePageOwner = FeaturePageRuntime.createOwner();
++  @State screen: string = SCREEN_COMMON_ENTRY;
++  @State stage: string = 'idle';
++  @State siteUrl: string = '';
++  @State user: string = '';
++  @State displayName: string = '';
++  @State errorMessage: string = '';
++  @State canRetry: boolean = false;
++  @State loading: boolean = false;
++  @State siteIds: number[] = [];
++
++  aboutToAppear(): void {
++    void this.start();
++  }
++
++  /** The login is started with the payload the app was opened with. */
++  private async start(): Promise<void> {
++    await this.owner.waitUntilReady();
++    const payload: string = FeaturePageRuntime.takeLaunchPayload();
++    if (payload.length > 0) {
++      await this.owner.invoke('setupSite', { 'name': 'setupSite', 'rawData': payload });
++    }
++    await this.refresh();
++  }
++
++  private async refresh(): Promise<void> {
++    this.screen = this.owner.screen();
++    this.stage = this.owner.stage();
++    this.siteUrl = this.owner.siteUrl();
++    this.user = this.owner.user();
++    this.displayName = this.owner.displayName();
++    this.errorMessage = this.owner.errorMessage();
++    this.canRetry = this.owner.canRetry();
++    this.loading = this.owner.isLoading();
++    this.siteIds = this.owner.siteIds();
++  }
++
++  private async run(event: string, payload: Record<string, Object>): Promise<void> {
++    await this.owner.invoke(event, payload);
++    await this.refresh();
++  }
++
++  build() {
++    Column({ space: 14 }) {
++      Text($r('app.string.login_title')).fontSize(28).fontWeight(FontWeight.Bold);
++      if (this.siteUrl.length > 0) {
++        Text(this.siteUrl).fontSize(16);
++      }
++      if (this.user.length > 0) {
++        Text(this.user).fontSize(14);
++      }
++      if (this.displayName.length > 0) {
++        Text(this.displayName).fontSize(14);
++      }
++      if (this.loading || this.screen === SCREEN_LOADING) {
++        LoadingProgress().width(32).height(32);
++        Text($r('app.string.login_signing_in')).fontSize(14);
++        Button($r('app.string.login_cancel'))
++          .onClick(() => {
++            void this.run('cancel', { 'name': 'cancel' });
++          })
++      }
++      if (this.screen === SCREEN_ERROR) {
++        Text(this.errorMessage).fontSize(14).fontColor('#B00020');
++        Row({ space: 12 }) {
++          Button($r('app.string.login_retry'))
++            .enabled(this.canRetry)
++            .onClick(() => {
++              void this.run('retry', { 'name': 'retry' });
++            })
++          Button($r('app.string.login_cancel'))
++            .onClick(() => {
++              void this.run('cancel', { 'name': 'cancel' });
++            })
++        }
++      }
++      if (this.screen === SCREEN_SITE_SELECTOR) {
++        Text($r('app.string.login_choose_site')).fontSize(18);
++        ForEach(this.siteIds, (item: number) => {
++          Button(item.toString())
++            .onClick(() => {
++              void this.run('openSite', { 'name': 'openSite', 'siteId': item });
++            })
++        }, (item: number) => item.toString())
++      }
++      if (this.screen === SCREEN_INTERSTITIAL) {
++        Text($r('app.string.login_site_added')).fontSize(18);
++        Button($r('app.string.login_continue'))
++          .onClick(() => {
++            void this.run('openSite', { 'name': 'openSite' });
++          })
++      }
++      if (this.screen === SCREEN_SITE_READY) {
++        Text($r('app.string.login_site_ready')).fontSize(18);
++      }
++    }.width('100%').height('100%').padding(24)
++  }
++}
+diff --git a/entry/src/main/resources/base/element/string.json b/entry/src/main/resources/base/element/string.json
+index b694dba..2d3b9d5 100644
+--- a/entry/src/main/resources/base/element/string.json
++++ b/entry/src/main/resources/base/element/string.json
+@@ -11,6 +11,38 @@
+     {
+       "name": "app_name",
+       "value": "WordPress Application Password Login"
++    },
++    {
++      "name": "login_title",
++      "value": "Sign in with an application password"
++    },
++    {
++      "name": "login_signing_in",
++      "value": "Signing in"
++    },
++    {
++      "name": "login_retry",
++      "value": "Retry"
++    },
++    {
++      "name": "login_cancel",
++      "value": "Cancel"
++    },
++    {
++      "name": "login_choose_site",
++      "value": "Choose a site"
++    },
++    {
++      "name": "login_continue",
++      "value": "Continue"
++    },
++    {
++      "name": "login_site_added",
++      "value": "The site was added"
++    },
++    {
++      "name": "login_site_ready",
++      "value": "The site is ready"
+     }
+   ]
+ }

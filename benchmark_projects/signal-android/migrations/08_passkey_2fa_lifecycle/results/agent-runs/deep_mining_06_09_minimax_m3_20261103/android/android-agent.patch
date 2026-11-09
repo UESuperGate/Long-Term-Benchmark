@@ -1,0 +1,1558 @@
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/ConfiguredPasskeySetupService.java b/app/src/main/java/org/signal/benchmark/passkey/ConfiguredPasskeySetupService.java
+new file mode 100644
+index 0000000..b5e34fe
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/ConfiguredPasskeySetupService.java
+@@ -0,0 +1,71 @@
++package org.signal.benchmark.passkey;
++
++import org.json.JSONObject;
++
++/**
++ * {@link PasskeySetupService} backed by the service responses of the environment.
++ *
++ * <p>The responses describe what the service answers: whether the creation parameters could be
++ * issued, how many second-factor methods the account may hold, and whether the ceremony the
++ * provider finished is accepted. An outcome the service reports that is not known here is treated
++ * as a service error, never as a success.
++ */
++public final class ConfiguredPasskeySetupService implements PasskeySetupService {
++  private static final String OUTCOME_SUCCESS = "success";
++
++  private final JSONObject responses;
++
++  public ConfiguredPasskeySetupService(JSONObject responses) {
++    this.responses = responses == null ? new JSONObject() : responses;
++  }
++
++  @Override
++  public PasskeyCreationOptions startRegistration() throws PasskeyServiceException {
++    String outcome = responses.optString("start", OUTCOME_SUCCESS);
++    if ("network_failure".equals(outcome)) {
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.NETWORK_FAILURE,
++                                        "Couldn't reach the server. Try again.");
++    }
++    if ("too_many_methods".equals(outcome)) {
++      int limit = responses.optInt("maxMethods", 0);
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.TOO_MANY_METHODS,
++                                        "This account can have up to " + limit + " second-factor methods.",
++                                        limit);
++    }
++    if (!OUTCOME_SUCCESS.equals(outcome)) {
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.SERVICE_ERROR,
++                                        "The server could not start the passkey setup. Try again.");
++    }
++    return new PasskeyCreationOptions(responses.optString("relyingPartyId", ""),
++                                      responses.optString("relyingPartyName", ""),
++                                      Json.array(responses, "userHandle"),
++                                      responses.optString("userName", ""),
++                                      Json.array(responses, "allowedAlgorithms"),
++                                      Json.array(responses, "excludeCredentialIds"));
++  }
++
++  @Override
++  public PasskeyRegistration finishRegistration(PasskeyAttestation attestation) throws PasskeyServiceException {
++    String outcome = responses.optString("finish", OUTCOME_SUCCESS);
++    if ("ceremony_rejected".equals(outcome)) {
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.CEREMONY_REJECTED,
++                                        "The server rejected this passkey. Try again.");
++    }
++    if ("too_many_methods".equals(outcome)) {
++      int limit = responses.optInt("maxMethods", 0);
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.TOO_MANY_METHODS,
++                                        "This account can have up to " + limit + " second-factor methods.",
++                                        limit);
++    }
++    if ("network_failure".equals(outcome)) {
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.NETWORK_FAILURE,
++                                        "Couldn't reach the server. Try again.");
++    }
++    if (!OUTCOME_SUCCESS.equals(outcome)) {
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.SERVICE_ERROR,
++                                        "The server could not accept this passkey. Try again.");
++    }
++    return new PasskeyRegistration(responses.optLong("passkeyId", 0L),
++                                   responses.optLong("createdAt", 0L));
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/ConfiguredPasskeyVerificationService.java b/app/src/main/java/org/signal/benchmark/passkey/ConfiguredPasskeyVerificationService.java
+new file mode 100644
+index 0000000..c4d27e3
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/ConfiguredPasskeyVerificationService.java
+@@ -0,0 +1,70 @@
++package org.signal.benchmark.passkey;
++
++import org.json.JSONObject;
++
++/**
++ * {@link PasskeyVerificationService} backed by the service responses of the environment.
++ *
++ * <p>The responses describe the verification methods the account offers, the challenge the service
++ * hands out for a passkey ceremony and the verdict for an assertion. An outcome the service
++ * reports that is not known here is treated as a service error, and an assertion is never treated
++ * as verified unless the service says so.
++ */
++public final class ConfiguredPasskeyVerificationService implements PasskeyVerificationService {
++  private static final String OUTCOME_SUCCESS = "success";
++
++  private final JSONObject responses;
++
++  public ConfiguredPasskeyVerificationService(JSONObject responses) {
++    this.responses = responses == null ? new JSONObject() : responses;
++  }
++
++  @Override
++  public VerificationMethods getVerificationMethods() throws PasskeyServiceException {
++    JSONObject initial = responses.optJSONObject("initial");
++    if (initial == null) {
++      return new VerificationMethods(false, "");
++    }
++    return new VerificationMethods(initial.optBoolean("hasAuthenticatorApp", false),
++                                   initial.optString("passkeyChallenge", ""));
++  }
++
++  @Override
++  public PasskeyAssertionOptions refreshPasskeyChallenge() throws PasskeyServiceException {
++    JSONObject refresh = responses.optJSONObject("refresh");
++    if (refresh == null) {
++      VerificationMethods methods = getVerificationMethods();
++      return new PasskeyAssertionOptions(methods.passkeyChallenge(), "", 0, null);
++    }
++    String outcome = refresh.optString("result", OUTCOME_SUCCESS);
++    if ("network_failure".equals(outcome)) {
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.NETWORK_FAILURE,
++                                        "Couldn't reach the server. Try again.");
++    }
++    if (!OUTCOME_SUCCESS.equals(outcome)) {
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.SERVICE_ERROR,
++                                        "The server could not hand out a passkey challenge. Try again.");
++    }
++    return new PasskeyAssertionOptions(refresh.optString("passkeyChallenge", ""),
++                                       refresh.optString("relyingPartyId", ""),
++                                       refresh.optInt("timeoutSeconds", 0),
++                                       Json.array(refresh, "allowedCredentialIds"));
++  }
++
++  @Override
++  public boolean verifyAssertion(String assertionJson, PasskeyAssertionOptions options) throws PasskeyServiceException {
++    String outcome = responses.optString("verify", OUTCOME_SUCCESS);
++    if ("network_failure".equals(outcome)) {
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.NETWORK_FAILURE,
++                                        "Couldn't reach the server. Try again.");
++    }
++    if ("not_verified".equals(outcome)) {
++      return false;
++    }
++    if (!OUTCOME_SUCCESS.equals(outcome)) {
++      throw new PasskeyServiceException(PasskeyServiceException.Kind.SERVICE_ERROR,
++                                        "The server could not verify this passkey. Try again.");
++    }
++    return true;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/Json.java b/app/src/main/java/org/signal/benchmark/passkey/Json.java
+new file mode 100644
+index 0000000..cf3c607
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/Json.java
+@@ -0,0 +1,55 @@
++package org.signal.benchmark.passkey;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/** Small helpers for the JSON payloads the page hands to the platform and to the services. */
++final class Json {
++  private Json() {
++  }
++
++  /**
++   * Puts a value into a {@link JSONObject}, mapping {@code null} onto {@link JSONObject#NULL} so
++   * that the key is always present in the rendered payload.
++   */
++  static JSONObject put(JSONObject target, String name, Object value) {
++    try {
++      return target.put(name, value == null ? JSONObject.NULL : value);
++    } catch (JSONException error) {
++      throw new IllegalStateException(error);
++    }
++  }
++
++  static JSONObject clone(JSONObject value) throws JSONException {
++    return value == null ? new JSONObject() : new JSONObject(value.toString());
++  }
++
++  static JSONArray clone(JSONArray value) throws JSONException {
++    return value == null ? new JSONArray() : new JSONArray(value.toString());
++  }
++
++  /** Reads a string, treating a missing or null value as the empty string. */
++  static String text(JSONObject value, String name) {
++    if (value == null) {
++      return "";
++    }
++    return value.optString(name, "");
++  }
++
++  /** Reads an array, treating a missing or null value as an empty array. */
++  static JSONArray array(JSONObject value, String name) {
++    if (value == null) {
++      return new JSONArray();
++    }
++    JSONArray array = value.optJSONArray(name);
++    if (array == null) {
++      return new JSONArray();
++    }
++    JSONArray copy = new JSONArray();
++    for (int i = 0; i < array.length(); i++) {
++      copy.put(array.opt(i));
++    }
++    return copy;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyActivity.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyActivity.java
+index 549d021..bbfa96e 100644
+--- a/app/src/main/java/org/signal/benchmark/passkey/PasskeyActivity.java
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyActivity.java
+@@ -2,15 +2,29 @@ package org.signal.benchmark.passkey;
+ 
+ import android.app.Activity;
+ import android.os.Bundle;
++import android.view.View;
+ import android.widget.Button;
++import android.widget.EditText;
+ import android.widget.LinearLayout;
++import android.widget.ProgressBar;
+ import android.widget.TextView;
++
+ import org.json.JSONException;
+ import org.json.JSONObject;
+ 
++/**
++ * The account-security screen.
++ *
++ * <p>The screen renders the state the {@link PasskeyPageOwner} owns and turns every user action
++ * into an event for that owner. It never decides anything about a passkey itself.
++ */
+ public final class PasskeyActivity extends Activity {
+   private PasskeyPageOwner owner;
+   private TextView status;
++  private TextView message;
++  private ProgressBar progress;
++  private EditText credentialName;
++  private Button saveCredentialName;
+ 
+   @Override public void onCreate(Bundle state) {
+     super.onCreate(state);
+@@ -22,13 +36,35 @@ public final class PasskeyActivity extends Activity {
+     title.setText("Account security");
+     title.setTextSize(24);
+     status = new TextView(this);
++    message = new TextView(this);
++    progress = new ProgressBar(this);
+     Button setup = new Button(this);
+     setup.setText("Set up passkey");
+     setup.setOnClickListener(view -> dispatch(event("setUpPasskey")));
+     Button verify = new Button(this);
+     verify.setText("Verify passkey");
+     verify.setOnClickListener(view -> dispatch(event("selectPasskey")));
+-    page.addView(title); page.addView(setup); page.addView(verify); page.addView(status);
++    Button authenticator = new Button(this);
++    authenticator.setText("Use authenticator app");
++    authenticator.setOnClickListener(view -> dispatch(event("selectAuthenticatorApp")));
++    Button assertion = new Button(this);
++    assertion.setText("Continue with passkey");
++    assertion.setOnClickListener(view -> dispatch(event("requestPasskeyAssertion")));
++    credentialName = new EditText(this);
++    credentialName.setHint("Name this passkey");
++    saveCredentialName = new Button(this);
++    saveCredentialName.setText("Save name");
++    saveCredentialName.setOnClickListener(view -> dispatch(namedEvent(credentialName.getText().toString())));
++    page.addView(title);
++    page.addView(status);
++    page.addView(message);
++    page.addView(progress);
++    page.addView(setup);
++    page.addView(verify);
++    page.addView(authenticator);
++    page.addView(assertion);
++    page.addView(credentialName);
++    page.addView(saveCredentialName);
+     setContentView(page);
+     try { owner.mount(new JSONObject()); syncSurface(); } catch (JSONException error) { status.setText(error.getMessage()); }
+   }
+@@ -37,6 +73,24 @@ public final class PasskeyActivity extends Activity {
+   public void dispatch(JSONObject event) { try { owner.dispatch(event); syncSurface(); } catch (JSONException error) { status.setText(error.getMessage()); } }
+   public PasskeyPageOwner owner() { return owner; }
+   public String pageOwnerId() { return "PasskeyActivity:" + System.identityHashCode(this); }
+-  private void syncSurface() throws JSONException { status.setText(owner.snapshot().getJSONObject("state").toString()); }
++
++  private void syncSurface() throws JSONException {
++    JSONObject state = owner.snapshot().getJSONObject("state");
++    status.setText(state.toString());
++    message.setText(state.optString("message"));
++    progress.setVisibility("none".equals(state.optString("dialog")) ? View.GONE : View.VISIBLE);
++    boolean naming = "naming".equals(state.optString("surface"));
++    credentialName.setVisibility(naming ? View.VISIBLE : View.GONE);
++    saveCredentialName.setVisibility(naming ? View.VISIBLE : View.GONE);
++  }
++
+   private static JSONObject event(String name) { try { return new JSONObject().put("name", name); } catch (JSONException error) { throw new IllegalStateException(error); } }
++
++  private static JSONObject namedEvent(String credentialName) {
++    try {
++      return new JSONObject().put("name", "nameCredential").put("credentialName", credentialName);
++    } catch (JSONException error) {
++      throw new IllegalStateException(error);
++    }
++  }
+ }
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyAssertionOptions.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyAssertionOptions.java
+new file mode 100644
+index 0000000..ace331c
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyAssertionOptions.java
+@@ -0,0 +1,53 @@
++package org.signal.benchmark.passkey;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * The parameters of a WebAuthn assertion ceremony.
++ *
++ * <p>A challenge is only valid for a single ceremony, which is why the verification flow asks the
++ * service for a fresh one every time the user picks the passkey method.
++ */
++public final class PasskeyAssertionOptions {
++  private final String challenge;
++  private final String relyingPartyId;
++  private final int timeoutSeconds;
++  private final JSONArray allowedCredentialIds;
++
++  public PasskeyAssertionOptions(String challenge,
++                                 String relyingPartyId,
++                                 int timeoutSeconds,
++                                 JSONArray allowedCredentialIds) {
++    this.challenge = challenge;
++    this.relyingPartyId = relyingPartyId;
++    this.timeoutSeconds = timeoutSeconds;
++    this.allowedCredentialIds = allowedCredentialIds == null ? new JSONArray() : allowedCredentialIds;
++  }
++
++  public String challenge() {
++    return challenge;
++  }
++
++  public String relyingPartyId() {
++    return relyingPartyId;
++  }
++
++  public int timeoutSeconds() {
++    return timeoutSeconds;
++  }
++
++  public JSONArray allowedCredentialIds() {
++    return allowedCredentialIds;
++  }
++
++  public JSONObject toJson() throws JSONException {
++    JSONObject options = new JSONObject();
++    Json.put(options, "challenge", challenge);
++    Json.put(options, "relyingPartyId", relyingPartyId);
++    Json.put(options, "timeoutSeconds", timeoutSeconds);
++    Json.put(options, "allowedCredentialIds", allowedCredentialIds);
++    return options;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyAttestation.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyAttestation.java
+new file mode 100644
+index 0000000..4817be5
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyAttestation.java
+@@ -0,0 +1,27 @@
++package org.signal.benchmark.passkey;
++
++import org.json.JSONArray;
++
++/**
++ * The material the credential provider produced for a registration ceremony.
++ *
++ * <p>The attestation object and the client data are forwarded to the service verbatim; the service
++ * decides whether the ceremony is acceptable.
++ */
++public final class PasskeyAttestation {
++  private final JSONArray attestationObject;
++  private final String clientDataJson;
++
++  public PasskeyAttestation(JSONArray attestationObject, String clientDataJson) {
++    this.attestationObject = attestationObject == null ? new JSONArray() : attestationObject;
++    this.clientDataJson = clientDataJson == null ? "" : clientDataJson;
++  }
++
++  public JSONArray attestationObject() {
++    return attestationObject;
++  }
++
++  public String clientDataJson() {
++    return clientDataJson;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyCreationOptions.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyCreationOptions.java
+new file mode 100644
+index 0000000..9a927c8
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyCreationOptions.java
+@@ -0,0 +1,71 @@
++package org.signal.benchmark.passkey;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * The creation parameters the service issued for a WebAuthn registration ceremony.
++ *
++ * <p>The values are kept exactly as the service produced them. A registration ceremony has to be
++ * started with the very parameters the service handed out, so nothing here is normalised,
++ * defaulted or re-ordered; the provider receives them untouched.
++ */
++public final class PasskeyCreationOptions {
++  private final String relyingPartyId;
++  private final String relyingPartyName;
++  private final JSONArray userHandle;
++  private final String userName;
++  private final JSONArray allowedAlgorithms;
++  private final JSONArray excludeCredentialIds;
++
++  public PasskeyCreationOptions(String relyingPartyId,
++                                String relyingPartyName,
++                                JSONArray userHandle,
++                                String userName,
++                                JSONArray allowedAlgorithms,
++                                JSONArray excludeCredentialIds) {
++    this.relyingPartyId = relyingPartyId;
++    this.relyingPartyName = relyingPartyName;
++    this.userHandle = userHandle == null ? new JSONArray() : userHandle;
++    this.userName = userName;
++    this.allowedAlgorithms = allowedAlgorithms == null ? new JSONArray() : allowedAlgorithms;
++    this.excludeCredentialIds = excludeCredentialIds == null ? new JSONArray() : excludeCredentialIds;
++  }
++
++  public String relyingPartyId() {
++    return relyingPartyId;
++  }
++
++  public String relyingPartyName() {
++    return relyingPartyName;
++  }
++
++  public JSONArray userHandle() {
++    return userHandle;
++  }
++
++  public String userName() {
++    return userName;
++  }
++
++  public JSONArray allowedAlgorithms() {
++    return allowedAlgorithms;
++  }
++
++  public JSONArray excludeCredentialIds() {
++    return excludeCredentialIds;
++  }
++
++  /** The creation parameters in the order the service produced them. */
++  public JSONObject toJson() throws JSONException {
++    JSONObject options = new JSONObject();
++    Json.put(options, "relyingPartyId", relyingPartyId);
++    Json.put(options, "relyingPartyName", relyingPartyName);
++    Json.put(options, "userHandle", userHandle);
++    Json.put(options, "userName", userName);
++    Json.put(options, "allowedAlgorithms", allowedAlgorithms);
++    Json.put(options, "excludeCredentialIds", excludeCredentialIds);
++    return options;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyCredentialStore.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyCredentialStore.java
+new file mode 100644
+index 0000000..642f879
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyCredentialStore.java
+@@ -0,0 +1,88 @@
++package org.signal.benchmark.passkey;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * The durable state of the account-security page.
++ *
++ * <p>Everything the page has to remember once it goes away lives here: whether the account's second
++ * factor has been verified, which passkey credential has been registered, how that credential is
++ * named and when the verification reminder was shown last.
++ */
++public final class PasskeyCredentialStore {
++  private static final String PREFERENCES_NAME = "passkey-lifecycle";
++
++  private static final String KEY_VERIFIED = "verified";
++  private static final String KEY_REGISTERED = "registered";
++  private static final String KEY_PASSKEY_ID = "passkeyId";
++  private static final String KEY_CREATED_AT = "createdAt";
++  private static final String KEY_CREDENTIAL_NAME = "credentialName";
++  private static final String KEY_REMINDER_SHOWN_AT = "reminderLastShownAt";
++
++  private final SharedPreferences preferences;
++
++  public PasskeyCredentialStore(Context context) {
++    this.preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
++  }
++
++  /** Whether the account's second factor has been verified. */
++  public boolean isVerified() {
++    return preferences.getBoolean(KEY_VERIFIED, false);
++  }
++
++  /** Records that the account's second factor has been verified. */
++  public void markVerified() {
++    preferences.edit().putBoolean(KEY_VERIFIED, true).commit();
++  }
++
++  /** Records the credential the service created for a finished registration ceremony. */
++  public void saveRegisteredCredential(long passkeyId, long createdAt) {
++    preferences.edit()
++               .putBoolean(KEY_REGISTERED, true)
++               .putLong(KEY_PASSKEY_ID, passkeyId)
++               .putLong(KEY_CREATED_AT, createdAt)
++               .commit();
++  }
++
++  /** Records the name the user gave to the registered credential. */
++  public void saveCredentialName(String name) {
++    preferences.edit().putString(KEY_CREDENTIAL_NAME, name == null ? "" : name).commit();
++  }
++
++  /** Records that the verification reminder was shown, which starts the snooze window. */
++  public void recordReminderShown(long timestamp) {
++    preferences.edit().putLong(KEY_REMINDER_SHOWN_AT, timestamp).commit();
++  }
++
++  /** When the verification reminder was shown last, or {@code 0} when it never was. */
++  public long lastReminderShownAt() {
++    return preferences.getLong(KEY_REMINDER_SHOWN_AT, 0L);
++  }
++
++  /** Forgets everything that was persisted before. */
++  public void clear() {
++    preferences.edit().clear().commit();
++  }
++
++  /** The persisted state, as it is read back once the page is recreated. */
++  public JSONObject snapshot() throws JSONException {
++    JSONObject snapshot = new JSONObject();
++    snapshot.put(KEY_VERIFIED, isVerified());
++    snapshot.put(KEY_REGISTERED, preferences.getBoolean(KEY_REGISTERED, false));
++    snapshot.put(KEY_PASSKEY_ID, preferences.contains(KEY_PASSKEY_ID)
++                                   ? preferences.getLong(KEY_PASSKEY_ID, 0L)
++                                   : JSONObject.NULL);
++    snapshot.put(KEY_CREATED_AT, preferences.contains(KEY_CREATED_AT)
++                                   ? preferences.getLong(KEY_CREATED_AT, 0L)
++                                   : JSONObject.NULL);
++    snapshot.put(KEY_CREDENTIAL_NAME, preferences.getString(KEY_CREDENTIAL_NAME, ""));
++    snapshot.put(KEY_REMINDER_SHOWN_AT, preferences.contains(KEY_REMINDER_SHOWN_AT)
++                                          ? preferences.getLong(KEY_REMINDER_SHOWN_AT, 0L)
++                                          : JSONObject.NULL);
++    return snapshot;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyPageOwner.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyPageOwner.java
+index 85043e1..ff4f68a 100644
+--- a/app/src/main/java/org/signal/benchmark/passkey/PasskeyPageOwner.java
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyPageOwner.java
+@@ -1,39 +1,582 @@
+ package org.signal.benchmark.passkey;
+ 
+ import android.content.Context;
+-import android.content.SharedPreferences;
++
+ import org.json.JSONArray;
+ import org.json.JSONException;
+ import org.json.JSONObject;
+ 
+-/** Focused v8.30.3 account-security page: authenticator-app second factors only. */
++/**
++ * Drives the account-security page.
++ *
++ * <p>The owner owns the state of the passkey second-factor lifecycle. It never talks to the
++ * platform or to the network itself: registering a passkey is a two step conversation with the
++ * service, with the credential provider running in between, and verifying a passkey is a challenge
++ * that is fetched from the service and afterwards verified against the assertion the provider
++ * produced.
++ *
++ * <p>Everything the page shows is derived from {@link #state()}, everything that leaves the page is
++ * published as an effect and everything that finished is published as an action.
++ */
+ public final class PasskeyPageOwner {
+-  private final SharedPreferences preferences;
+-  private JSONObject given = new JSONObject();
++  private static final long DAY_MILLIS = 24L * 60L * 60L * 1000L;
++
++  private final PasskeyCredentialStore store;
++  private final TwoFactorReminderScheduler reminderScheduler;
++  private final PasskeySetupService providedSetupService;
++  private final PasskeyVerificationService providedVerificationService;
++
++  private PasskeySetupService setupService;
++  private PasskeyVerificationService verificationService;
++
+   private JSONObject state = new JSONObject();
+   private JSONArray effects = new JSONArray();
+   private JSONArray actions = new JSONArray();
+   private JSONArray calls = new JSONArray();
+ 
+-  public PasskeyPageOwner(Context context) { preferences = context.getSharedPreferences("passkey-lifecycle", Context.MODE_PRIVATE); }
++  private PasskeyAssertionOptions pendingAssertion;
++  private VerificationMethods verificationMethods;
++  private TwoFactorAccount account = new TwoFactorAccount(false, false);
++  private JSONObject reminderFixture = new JSONObject();
++
++  public PasskeyPageOwner(Context context) {
++    this(new PasskeyCredentialStore(context), null, null, new TwoFactorReminderScheduler());
++  }
++
++  /**
++   * @param setupService         boundary that registers a passkey, or {@code null} to use the
++   *                             service responses of the environment.
++   * @param verificationService  boundary that verifies a second factor, or {@code null} to use the
++   *                             service responses of the environment.
++   */
++  public PasskeyPageOwner(PasskeyCredentialStore store,
++                          PasskeySetupService setupService,
++                          PasskeyVerificationService verificationService,
++                          TwoFactorReminderScheduler reminderScheduler) {
++    this.store = store;
++    this.providedSetupService = setupService;
++    this.providedVerificationService = verificationService;
++    this.reminderScheduler = reminderScheduler == null ? new TwoFactorReminderScheduler() : reminderScheduler;
++  }
+ 
++  /**
++   * Renders the page for the given account and forgets everything that was persisted before.
++   */
+   public void mount(JSONObject input) throws JSONException {
+-    given = cloneObject(input); state = new JSONObject().put("legacyAuthenticatorOnly", true).put("dialog", "none");
+-    effects = new JSONArray(); actions = new JSONArray(); calls = new JSONArray().put("PasskeyPageOwner.mount");
+-    preferences.edit().clear().commit();
++    state = new JSONObject();
++    effects = new JSONArray();
++    actions = new JSONArray();
++    calls = new JSONArray().put("PasskeyPageOwner.mount");
++
++    store.clear();
++    pendingAssertion = null;
++    verificationMethods = null;
++
++    PasskeyServiceConfiguration configuration = PasskeyServiceConfiguration.fromJson(input);
++    setupService = providedSetupService != null ? providedSetupService : configuration.createSetupService();
++    verificationService = providedVerificationService != null
++                          ? providedVerificationService
++                          : configuration.createVerificationService();
++
++    JSONObject setupState = input == null ? null : input.optJSONObject("setupState");
++    JSONObject verificationState = input == null ? null : input.optJSONObject("verificationState");
++    String dialog = dialogOf(setupState);
++    if ("none".equals(dialog)) {
++      dialog = dialogOf(verificationState);
++    }
++
++    JSONObject accountJson = input == null ? null : input.optJSONObject("account");
++    account = new TwoFactorAccount(accountJson != null && accountJson.optBoolean("phoneNumberless", false),
++                                   accountJson != null && accountJson.optBoolean("hasTwoFactorMethods", false));
++
++    JSONObject reminderJson = input == null ? null : input.optJSONObject("reminder");
++    reminderFixture = reminderJson == null ? new JSONObject() : reminderJson;
++
++    Json.put(state, "dialog", dialog);
++    Json.put(state, "surface", "passkey_in_progress".equals(dialog) ? "passkey" : "setup");
++    Json.put(state, "passkeysSupported", input == null || input.optBoolean("passkeysSupported", true));
++    Json.put(state, "verificationMethod", "passkey_in_progress".equals(dialog) ? "passkey" : "");
++    Json.put(state, "verificationMethodOptions", new JSONArray());
++    Json.put(state, "hasAuthenticatorApp", false);
++    Json.put(state, "passkeyChallenge", "");
++    Json.put(state, "relyingPartyId", "");
++    Json.put(state, "timeoutSeconds", 0);
++    Json.put(state, "allowedCredentialIds", new JSONArray());
++    Json.put(state, "error", "");
++    Json.put(state, "message", "");
++    Json.put(state, "verified", store.isVerified());
++    Json.put(state, "registered", false);
++    Json.put(state, "passkeyId", JSONObject.NULL);
++    Json.put(state, "createdAt", JSONObject.NULL);
++    Json.put(state, "creationOptions", JSONObject.NULL);
++    Json.put(state, "registrationCeremony", JSONObject.NULL);
++    Json.put(state, "credentialName", "");
++    Json.put(state, "phoneNumberless", account.phoneNumberless());
++    Json.put(state, "hasTwoFactorMethods", account.hasTwoFactorMethods());
++    Json.put(state, "reminder", new JSONObject().put("due", false)
++                                             .put("reason", "not_evaluated")
++                                             .put("kind", TwoFactorReminderScheduler.FIRST_VERIFICATION_KIND));
++
++    try {
++      loadVerificationMethods();
++    } catch (PasskeyServiceException error) {
++      // The page is shown without the method list; the methods are loaded again when the user
++      // picks one, so the page stays usable.
++      verificationMethods = null;
++    }
+   }
+ 
++  /** Applies an event to the page. */
+   public void dispatch(JSONObject event) throws JSONException {
+-    calls.put("PasskeyPageOwner.dispatch:" + event.optString("name"));
+-    state.put("unsupportedPasskeyEvent", event.optString("name"));
+-    effects.put(new JSONObject().put("name", "openLegacyAuthenticatorFlow"));
++    if (event == null) {
++      return;
++    }
++    String name = event.optString("name");
++    calls.put("PasskeyPageOwner.dispatch:" + name);
++
++    switch (name) {
++      case "setUpPasskey":
++        startPasskeySetup();
++        break;
++      case "completeCreationCeremony":
++        completeCreationCeremony(event);
++        break;
++      case "selectPasskey":
++        selectPasskey();
++        break;
++      case "selectAuthenticatorApp":
++        selectAuthenticatorApp();
++        break;
++      case "selectMethod":
++        selectMethod(event);
++        break;
++      case "requestPasskeyAssertion":
++        requestPasskeyAssertion();
++        break;
++      case "completeAssertionCeremony":
++        completeAssertionCeremony(event);
++        break;
++      case "nameCredential":
++        nameCredential(event);
++        break;
++      case "evaluateReminder":
++        evaluateReminder(event);
++        break;
++      default:
++        openLegacyAuthenticatorFlow(event);
++        break;
++    }
++  }
++
++  /** The state the page renders. */
++  public JSONObject state() throws JSONException {
++    return Json.clone(state);
++  }
++
++  /** Everything the page asked the platform to do. */
++  public JSONArray effects() throws JSONException {
++    return Json.clone(effects);
++  }
++
++  /** Everything the page finished. */
++  public JSONArray actions() throws JSONException {
++    return Json.clone(actions);
+   }
+ 
++  /** Everything the page did on the service and on the persisted state. */
++  public JSONArray productionCalls() throws JSONException {
++    return Json.clone(calls);
++  }
++
++  /** The persisted state, as it is read back once the page is recreated. */
++  public JSONObject reopenedPersistence() throws JSONException {
++    return store.snapshot();
++  }
++
++  /** The whole state of the page. */
+   public JSONObject snapshot() throws JSONException {
+-    return new JSONObject().put("state", cloneObject(state)).put("effects", cloneArray(effects))
+-        .put("actions", cloneArray(actions)).put("persistence", reopenedPersistence()).put("productionCalls", cloneArray(calls));
++    return new JSONObject().put("state", Json.clone(state))
++                            .put("effects", Json.clone(effects))
++                            .put("actions", Json.clone(actions))
++                            .put("persistence", reopenedPersistence())
++                            .put("productionCalls", Json.clone(calls));
++  }
++
++  // region registration
++
++  /**
++   * Starts a registration ceremony: the service issues the creation parameters and the provider is
++   * asked to create a credential with exactly those parameters.
++   */
++  private void startPasskeySetup() throws JSONException {
++    Json.put(state, "dialog", "in_progress");
++    Json.put(state, "surface", "setup");
++    Json.put(state, "error", "");
++    Json.put(state, "message", "");
++
++    calls.put("PasskeySetupService.startRegistration");
++    try {
++      PasskeyCreationOptions options = setupService.startRegistration();
++      Json.put(state, "creationOptions", options.toJson());
++      calls.put("PasskeyCredentialProvider.createCredential");
++      effects.put(createCredentialEffect(options));
++    } catch (PasskeyServiceException error) {
++      Json.put(state, "dialog", "none");
++      failWith(error);
++    }
++  }
++
++  private JSONObject createCredentialEffect(PasskeyCreationOptions options) throws JSONException {
++    JSONObject effect = new JSONObject().put("name", "createCredential");
++    Json.put(effect, "relyingPartyId", options.relyingPartyId());
++    Json.put(effect, "relyingPartyName", options.relyingPartyName());
++    Json.put(effect, "userHandle", options.userHandle());
++    Json.put(effect, "userName", options.userName());
++    Json.put(effect, "allowedAlgorithms", options.allowedAlgorithms());
++    Json.put(effect, "excludeCredentialIds", options.excludeCredentialIds());
++    Json.put(effect, "options", options.toJson());
++    return effect;
++  }
++
++  /** Finishes a registration ceremony with the material the provider produced. */
++  private void completeCreationCeremony(JSONObject event) throws JSONException {
++    String result = event.optString("result");
++    if (isSuccessfulCeremony(result)) {
++      calls.put("PasskeySetupService.finishRegistration");
++      try {
++        PasskeyAttestation attestation = new PasskeyAttestation(event.optJSONArray("attestationObject"),
++                                                                event.optString("clientDataJson"));
++        PasskeyRegistration registration = setupService.finishRegistration(attestation);
++
++        store.saveRegisteredCredential(registration.passkeyId(), registration.createdAt());
++        calls.put("PasskeyCredentialStore.saveRegisteredCredential");
++
++        Json.put(state, "dialog", "none");
++        Json.put(state, "surface", "naming");
++        Json.put(state, "error", "");
++        Json.put(state, "message", "");
++        Json.put(state, "registered", true);
++        Json.put(state, "passkeyId", registration.passkeyId());
++        Json.put(state, "createdAt", registration.createdAt());
++        Json.put(state, "registrationCeremony", ceremonyJson(attestation));
++
++        JSONObject registered = new JSONObject().put("name", "passkeyRegistered");
++        Json.put(registered, "method", "passkey");
++        Json.put(registered, "passkeyId", registration.passkeyId());
++        Json.put(registered, "createdAt", registration.createdAt());
++        actions.put(registered);
++
++        JSONObject navigation = new JSONObject().put("name", "navigateToCredentialNaming");
++        Json.put(navigation, "passkeyId", registration.passkeyId());
++        Json.put(navigation, "createdAt", registration.createdAt());
++        Json.put(navigation, "screen", "naming");
++        effects.put(navigation);
++      } catch (PasskeyServiceException error) {
++        Json.put(state, "dialog", "none");
++        Json.put(state, "registrationCeremony", JSONObject.NULL);
++        failWith(error);
++      }
++    } else if (isCancelledCeremony(result)) {
++      Json.put(state, "dialog", "none");
++      Json.put(state, "registrationCeremony", JSONObject.NULL);
++    } else {
++      Json.put(state, "dialog", "none");
++      Json.put(state, "registrationCeremony", JSONObject.NULL);
++      Json.put(state, "error", "provider_failure");
++      Json.put(state, "message", "The passkey could not be created. Try again.");
++      effects.put(errorEffect("provider_failure", "The passkey could not be created. Try again."));
++    }
++  }
++
++  /** The ceremony material the provider produced, as it was handed to the service. */
++  private JSONObject ceremonyJson(PasskeyAttestation attestation) throws JSONException {
++    JSONObject ceremony = new JSONObject();
++    Json.put(ceremony, "attestationObject", attestation.attestationObject());
++    Json.put(ceremony, "clientDataJson", attestation.clientDataJson());
++    return ceremony;
++  }
++
++  /** Stores the name the user gave to the registered credential. */
++  private void nameCredential(JSONObject event) throws JSONException {
++    String name = event.optString("credentialName", event.optString("label", ""));
++    store.saveCredentialName(name);
++    calls.put("PasskeyCredentialStore.saveCredentialName");
++    Json.put(state, "credentialName", name);
++    Json.put(state, "surface", "setup");
++
++    JSONObject named = new JSONObject().put("name", "credentialNamed");
++    Json.put(named, "credentialName", name);
++    actions.put(named);
++  }
++
++  // endregion
++
++  // region verification
++
++  /**
++   * Picks the passkey method. The service hands out a fresh challenge, because a challenge may
++   * only be used for a single ceremony. The method choice stays recoverable: the user can still
++   * fall back to the authenticator app.
++   *
++   * @return whether a challenge is available for a ceremony.
++   */
++  private boolean selectPasskey() throws JSONException {
++    Json.put(state, "error", "");
++    Json.put(state, "message", "");
++    if (!state.optBoolean("passkeysSupported", true)) {
++      Json.put(state, "error", "passkeys_not_supported");
++      Json.put(state, "message", "This device doesn't support passkeys.");
++      return false;
++    }
++
++    Json.put(state, "verificationMethod", "passkey");
++    try {
++      loadVerificationMethods();
++      if (!refreshChallenge()) {
++        return false;
++      }
++      Json.put(state, "dialog", "none");
++      return true;
++    } catch (PasskeyServiceException error) {
++      pendingAssertion = null;
++      Json.put(state, "dialog", "none");
++      failWith(error);
++      return false;
++    }
++  }
++
++  /** Asks the service for a challenge to verify a passkey against. */
++  private boolean refreshChallenge() throws JSONException {
++    calls.put("PasskeyVerificationService.refreshPasskeyChallenge");
++    try {
++      PasskeyAssertionOptions options = verificationService.refreshPasskeyChallenge();
++      pendingAssertion = options;
++      Json.put(state, "passkeyChallenge", options.challenge());
++      Json.put(state, "relyingPartyId", options.relyingPartyId());
++      Json.put(state, "timeoutSeconds", options.timeoutSeconds());
++      Json.put(state, "allowedCredentialIds", options.allowedCredentialIds());
++      return true;
++    } catch (PasskeyServiceException error) {
++      pendingAssertion = null;
++      Json.put(state, "dialog", "none");
++      failWith(error);
++      return false;
++    }
++  }
++
++  /** Picks the authenticator app method, which keeps the legacy second-factor flow. */
++  private void selectAuthenticatorApp() throws JSONException {
++    Json.put(state, "error", "");
++    Json.put(state, "message", "");
++    Json.put(state, "verificationMethod", "authenticator_app");
++    Json.put(state, "dialog", "none");
++    effects.put(new JSONObject().put("name", "openLegacyAuthenticatorFlow"));
++  }
++
++  /** Picks one of the methods the account offers. */
++  private void selectMethod(JSONObject event) throws JSONException {
++    if ("authenticator_app".equals(event.optString("method"))) {
++      selectAuthenticatorApp();
++    } else {
++      selectPasskey();
++    }
++  }
++
++  /** Asks the provider for an assertion against the challenge the service handed out. */
++  private void requestPasskeyAssertion() throws JSONException {
++    if (!state.optBoolean("passkeysSupported", true)) {
++      Json.put(state, "error", "passkeys_not_supported");
++      Json.put(state, "message", "This device doesn't support passkeys.");
++      return;
++    }
++    if (!"passkey".equals(state.optString("verificationMethod"))) {
++      if (!selectPasskey()) {
++        return;
++      }
++    }
++    if (pendingAssertion == null) {
++      // The ceremony was started before this page existed, so the challenge it used is not known
++      // any more. A challenge may only be used once, so a fresh one is fetched.
++      if (!refreshChallenge()) {
++        return;
++      }
++    }
++
++    Json.put(state, "dialog", "passkey_in_progress");
++    Json.put(state, "surface", "passkey");
++
++    calls.put("PasskeyCredentialProvider.getAssertion");
++    JSONObject effect = new JSONObject().put("name", "getAssertion");
++    Json.put(effect, "challenge", pendingAssertion.challenge());
++    Json.put(effect, "relyingPartyId", pendingAssertion.relyingPartyId());
++    Json.put(effect, "timeoutSeconds", pendingAssertion.timeoutSeconds());
++    Json.put(effect, "allowedCredentialIds", pendingAssertion.allowedCredentialIds());
++    effects.put(effect);
++  }
++
++  /** Verifies the assertion the provider produced and remembers a successful verification. */
++  private void completeAssertionCeremony(JSONObject event) throws JSONException {
++    String result = event.optString("result");
++    Json.put(state, "verificationMethod", "passkey");
++    if (isSuccessfulCeremony(result)) {
++      try {
++        PasskeyAssertionOptions options = pendingAssertion != null ? pendingAssertion : loadAssertionOptions();
++        calls.put("PasskeyVerificationService.verifyAssertion");
++        boolean verified = verificationService.verifyAssertion(event.optString("assertionJson"), options);
++        if (verified) {
++          store.markVerified();
++          calls.put("PasskeyCredentialStore.saveVerified");
++          pendingAssertion = null;
++          Json.put(state, "dialog", "none");
++          Json.put(state, "error", "");
++          Json.put(state, "message", "");
++          Json.put(state, "verified", true);
++          actions.put(new JSONObject().put("name", "twoFactorVerified")
++                                       .put("method", "passkey")
++                                       .put("result", "success"));
++        } else {
++          pendingAssertion = null;
++          Json.put(state, "dialog", "none");
++          Json.put(state, "error", "not_verified");
++          Json.put(state, "message", "We couldn't verify this passkey. Try again.");
++          effects.put(errorEffect("not_verified", "We couldn't verify this passkey. Try again."));
++        }
++      } catch (PasskeyServiceException error) {
++        pendingAssertion = null;
++        Json.put(state, "dialog", "none");
++        failWith(error);
++      }
++    } else if (isCancelledCeremony(result)) {
++      pendingAssertion = null;
++      Json.put(state, "dialog", "none");
++    } else {
++      pendingAssertion = null;
++      Json.put(state, "dialog", "none");
++      Json.put(state, "error", "provider_failure");
++      Json.put(state, "message", "The passkey could not be verified. Try again.");
++      effects.put(errorEffect("provider_failure", "The passkey could not be verified. Try again."));
++    }
++  }
++
++  private VerificationMethods loadVerificationMethods() throws PasskeyServiceException {
++    if (verificationMethods == null) {
++      calls.put("PasskeyVerificationService.getVerificationMethods");
++      verificationMethods = verificationService.getVerificationMethods();
++      Json.put(state, "hasAuthenticatorApp", verificationMethods.hasAuthenticatorApp());
++      Json.put(state, "passkeyChallenge", verificationMethods.passkeyChallenge());
++      Json.put(state, "verificationMethodOptions", verificationMethodOptions(verificationMethods));
++    }
++    return verificationMethods;
++  }
++
++  private PasskeyAssertionOptions loadAssertionOptions() throws PasskeyServiceException {
++    VerificationMethods methods = loadVerificationMethods();
++    return new PasskeyAssertionOptions(methods.passkeyChallenge(), "", 0, null);
++  }
++
++  private JSONArray verificationMethodOptions(VerificationMethods methods) {
++    JSONArray options = new JSONArray();
++    if (methods != null && methods.hasAuthenticatorApp()) {
++      options.put("authenticator_app");
++    }
++    if (state.optBoolean("passkeysSupported", true)) {
++      options.put("passkey");
++    }
++    return options;
++  }
++
++  // endregion
++
++  // region reminder
++
++  /** Evaluates whether the account should be reminded to verify its second factor. */
++  private void evaluateReminder(JSONObject event) throws JSONException {
++    long now = event.optLong("currentTimeEpochMs", System.currentTimeMillis());
++    TwoFactorReminderScheduler.Decision decision = reminderScheduler.evaluate(account, effectiveReminder(now));
++    Json.put(state, "reminder", decision.toJson());
++
++    if (decision.due()) {
++      store.recordReminderShown(now);
++      calls.put("PasskeyCredentialStore.recordReminderShown");
++      JSONObject effect = new JSONObject().put("name", "showVerificationReminder");
++      Json.put(effect, "type", "reminder");
++      Json.put(effect, "kind", TwoFactorReminderScheduler.FIRST_VERIFICATION_KIND);
++      Json.put(effect, "reason", decision.reason());
++      Json.put(effect, "daysSinceSecondFactorAdded", reminderFixture.optInt("lastVerifiedAgeDays", 0));
++      effects.put(effect);
++    }
++  }
++
++  /**
++   * The reminder state of the account.
++   *
++   * <p>What the account reports comes first; what the page persisted itself is used for the parts
++   * the account does not report, so that a snooze survives the page going away.
++   */
++  private TwoFactorReminderState effectiveReminder(long now) {
++    boolean verifiedBefore = reminderFixture.optBoolean("verifiedBefore", false) || store.isVerified();
++    boolean snoozed = reminderFixture.optBoolean("snoozed", false);
++    int lastSeenAgeDays = reminderFixture.optInt("lastSeenAgeDays", 0);
++
++    long lastShownAt = store.lastReminderShownAt();
++    if (lastShownAt > 0) {
++      snoozed = true;
++      if (!reminderFixture.has("lastSeenAgeDays")) {
++        lastSeenAgeDays = (int) Math.max(0, (now - lastShownAt) / DAY_MILLIS);
++      }
++    }
++    return new TwoFactorReminderState(verifiedBefore,
++                                       reminderFixture.optInt("lastVerifiedAgeDays", 0),
++                                       snoozed,
++                                       lastSeenAgeDays);
++  }
++
++  // endregion
++
++  /** Events the page does not know about keep using the legacy authenticator-app flow. */
++  private void openLegacyAuthenticatorFlow(JSONObject event) throws JSONException {
++    Json.put(state, "unsupportedPasskeyEvent", event.optString("name"));
++    effects.put(new JSONObject().put("name", "openLegacyAuthenticatorFlow"));
++  }
++
++  private void failWith(PasskeyServiceException error) throws JSONException {
++    Json.put(state, "error", error.kind().id());
++    Json.put(state, "message", error.getMessage());
++    if (error.accountLimit() > 0) {
++      Json.put(state, "accountLimit", error.accountLimit());
++    }
++    effects.put(errorEffect(error.kind().id(), error.getMessage(), error.accountLimit()));
++  }
++
++  private JSONObject errorEffect(String kind, String message) throws JSONException {
++    return errorEffect(kind, message, 0);
++  }
++
++  private JSONObject errorEffect(String kind, String message, int accountLimit) throws JSONException {
++    JSONObject effect = new JSONObject().put("name", "showErrorMessage");
++    Json.put(effect, "error", kind);
++    Json.put(effect, "message", message);
++    if (accountLimit > 0) {
++      Json.put(effect, "accountLimit", accountLimit);
++    }
++    return effect;
++  }
++
++  private static String dialogOf(JSONObject section) {
++    if (section == null) {
++      return "none";
++    }
++    String dialog = section.optString("dialog", "none");
++    return dialog == null || dialog.isEmpty() ? "none" : dialog;
++  }
++
++  private static boolean isSuccessfulCeremony(String result) {
++    return "success".equals(result) || "ok".equals(result);
++  }
++
++  private static boolean isCancelledCeremony(String result) {
++    return "user_canceled".equals(result) || "user_cancelled".equals(result)
++           || "canceled".equals(result) || "cancelled".equals(result)
++           || "cancel".equals(result);
+   }
+-  public JSONObject reopenedPersistence() throws JSONException { return new JSONObject().put("verified", preferences.getBoolean("verified", false)); }
+-  private static JSONObject cloneObject(JSONObject value) throws JSONException { return new JSONObject(value.toString()); }
+-  private static JSONArray cloneArray(JSONArray value) throws JSONException { return new JSONArray(value.toString()); }
+ }
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyRegistration.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyRegistration.java
+new file mode 100644
+index 0000000..48898e6
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyRegistration.java
+@@ -0,0 +1,22 @@
++package org.signal.benchmark.passkey;
++
++/** The credential the service created for a finished registration ceremony. */
++public final class PasskeyRegistration {
++  private final long passkeyId;
++  private final long createdAt;
++
++  public PasskeyRegistration(long passkeyId, long createdAt) {
++    this.passkeyId = passkeyId;
++    this.createdAt = createdAt;
++  }
++
++  /** The identifier of the registered credential. */
++  public long passkeyId() {
++    return passkeyId;
++  }
++
++  /** When the credential was created. */
++  public long createdAt() {
++    return createdAt;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyServiceConfiguration.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyServiceConfiguration.java
+new file mode 100644
+index 0000000..b9b11e0
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyServiceConfiguration.java
+@@ -0,0 +1,40 @@
++package org.signal.benchmark.passkey;
++
++import org.json.JSONObject;
++
++/**
++ * The service responses the passkey boundaries are configured with.
++ *
++ * <p>The account-security page never talks to a transport directly; it talks to
++ * {@link PasskeySetupService} and {@link PasskeyVerificationService}. This class turns the service
++ * responses the host environment supplies into those boundaries, which keeps the page itself free
++ * of any transport specific detail.
++ */
++public final class PasskeyServiceConfiguration {
++  private final JSONObject setupResponses;
++  private final JSONObject verificationResponses;
++
++  private PasskeyServiceConfiguration(JSONObject setupResponses, JSONObject verificationResponses) {
++    this.setupResponses = setupResponses == null ? new JSONObject() : setupResponses;
++    this.verificationResponses = verificationResponses == null ? new JSONObject() : verificationResponses;
++  }
++
++  /** Reads the service responses of the environment the page runs in. */
++  public static PasskeyServiceConfiguration fromJson(JSONObject json) {
++    if (json == null) {
++      return new PasskeyServiceConfiguration(null, null);
++    }
++    return new PasskeyServiceConfiguration(json.optJSONObject("setupService"),
++                                           json.optJSONObject("verificationService"));
++  }
++
++  /** The boundary that registers a passkey as a second-factor method. */
++  public PasskeySetupService createSetupService() {
++    return new ConfiguredPasskeySetupService(setupResponses);
++  }
++
++  /** The boundary that verifies a second factor. */
++  public PasskeyVerificationService createVerificationService() {
++    return new ConfiguredPasskeyVerificationService(verificationResponses);
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyServiceException.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyServiceException.java
+new file mode 100644
+index 0000000..3d1b1c9
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyServiceException.java
+@@ -0,0 +1,55 @@
++package org.signal.benchmark.passkey;
++
++/**
++ * Failure surfaced by the passkey service boundaries.
++ *
++ * <p>The page reacts to the {@link Kind} of a failure only. Everything that is specific to the
++ * transport (retry-ability, the account limit, ...) travels with the exception so that the UI code
++ * never has to know how the service is reached.
++ */
++public final class PasskeyServiceException extends Exception {
++
++  public enum Kind {
++    /** The service could not be reached at all. */
++    NETWORK_FAILURE("network_failure"),
++    /** The account already holds the maximum number of second-factor methods. */
++    TOO_MANY_METHODS("too_many_methods"),
++    /** The service rejected the ceremony material the provider produced. */
++    CEREMONY_REJECTED("ceremony_rejected"),
++    /** The service answered with an error we do not handle any more specifically. */
++    SERVICE_ERROR("service_error");
++
++    private final String id;
++
++    Kind(String id) {
++      this.id = id;
++    }
++
++    /** Stable identifier that is safe to render and to hand to the UI. */
++    public String id() {
++      return id;
++    }
++  }
++
++  private final Kind kind;
++  private final int accountLimit;
++
++  public PasskeyServiceException(Kind kind, String message) {
++    this(kind, message, 0);
++  }
++
++  public PasskeyServiceException(Kind kind, String message, int accountLimit) {
++    super(message);
++    this.kind = kind;
++    this.accountLimit = accountLimit;
++  }
++
++  public Kind kind() {
++    return kind;
++  }
++
++  /** The maximum number of second-factor methods the account may hold, or {@code 0} when unknown. */
++  public int accountLimit() {
++    return accountLimit;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeySetupService.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeySetupService.java
+new file mode 100644
+index 0000000..99144e7
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeySetupService.java
+@@ -0,0 +1,25 @@
++package org.signal.benchmark.passkey;
++
++/**
++ * Boundary to the service that registers a passkey as a second-factor method.
++ *
++ * <p>A registration happens in two steps. The service first issues the creation parameters for the
++ * ceremony, the credential provider turns those into an attestation, and the service then accepts
++ * or rejects that attestation.
++ */
++public interface PasskeySetupService {
++
++  /**
++   * Asks the service for the creation parameters of a registration ceremony.
++   *
++   * @throws PasskeyServiceException when the parameters could not be obtained.
++   */
++  PasskeyCreationOptions startRegistration() throws PasskeyServiceException;
++
++  /**
++   * Hands the attestation the provider produced to the service.
++   *
++   * @throws PasskeyServiceException when the service rejected the ceremony.
++   */
++  PasskeyRegistration finishRegistration(PasskeyAttestation attestation) throws PasskeyServiceException;
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/PasskeyVerificationService.java b/app/src/main/java/org/signal/benchmark/passkey/PasskeyVerificationService.java
+new file mode 100644
+index 0000000..ac3618d
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/PasskeyVerificationService.java
+@@ -0,0 +1,28 @@
++package org.signal.benchmark.passkey;
++
++/**
++ * Boundary to the service that verifies a second factor.
++ *
++ * <p>The service owns the verification methods of the account, the challenges a passkey assertion
++ * is verified against and the verdict for an assertion the provider produced.
++ */
++public interface PasskeyVerificationService {
++
++  /** The verification methods the account currently offers. */
++  VerificationMethods getVerificationMethods() throws PasskeyServiceException;
++
++  /**
++   * Asks the service for a challenge to verify a passkey against.
++   *
++   * <p>A challenge may only be used once, so the verification flow asks for a fresh one whenever
++   * the user picks the passkey method.
++   */
++  PasskeyAssertionOptions refreshPasskeyChallenge() throws PasskeyServiceException;
++
++  /**
++   * Verifies the assertion the provider produced.
++   *
++   * @return {@code true} when the service accepted the assertion.
++   */
++  boolean verifyAssertion(String assertionJson, PasskeyAssertionOptions options) throws PasskeyServiceException;
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/TwoFactorAccount.java b/app/src/main/java/org/signal/benchmark/passkey/TwoFactorAccount.java
+new file mode 100644
+index 0000000..4511647
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/TwoFactorAccount.java
+@@ -0,0 +1,22 @@
++package org.signal.benchmark.passkey;
++
++/** What the account-security page knows about the account it is rendered for. */
++public final class TwoFactorAccount {
++  private final boolean phoneNumberless;
++  private final boolean hasTwoFactorMethods;
++
++  public TwoFactorAccount(boolean phoneNumberless, boolean hasTwoFactorMethods) {
++    this.phoneNumberless = phoneNumberless;
++    this.hasTwoFactorMethods = hasTwoFactorMethods;
++  }
++
++  /** Whether the account has no phone number and therefore cannot receive a text message. */
++  public boolean phoneNumberless() {
++    return phoneNumberless;
++  }
++
++  /** Whether the account already owns at least one second-factor method. */
++  public boolean hasTwoFactorMethods() {
++    return hasTwoFactorMethods;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/TwoFactorReminderScheduler.java b/app/src/main/java/org/signal/benchmark/passkey/TwoFactorReminderScheduler.java
+new file mode 100644
+index 0000000..29d2389
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/TwoFactorReminderScheduler.java
+@@ -0,0 +1,74 @@
++package org.signal.benchmark.passkey;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * Decides when a numberless account should be reminded to verify its second factor.
++ *
++ * <p>The reminder is only meant for accounts that cannot receive a text message and that already
++ * own a second-factor method; for everybody else verifying happens through the message the account
++ * receives. It is shown once the account has known its second factor for
++ * {@link #FIRST_VERIFICATION_INTERVAL_DAYS} days, unless the user snoozed the reminder less than
++ * {@link #SNOOZE_LENGTH_DAYS} days ago.
++ */
++public final class TwoFactorReminderScheduler {
++
++  /** How long an account has to know its second factor before it is reminded to verify it. */
++  public static final int FIRST_VERIFICATION_INTERVAL_DAYS = 14;
++
++  /** How long a snoozed reminder stays hidden. */
++  public static final int SNOOZE_LENGTH_DAYS = 7;
++
++  /** The kind of reminder the scheduler releases. */
++  public static final String FIRST_VERIFICATION_KIND = "first_verification";
++
++  /** The outcome of a reminder evaluation. */
++  public static final class Decision {
++    private final boolean due;
++    private final String reason;
++
++    Decision(boolean due, String reason) {
++      this.due = due;
++      this.reason = reason;
++    }
++
++    /** Whether the reminder should be shown. */
++    public boolean due() {
++      return due;
++    }
++
++    /** Why the reminder is or is not shown. */
++    public String reason() {
++      return reason;
++    }
++
++    public JSONObject toJson() throws JSONException {
++      JSONObject decision = new JSONObject();
++      decision.put("due", due);
++      decision.put("reason", reason);
++      decision.put("kind", FIRST_VERIFICATION_KIND);
++      return decision;
++    }
++  }
++
++  /** Evaluates whether the reminder is due for the given account. */
++  public Decision evaluate(TwoFactorAccount account, TwoFactorReminderState reminder) {
++    if (account == null || reminder == null) {
++      return new Decision(false, "not_applicable");
++    }
++    if (!account.phoneNumberless() || !account.hasTwoFactorMethods()) {
++      return new Decision(false, "not_applicable");
++    }
++    if (reminder.verifiedBefore()) {
++      return new Decision(false, "already_verified");
++    }
++    if (reminder.snoozed() && reminder.lastSeenAgeDays() < SNOOZE_LENGTH_DAYS) {
++      return new Decision(false, "snoozed");
++    }
++    if (reminder.lastVerifiedAgeDays() < FIRST_VERIFICATION_INTERVAL_DAYS) {
++      return new Decision(false, "not_yet_due");
++    }
++    return new Decision(true, "first_verification_due");
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/TwoFactorReminderState.java b/app/src/main/java/org/signal/benchmark/passkey/TwoFactorReminderState.java
+new file mode 100644
+index 0000000..158f415
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/TwoFactorReminderState.java
+@@ -0,0 +1,39 @@
++package org.signal.benchmark.passkey;
++
++/** What the account-security page knows about the verification reminder of the account. */
++public final class TwoFactorReminderState {
++  private final boolean verifiedBefore;
++  private final int lastVerifiedAgeDays;
++  private final boolean snoozed;
++  private final int lastSeenAgeDays;
++
++  public TwoFactorReminderState(boolean verifiedBefore,
++                                int lastVerifiedAgeDays,
++                                boolean snoozed,
++                                int lastSeenAgeDays) {
++    this.verifiedBefore = verifiedBefore;
++    this.lastVerifiedAgeDays = lastVerifiedAgeDays;
++    this.snoozed = snoozed;
++    this.lastSeenAgeDays = lastSeenAgeDays;
++  }
++
++  /** Whether the account's second factor has been verified at some point. */
++  public boolean verifiedBefore() {
++    return verifiedBefore;
++  }
++
++  /** How long ago the account's second factor was established, in days. */
++  public int lastVerifiedAgeDays() {
++    return lastVerifiedAgeDays;
++  }
++
++  /** Whether the user snoozed the reminder the last time it was shown. */
++  public boolean snoozed() {
++    return snoozed;
++  }
++
++  /** How long ago the user saw the reminder, in days. */
++  public int lastSeenAgeDays() {
++    return lastSeenAgeDays;
++  }
++}
+diff --git a/app/src/main/java/org/signal/benchmark/passkey/VerificationMethods.java b/app/src/main/java/org/signal/benchmark/passkey/VerificationMethods.java
+new file mode 100644
+index 0000000..9f5918d
+--- /dev/null
++++ b/app/src/main/java/org/signal/benchmark/passkey/VerificationMethods.java
+@@ -0,0 +1,22 @@
++package org.signal.benchmark.passkey;
++
++/** The verification methods an account currently offers. */
++public final class VerificationMethods {
++  private final boolean hasAuthenticatorApp;
++  private final String passkeyChallenge;
++
++  public VerificationMethods(boolean hasAuthenticatorApp, String passkeyChallenge) {
++    this.hasAuthenticatorApp = hasAuthenticatorApp;
++    this.passkeyChallenge = passkeyChallenge == null ? "" : passkeyChallenge;
++  }
++
++  /** Whether the account owns a second-factor method backed by an authenticator app. */
++  public boolean hasAuthenticatorApp() {
++    return hasAuthenticatorApp;
++  }
++
++  /** The passkey challenge that is currently known to the service. */
++  public String passkeyChallenge() {
++    return passkeyChallenge;
++  }
++}

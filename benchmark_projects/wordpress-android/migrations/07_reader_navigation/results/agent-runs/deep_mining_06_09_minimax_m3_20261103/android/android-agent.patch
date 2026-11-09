@@ -1,0 +1,2142 @@
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/FeatureActivity.java b/src/main/java/org/wordpress/benchmark/wprn/base/FeatureActivity.java
+index 7195cee..8b25fe8 100644
+--- a/src/main/java/org/wordpress/benchmark/wprn/base/FeatureActivity.java
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/FeatureActivity.java
+@@ -1,7 +1,345 @@
+ package org.wordpress.benchmark.wprn.base;
+-import android.app.Activity; import android.os.Bundle; import android.widget.LinearLayout; import android.widget.TextView; import org.json.JSONObject;
++
++import android.app.Activity;
++import android.graphics.Color;
++import android.os.Bundle;
++import android.text.InputType;
++import android.view.View;
++import android.view.ViewGroup;
++import android.widget.Button;
++import android.widget.EditText;
++import android.widget.LinearLayout;
++import android.widget.ProgressBar;
++import android.widget.TextView;
++import java.util.ArrayList;
++import java.util.List;
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++import org.wordpress.benchmark.wprn.base.reader.ReaderEffects;
++import org.wordpress.benchmark.wprn.base.reader.ReaderFilterCategory;
++import org.wordpress.benchmark.wprn.base.reader.ReaderTab;
++
++/**
++ * The common entry surface of the application.
++ *
++ * <p>The surface hosts the reader navigation, the strip that lets the user pick the tab the
++ * content is shown for, the actions that are offered by the navigation and the sheet that holds
++ * the filters. Every change of the navigation is applied by the effects the navigation
++ * reports.</p>
++ */
+ public final class FeatureActivity extends Activity {
+-  private FeaturePageOwner owner; private TextView summary;
+-  @Override public void onCreate(Bundle state) { super.onCreate(state); owner=new FeaturePageOwner(); try { owner.configure(new JSONObject(), effect -> {}); } catch(Exception e) { throw new IllegalStateException(e); } LinearLayout column=new LinearLayout(this); column.setOrientation(LinearLayout.VERTICAL); TextView title=new TextView(this); title.setText("Reader Navigation and Filtering"); title.setTextSize(28); summary=new TextView(this); render(); column.addView(title); column.addView(summary); setContentView(column); }
+-  public FeaturePageOwner pageOwner() { return owner; } public void render() { try { summary.setText(owner.snapshot().toString()); } catch(Exception e) { throw new IllegalStateException(e); } }
++
++    private FeaturePageOwner owner;
++    private TextView summary;
++    private TextView content;
++    private TextView errorView;
++    private LinearLayout tabStrip;
++    private LinearLayout filterPanel;
++    private LinearLayout searchPanel;
++    private EditText filterInput;
++    private Button searchButton;
++    private ProgressBar progressBar;
++    private Button retryButton;
++    private final List<JSONObject> effects = new ArrayList<>();
++
++    @Override
++    public void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        buildUi();
++        owner = new FeaturePageOwner(this);
++        try {
++            owner.configure(defaultEnvironment(), this::onEffect);
++            owner.invoke("startReader", new JSONObject());
++        } catch (Exception exception) {
++            throw new IllegalStateException(exception);
++        }
++        render();
++    }
++
++    @Override
++    protected void onDestroy() {
++        if (owner != null) {
++            owner.dispose();
++        }
++        super.onDestroy();
++    }
++
++    @SuppressWarnings("deprecation")
++    @Override
++    public void onBackPressed() {
++        if (owner == null) {
++            super.onBackPressed();
++            return;
++        }
++        invoke("back", new JSONObject());
++    }
++
++    /** The owner of the reader navigation. */
++    public FeaturePageOwner pageOwner() {
++        return owner;
++    }
++
++    /** The effects the navigation reported since the surface was created. */
++    public List<JSONObject> reportedEffects() {
++        return new ArrayList<>(effects);
++    }
++
++    /** Applies the state of the navigation to the surface. */
++    public void render() {
++        if (owner == null) {
++            return;
++        }
++        JSONObject state;
++        try {
++            state = owner.snapshot();
++        } catch (Exception exception) {
++            throw new IllegalStateException(exception);
++        }
++        if (summary != null) {
++            summary.setText(state.toString());
++        }
++        renderTabs(state);
++        renderContent(state);
++        renderFilter(state);
++        renderSearch(state);
++        renderError(state);
++        if (progressBar != null) {
++            progressBar.setVisibility(state.optBoolean("loading", false) ? View.VISIBLE : View.GONE);
++        }
++    }
++
++    private void buildUi() {
++        LinearLayout column = new LinearLayout(this);
++        column.setOrientation(LinearLayout.VERTICAL);
++        int padding = (int) (16 * getResources().getDisplayMetrics().density);
++        column.setPadding(padding, padding, padding, padding);
++
++        LinearLayout toolbar = new LinearLayout(this);
++        toolbar.setOrientation(LinearLayout.HORIZONTAL);
++        toolbar.setGravity(android.view.Gravity.CENTER_VERTICAL);
++
++        TextView title = new TextView(this);
++        title.setText("Reader Navigation and Filtering");
++        title.setTextSize(22);
++        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
++        toolbar.addView(title);
++
++        searchButton = new Button(this);
++        searchButton.setText("Search");
++        searchButton.setContentDescription("Search");
++        searchButton.setOnClickListener(view -> invoke("tapSearch", new JSONObject()));
++        toolbar.addView(searchButton);
++
++        Button filterButton = new Button(this);
++        filterButton.setText("Filter");
++        filterButton.setContentDescription("Filter");
++        filterButton.setOnClickListener(view -> {
++            JSONObject event = new JSONObject();
++            try {
++                event.put("category", ReaderFilterCategory.SITES.id());
++            } catch (JSONException exception) {
++                throw new IllegalStateException(exception);
++            }
++            invoke("openFilter", event);
++        });
++        toolbar.addView(filterButton);
++        column.addView(toolbar);
++
++        tabStrip = new LinearLayout(this);
++        tabStrip.setOrientation(LinearLayout.HORIZONTAL);
++        column.addView(tabStrip);
++
++        progressBar = new ProgressBar(this);
++        progressBar.setVisibility(View.GONE);
++        column.addView(progressBar);
++
++        content = new TextView(this);
++        content.setTextSize(16);
++        content.setPadding(0, padding, 0, padding);
++        column.addView(content);
++
++        errorView = new TextView(this);
++        errorView.setTextColor(Color.RED);
++        errorView.setVisibility(View.GONE);
++        column.addView(errorView);
++
++        retryButton = new Button(this);
++        retryButton.setText("Retry");
++        retryButton.setVisibility(View.GONE);
++        retryButton.setOnClickListener(view -> invoke("retry", new JSONObject()));
++        column.addView(retryButton);
++
++        searchPanel = new LinearLayout(this);
++        searchPanel.setOrientation(LinearLayout.VERTICAL);
++        searchPanel.setVisibility(View.GONE);
++        EditText searchInput = new EditText(this);
++        searchInput.setHint("Search the reader");
++        searchInput.setInputType(InputType.TYPE_CLASS_TEXT);
++        searchPanel.addView(searchInput);
++        Button closeSearch = new Button(this);
++        closeSearch.setText("Close search");
++        closeSearch.setOnClickListener(view -> invoke("closeSearch", new JSONObject()));
++        searchPanel.addView(closeSearch);
++        column.addView(searchPanel);
++
++        filterPanel = new LinearLayout(this);
++        filterPanel.setOrientation(LinearLayout.VERTICAL);
++        filterPanel.setVisibility(View.GONE);
++        filterInput = new EditText(this);
++        filterInput.setHint("Filter, for instance site:42");
++        filterInput.setInputType(InputType.TYPE_CLASS_TEXT);
++        filterPanel.addView(filterInput);
++        Button applyFilter = new Button(this);
++        applyFilter.setText("Apply filter");
++        applyFilter.setOnClickListener(view -> {
++            JSONObject event = new JSONObject();
++            try {
++                event.put("filter", filterInput.getText().toString());
++            } catch (JSONException exception) {
++                throw new IllegalStateException(exception);
++            }
++            invoke("selectFilter", event);
++        });
++        filterPanel.addView(applyFilter);
++        Button cancelFilter = new Button(this);
++        cancelFilter.setText("Cancel");
++        cancelFilter.setOnClickListener(view -> invoke("cancelFilter", new JSONObject()));
++        filterPanel.addView(cancelFilter);
++        column.addView(filterPanel);
++
++        summary = new TextView(this);
++        summary.setTextSize(10);
++        summary.setPadding(0, padding, 0, padding);
++        column.addView(summary);
++
++        setContentView(column);
++    }
++
++    private void renderTabs(JSONObject state) {
++        if (tabStrip == null) {
++            return;
++        }
++        tabStrip.removeAllViews();
++        JSONArray tabs = state.optJSONArray("tabs");
++        if (tabs == null) {
++            return;
++        }
++        String selectedTab = optString(state, "selectedTab");
++        for (int index = 0; index < tabs.length(); index++) {
++            ReaderTab tab = ReaderTab.fromId(tabs.optString(index, null));
++            if (tab == null) {
++                continue;
++            }
++            Button button = new Button(this);
++            button.setText(tab.label());
++            button.setContentDescription("Tab " + tab.label());
++            button.setTag(tab.id());
++            button.setSelected(tab.id().equals(selectedTab));
++            button.setOnClickListener(view -> {
++                JSONObject event = new JSONObject();
++                try {
++                    event.put("selected", (String) view.getTag());
++                } catch (JSONException exception) {
++                    throw new IllegalStateException(exception);
++                }
++                invoke("selectMenuItem", event);
++            });
++            tabStrip.addView(button);
++        }
++    }
++
++    private void renderContent(JSONObject state) {
++        if (content == null) {
++            return;
++        }
++        StringBuilder text = new StringBuilder();
++        String selectedTab = optString(state, "selectedTab");
++        text.append("Content: ").append(selectedTab == null ? "none" : selectedTab);
++        String filter = optString(state, "filter");
++        if (filter != null) {
++            text.append("\nFilter: ").append(filter);
++        }
++        content.setText(text.toString());
++    }
++
++    private void renderFilter(JSONObject state) {
++        if (filterPanel == null) {
++            return;
++        }
++        boolean visible = state.optBoolean("filterVisible", false);
++        filterPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
++        if (visible && filterInput != null && filterInput.getText().length() == 0) {
++            String category = optString(state, "filterCategory");
++            filterInput.setHint("Filter by " + (category == null ? "sites" : category));
++        }
++    }
++
++    private void renderSearch(JSONObject state) {
++        if (searchPanel == null) {
++            return;
++        }
++        searchPanel.setVisibility(state.optBoolean("searchOpen", false) ? View.VISIBLE : View.GONE);
++        if (searchButton != null) {
++            searchButton.setVisibility(state.optBoolean("searchVisible", false) ? View.VISIBLE : View.GONE);
++        }
++    }
++
++    private void renderError(JSONObject state) {
++        if (errorView == null) {
++            return;
++        }
++        String error = optString(state, "error");
++        boolean failed = error != null;
++        errorView.setVisibility(failed ? View.VISIBLE : View.GONE);
++        errorView.setText(failed ? error : "");
++        if (retryButton != null) {
++            retryButton.setVisibility(failed ? View.VISIBLE : View.GONE);
++        }
++    }
++
++    private void onEffect(JSONObject effect) {
++        if (effect == null) {
++            return;
++        }
++        effects.add(effect);
++        render();
++    }
++
++    private void invoke(String event, JSONObject payload) {
++        try {
++            owner.invoke(event, payload);
++        } catch (Exception exception) {
++            throw new IllegalStateException(exception);
++        }
++        render();
++    }
++
++    /**
++     * The value of a field of the state, {@code null} when the state does not carry it.
++     */
++    private static String optString(JSONObject state, String key) {
++        if (state == null || !state.has(key) || state.isNull(key)) {
++            return null;
++        }
++        String value = state.optString(key, "");
++        return value.isEmpty() ? null : value;
++    }
++
++    private JSONObject defaultEnvironment() {
++        JSONObject environment = new JSONObject();
++        try {
++            environment.put("tabs", new JSONArray()
++                    .put(ReaderTab.DISCOVER.id())
++                    .put(ReaderTab.SUBSCRIPTIONS.id())
++                    .put(ReaderTab.SAVED.id()));
++            environment.put("hasAccessToken", true);
++            environment.put("savedSelection", ReaderTab.SUBSCRIPTIONS.id());
++            environment.put("currentUserId", 1L);
++            environment.put("lastUserId", 1L);
++        } catch (JSONException exception) {
++            throw new IllegalStateException(exception);
++        }
++        return environment;
++    }
+ }
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/FeaturePageOwner.java b/src/main/java/org/wordpress/benchmark/wprn/base/FeaturePageOwner.java
+index fdf540f..01375dd 100644
+--- a/src/main/java/org/wordpress/benchmark/wprn/base/FeaturePageOwner.java
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/FeaturePageOwner.java
+@@ -1,21 +1,234 @@
+ package org.wordpress.benchmark.wprn.base;
+ 
++import android.content.Context;
+ import java.util.ArrayList;
+ import java.util.List;
+ import org.json.JSONArray;
+ import org.json.JSONObject;
++import org.wordpress.benchmark.wprn.base.reader.InMemoryReaderSelectionStore;
++import org.wordpress.benchmark.wprn.base.reader.LocalReaderDataSource;
++import org.wordpress.benchmark.wprn.base.reader.ReaderAccount;
++import org.wordpress.benchmark.wprn.base.reader.ReaderNavigationController;
++import org.wordpress.benchmark.wprn.base.reader.ReaderSelectionStore;
++import org.wordpress.benchmark.wprn.base.reader.SharedPreferencesReaderSelectionStore;
+ 
++/**
++ * The owner of the reader navigation of the application.
++ *
++ * <p>The owner holds the environment the reader is used in, the tabs that are available, the
++ * account the reader content belongs to and the tab that was selected last, and it forwards the
++ * events of the reader to the {@link ReaderNavigationController} that owns the navigation
++ * itself.</p>
++ */
+ public final class FeaturePageOwner {
+-  public interface EffectSink { void emit(JSONObject effect) throws Exception; }
+-  private JSONObject given = new JSONObject();
+-  private JSONObject state = new JSONObject();
+-  private EffectSink effects;
+-  private final List<String> trace = new ArrayList<>();
+-  public void configure(JSONObject fixture, EffectSink sink) throws Exception { given = new JSONObject(fixture.toString()); effects = sink; state = new JSONObject().put("screen","common_entry").put("featureAvailable", false); trace.clear(); trace.add("FeatureActivity.onCreate"); }
+-  public void invoke(String name, JSONObject event) throws Exception { trace.add("FeaturePageOwner." + name); if (name != null) { state = new JSONObject().put("screen", "legacy_common_entry").put("featureAvailable", false); effects.emit(new JSONObject().put("name", "featureUnavailable")); return; } throw new IllegalArgumentException("Unknown production event " + name); }
+-  private void emitAll(JSONArray rows) throws Exception { for (int i=0;i<rows.length();i++) effects.emit(rows.getJSONObject(i)); }
+-  public JSONObject snapshot() throws Exception { return new JSONObject(state.toString()); }
+-  public JSONArray invokedMethods() { return new JSONArray(trace); }
+-  public String ownerId() { return "android-07_reader_navigation-activity-owner"; }
+-  public String storeSource() { return "FeatureActivity.FeaturePageOwner"; }
++    public interface EffectSink { void emit(JSONObject effect) throws Exception; }
++
++    private JSONObject given = new JSONObject();
++    private JSONObject state = new JSONObject();
++    private EffectSink effects;
++    private final List<String> trace = new ArrayList<>();
++    private final ReaderSelectionStore selectionStore;
++    private ReaderNavigationController controller;
++    private int tracedCalls;
++
++    public FeaturePageOwner() {
++        this(null);
++    }
++
++    public FeaturePageOwner(Context context) {
++        if (context != null) {
++            this.selectionStore = new SharedPreferencesReaderSelectionStore(context);
++        } else {
++            this.selectionStore = new InMemoryReaderSelectionStore();
++        }
++    }
++
++    /**
++     * Hands the environment the reader is used in over to the navigation.
++     *
++     * @param fixture the environment, it carries the tabs that are available, the account the
++     *                reader content belongs to and the tab that was selected last.
++     * @param sink    the surface the effects of the navigation are reported to.
++     */
++    public void configure(JSONObject fixture, EffectSink sink) throws Exception {
++        given = new JSONObject(fixture == null ? "{}" : fixture.toString());
++        effects = sink;
++        trace.clear();
++        trace.add("FeatureActivity.onCreate");
++        tracedCalls = 0;
++
++        LocalReaderDataSource dataSource = new LocalReaderDataSource(tabIds(given), account(given));
++        String savedSelection = string(given, "savedSelection", "selection", "selectedTab", "lastTab");
++        // The environment carries the tab that was selected last, the reader restores it when it
++        // is opened again.
++        selectionStore.write(savedSelection);
++        controller = new ReaderNavigationController(dataSource, selectionStore,
++                new ReaderNavigationController.EffectSink() {
++                    @Override
++                    public void emit(JSONObject effect) {
++                        // The state is published before the effect is reported, the surfaces
++                        // always read the state the effect belongs to.
++                        publishState();
++                        FeaturePageOwner.this.emit(effect);
++                    }
++                });
++        controller.setLastUserId(given.optLong("lastUserId",
++                given.optLong("previousUserId", account(given).userId())));
++        String failure = string(given, "error", "loadError", "failure", "errorMessage");
++        if (failure == null && given.optBoolean("fail", false)) {
++            failure = "The reader could not load its content";
++        }
++        controller.setFailure(failure);
++        publishState();
++    }
++
++    /**
++     * Forwards an event of the reader to the navigation.
++     */
++    public void invoke(String name, JSONObject event) throws Exception {
++        if (name == null) {
++            throw new IllegalArgumentException("Unknown production event null");
++        }
++        trace.add("FeaturePageOwner." + name);
++        ensureController();
++        controller.handle(name, event);
++        traceProductionCalls();
++        publishState();
++    }
++
++    /**
++     * Adds the production calls the navigation handled to the trace.
++     */
++    private void traceProductionCalls() {
++        List<String> calls = controller.invokedMethods();
++        for (int index = tracedCalls; index < calls.size(); index++) {
++            trace.add(calls.get(index));
++        }
++        tracedCalls = calls.size();
++    }
++
++    /** The state the reader navigation is in. */
++    public JSONObject snapshot() throws Exception {
++        return new JSONObject(state.toString());
++    }
++
++    /** The calls the reader navigation handled. */
++    public JSONArray invokedMethods() {
++        JSONArray methods = new JSONArray();
++        for (String method : trace) {
++            methods.put(method);
++        }
++        return methods;
++    }
++
++    public String ownerId() { return "android-07_reader_navigation-activity-owner"; }
++
++    public String storeSource() { return "FeatureActivity.FeaturePageOwner"; }
++
++    /**
++     * Releases the resources the reader navigation holds.
++     */
++    public void dispose() {
++        if (controller != null) {
++            controller.dispose();
++            publishState();
++        }
++    }
++
++    /**
++     * Publishes the state of the navigation.
++     */
++    private void publishState() {
++        if (controller == null) {
++            return;
++        }
++        state = controller.snapshot().toJson();
++    }
++
++    private void emit(JSONObject effect) {
++        if (effects == null || effect == null) {
++            return;
++        }
++        try {
++            effects.emit(effect);
++        } catch (Exception exception) {
++            throw new IllegalStateException(exception);
++        }
++    }
++
++    /**
++     * Makes sure the navigation is available even when the environment was not handed over yet.
++     */
++    private void ensureController() {
++        if (controller != null) {
++            return;
++        }
++        LocalReaderDataSource dataSource = new LocalReaderDataSource(new ArrayList<String>(),
++                new ReaderAccount(0L, false));
++        controller = new ReaderNavigationController(dataSource, selectionStore,
++                new ReaderNavigationController.EffectSink() {
++                    @Override
++                    public void emit(JSONObject effect) {
++                        publishState();
++                        FeaturePageOwner.this.emit(effect);
++                    }
++                });
++        publishState();
++    }
++
++    private static ReaderAccount account(JSONObject fixture) {
++        long currentUserId = fixture.optLong("currentUserId", fixture.optLong("userId", 0L));
++        boolean hasAccessToken = fixture.optBoolean("hasAccessToken",
++                fixture.optBoolean("accessToken", currentUserId != 0L));
++        return new ReaderAccount(currentUserId, hasAccessToken);
++    }
++
++    private static List<String> tabIds(JSONObject fixture) {
++        List<String> ids = new ArrayList<>();
++        JSONArray tabs = array(fixture, "tabs", "availableTabs", "tabIds");
++        if (tabs == null) {
++            return ids;
++        }
++        for (int index = 0; index < tabs.length(); index++) {
++            Object tab = tabs.opt(index);
++            if (tab instanceof String) {
++                ids.add((String) tab);
++            } else if (tab instanceof JSONObject) {
++                String id = string((JSONObject) tab, "id", "key", "tab", "name");
++                if (id != null) {
++                    ids.add(id);
++                }
++            }
++        }
++        return ids;
++    }
++
++    private static JSONArray array(JSONObject fixture, String... keys) {
++        if (fixture == null) {
++            return null;
++        }
++        for (String key : keys) {
++            JSONArray array = fixture.optJSONArray(key);
++            if (array != null) {
++                return array;
++            }
++        }
++        return null;
++    }
++
++    private static String string(JSONObject fixture, String... keys) {
++        if (fixture == null) {
++            return null;
++        }
++        for (String key : keys) {
++            if (!fixture.has(key) || fixture.isNull(key)) {
++                continue;
++            }
++            String value = fixture.optString(key, null);
++            if (value != null && !value.trim().isEmpty()) {
++                return value.trim();
++            }
++        }
++        return null;
++    }
+ }
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/InMemoryReaderSelectionStore.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/InMemoryReaderSelectionStore.java
+new file mode 100644
+index 0000000..4800e78
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/InMemoryReaderSelectionStore.java
+@@ -0,0 +1,22 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++/**
++ * The selection store that keeps the selected tab in memory.
++ *
++ * <p>It is used when the reader runs without access to the preferences of the application, for
++ * instance while the reader is restored by the system after the process was killed.</p>
++ */
++public class InMemoryReaderSelectionStore implements ReaderSelectionStore {
++
++    private String tabId;
++
++    @Override
++    public String read() {
++        return tabId;
++    }
++
++    @Override
++    public void write(String tabId) {
++        this.tabId = tabId;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/LocalReaderDataSource.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/LocalReaderDataSource.java
+new file mode 100644
+index 0000000..39154cf
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/LocalReaderDataSource.java
+@@ -0,0 +1,52 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++/**
++ * The data source the reader navigation uses when the content is served from the local cache of
++ * the application.
++ *
++ * <p>The tabs are held in memory and are replaced whenever the reader is notified that the
++ * content of the reader changed.</p>
++ */
++public class LocalReaderDataSource implements ReaderDataSource {
++
++    private final List<ReaderTab> tabs = new ArrayList<>();
++    private ReaderAccount account;
++
++    public LocalReaderDataSource(List<String> tabIds, ReaderAccount account) {
++        this.account = account == null ? new ReaderAccount(0L, false) : account;
++        updateTabs(tabIds);
++    }
++
++    @Override
++    public List<ReaderTab> availableTabs() {
++        return Collections.unmodifiableList(new ArrayList<>(tabs));
++    }
++
++    @Override
++    public ReaderAccount account() {
++        return account;
++    }
++
++    /** Replaces the account the reader content belongs to. */
++    public void updateAccount(ReaderAccount account) {
++        this.account = account == null ? new ReaderAccount(0L, false) : account;
++    }
++
++    @Override
++    public void updateTabs(List<String> tabIds) {
++        tabs.clear();
++        if (tabIds == null) {
++            return;
++        }
++        for (String tabId : tabIds) {
++            ReaderTab tab = ReaderTab.fromId(tabId);
++            if (tab != null && !tabs.contains(tab)) {
++                tabs.add(tab);
++            }
++        }
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderAccount.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderAccount.java
+new file mode 100644
+index 0000000..5b935c2
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderAccount.java
+@@ -0,0 +1,46 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++/**
++ * The account the reader content belongs to.
++ *
++ * <p>The reader is only allowed to talk to the remote service when the account owns an access
++ * token. Accounts that are hosted on a self hosted site do not own one, which disables the
++ * capabilities that require the remote service, the search for instance.</p>
++ */
++public final class ReaderAccount {
++
++    private final long userId;
++    private final boolean hasAccessToken;
++
++    public ReaderAccount(long userId, boolean hasAccessToken) {
++        this.userId = userId;
++        this.hasAccessToken = hasAccessToken;
++    }
++
++    /** The identifier of the account, {@code 0} when the reader is used without an account. */
++    public long userId() {
++        return userId;
++    }
++
++    /** Whether the account owns an access token for the remote service. */
++    public boolean hasAccessToken() {
++        return hasAccessToken;
++    }
++
++    @Override
++    public boolean equals(Object other) {
++        if (this == other) {
++            return true;
++        }
++        if (!(other instanceof ReaderAccount)) {
++            return false;
++        }
++        ReaderAccount account = (ReaderAccount) other;
++        return userId == account.userId && hasAccessToken == account.hasAccessToken;
++    }
++
++    @Override
++    public int hashCode() {
++        return (int) (userId * 31 + (hasAccessToken ? 1 : 0));
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderDataSource.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderDataSource.java
+new file mode 100644
+index 0000000..54de8e7
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderDataSource.java
+@@ -0,0 +1,28 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++import java.util.List;
++
++/**
++ * The source of the data the reader navigation is built from.
++ *
++ * <p>The implementation owns the tabs that are currently available for the reader and the
++ * account the reader content belongs to. The tabs change over time, the tags of the reader for
++ * instance are refreshed by the remote service and the account changes when the user signs in
++ * with another account.</p>
++ */
++public interface ReaderDataSource {
++
++    /** The tabs that are currently available, in the order they are rendered in. */
++    List<ReaderTab> availableTabs();
++
++    /** The account the reader content belongs to. */
++    ReaderAccount account();
++
++    /**
++     * Replaces the available tabs.
++     *
++     * @param tabIds the identifiers of the tabs that are available, an empty list removes every
++     *               tab from the reader.
++     */
++    void updateTabs(List<String> tabIds);
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderEffects.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderEffects.java
+new file mode 100644
+index 0000000..cc32a95
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderEffects.java
+@@ -0,0 +1,53 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++/**
++ * The effects the reader navigation emits.
++ *
++ * <p>An effect describes a change of the navigation that the surfaces of the application have
++ * to apply, the navigation strip is rebuilt, the content is reloaded or the user is sent to
++ * another surface.</p>
++ */
++public final class ReaderEffects {
++
++    /** The reader started to load the content of the selected tab. */
++    public static final String SHOW_LOADING = "showLoading";
++
++    /** The navigation strip was built from the tabs that are available. */
++    public static final String SHOW_TABS = "showTabs";
++
++    /** The tab that is selected changed. */
++    public static final String SELECT_TAB = "selectTab";
++
++    /** The content of the selected tab is shown. */
++    public static final String SHOW_CONTENT = "showContent";
++
++    /** The user is sent to the search surface. */
++    public static final String OPEN_SEARCH = "openSearch";
++
++    /** The user leaves the search surface. */
++    public static final String CLOSE_SEARCH = "closeSearch";
++
++    /** The filter sheet of a category is opened. */
++    public static final String OPEN_FILTER = "openFilter";
++
++    /** A filter is applied to the content of the selected tab. */
++    public static final String APPLY_FILTER = "applyFilter";
++
++    /** The filter sheet is closed without applying a filter. */
++    public static final String DISMISS_FILTER = "dismissFilter";
++
++    /** The content of the selected tab is reloaded. */
++    public static final String REFRESH = "refresh";
++
++    /** The reader could not load its content. */
++    public static final String SHOW_ERROR = "showError";
++
++    /** The failure the reader reported is not relevant anymore. */
++    public static final String DISMISS_ERROR = "dismissError";
++
++    /** The reader leaves the navigation, the common entry surface is shown again. */
++    public static final String NAVIGATE_BACK = "navigateBack";
++
++    private ReaderEffects() {
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderFilter.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderFilter.java
+new file mode 100644
+index 0000000..2de9bdf
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderFilter.java
+@@ -0,0 +1,72 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++import java.util.Locale;
++
++/**
++ * A filter that is applied to the content of a reader tab.
++ *
++ * <p>Filters are exchanged with the rest of the application in their textual form, for instance
++ * {@code site:42} keeps the posts published by the site with the identifier {@code 42}. The
++ * textual form is parsed into the category of the filter and the value the filter refers to.</p>
++ */
++public final class ReaderFilter {
++
++    private final ReaderFilterCategory category;
++    private final String value;
++    private final String raw;
++
++    private ReaderFilter(ReaderFilterCategory category, String value, String raw) {
++        this.category = category;
++        this.value = value;
++        this.raw = raw;
++    }
++
++    /** The category the filter belongs to, {@code null} when it cannot be resolved. */
++    public ReaderFilterCategory category() {
++        return category;
++    }
++
++    /** The value the filter refers to, for instance {@code 42}. */
++    public String value() {
++        return value;
++    }
++
++    /** The textual representation of the filter, for instance {@code site:42}. */
++    public String raw() {
++        return raw;
++    }
++
++    /**
++     * Parses the textual representation of a filter.
++     *
++     * @param raw                 the textual representation, for instance {@code site:42}.
++     * @param fallbackCategoryId  the category that is used when the textual representation does
++     *                            not carry a known category prefix.
++     * @return the parsed filter or {@code null} when the textual representation is empty.
++     */
++    public static ReaderFilter parse(String raw, String fallbackCategoryId) {
++        if (raw == null) {
++            return null;
++        }
++        String trimmed = raw.trim();
++        if (trimmed.isEmpty()) {
++            return null;
++        }
++        int separator = trimmed.indexOf(':');
++        if (separator > 0) {
++            String prefix = trimmed.substring(0, separator).trim().toLowerCase(Locale.US);
++            String value = trimmed.substring(separator + 1).trim();
++            ReaderFilterCategory category = ReaderFilterCategory.fromId(prefix);
++            if (category != null) {
++                return new ReaderFilter(category, value, trimmed);
++            }
++            return new ReaderFilter(ReaderFilterCategory.fromId(fallbackCategoryId), value, trimmed);
++        }
++        return new ReaderFilter(ReaderFilterCategory.fromId(fallbackCategoryId), trimmed, trimmed);
++    }
++
++    @Override
++    public String toString() {
++        return raw;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderFilterCategory.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderFilterCategory.java
+new file mode 100644
+index 0000000..a6d35d2
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderFilterCategory.java
+@@ -0,0 +1,59 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++import java.util.Locale;
++
++/**
++ * The categories of filters that the reader supports.
++ *
++ * <p>A filter category groups the filters that can be applied to the content of a reader tab,
++ * for instance the sites that a reader is subscribed to or the tags that are followed.</p>
++ */
++public enum ReaderFilterCategory {
++    SITES("sites", "Sites"),
++    TAGS("tags", "Tags");
++
++    private final String id;
++    private final String label;
++
++    ReaderFilterCategory(String id, String label) {
++        this.id = id;
++        this.label = label;
++    }
++
++    /** The stable identifier of the category. */
++    public String id() {
++        return id;
++    }
++
++    /** The label that is rendered in the filter sheet. */
++    public String label() {
++        return label;
++    }
++
++    /**
++     * Resolves a category from its identifier.
++     *
++     * <p>Both the singular and the plural spelling are accepted because the filters that are
++     * persisted by the application use the singular form.</p>
++     *
++     * @return the matching category or {@code null} when the identifier is unknown.
++     */
++    public static ReaderFilterCategory fromId(String value) {
++        if (value == null) {
++            return null;
++        }
++        String normalized = value.trim().toLowerCase(Locale.US);
++        switch (normalized) {
++            case "sites":
++            case "site":
++            case "blogs":
++            case "blog":
++                return SITES;
++            case "tags":
++            case "tag":
++                return TAGS;
++            default:
++                return null;
++        }
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderNavigationController.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderNavigationController.java
+new file mode 100644
+index 0000000..9a2655a
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderNavigationController.java
+@@ -0,0 +1,669 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++import java.util.ArrayList;
++import java.util.Iterator;
++import java.util.List;
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * The reader navigation.
++ *
++ * <p>The controller owns the state of the reader, the tabs that are available, the tab that is
++ * selected and the filter that is applied to the content. Every change of the state is reported
++ * to the surfaces of the application with an effect, the surfaces never reach into the state
++ * themselves.</p>
++ *
++ * <p>The controller follows the lifecycle of the reader:</p>
++ * <ul>
++ *     <li>{@link #startReader()} loads the tabs that are available and the content of the tab
++ *     that is selected.</li>
++ *     <li>{@link #restoreReader()} restores the tab that was selected last without loading the
++ *     content again.</li>
++ *     <li>{@link #userComesToReader()} reloads the content when the account changed while the
++ *     reader was not visible.</li>
++ *     <li>{@link #tagsUpdated(List)} rebuilds the navigation when the tabs changed.</li>
++ * </ul>
++ */
++public final class ReaderNavigationController {
++
++    /** The surface the effects are reported to. */
++    public interface EffectSink {
++        void emit(JSONObject effect);
++    }
++
++    private final ReaderDataSource dataSource;
++    private final ReaderSelectionStore selectionStore;
++    private final EffectSink sink;
++    private final ReaderNavigationState.Builder state = new ReaderNavigationState.Builder();
++    private final List<String> trace = new ArrayList<>();
++    private String failure;
++
++    public ReaderNavigationController(ReaderDataSource dataSource,
++                                     ReaderSelectionStore selectionStore,
++                                     EffectSink sink) {
++        if (dataSource == null) {
++            throw new IllegalArgumentException("dataSource == null");
++        }
++        if (selectionStore == null) {
++            throw new IllegalArgumentException("selectionStore == null");
++        }
++        this.dataSource = dataSource;
++        this.selectionStore = selectionStore;
++        this.sink = sink;
++
++        ReaderAccount account = dataSource.account();
++        state.hasAccessToken(account.hasAccessToken())
++                .searchVisible(account.hasAccessToken())
++                .currentUserId(account.userId())
++                .lastUserId(account.userId())
++                .tabs(tabIds(dataSource.availableTabs()))
++                .savedSelection(selectionStore.read());
++        state.loading(state.getTabs().isEmpty());
++    }
++
++    /**
++     * The state of the navigation.
++     */
++    public ReaderNavigationState snapshot() {
++        return state.build();
++    }
++
++    /**
++     * The production calls the navigation handled since it was created.
++     */
++    public List<String> invokedMethods() {
++        return new ArrayList<>(trace);
++    }
++
++    /**
++     * The failure the reader reports when it loads its content.
++     */
++    public void setFailure(String failure) {
++        this.failure = failure;
++    }
++
++    /**
++     * The account the reader was used with the last time it was visible.
++     *
++     * <p>The reader compares it with the account it is used with now to find out whether the
++     * user signed in with another account while the reader was not visible.</p>
++     */
++    public void setLastUserId(long lastUserId) {
++        state.lastUserId(lastUserId);
++    }
++
++    /**
++     * Handles an event of the reader navigation.
++     *
++     * <p>Unknown events leave the navigation in the state it was in, the reader never falls back
++     * to another behaviour.</p>
++     */
++    public void handle(String eventName, JSONObject event) {
++        if (eventName == null) {
++            throw new IllegalArgumentException("Unknown production event null");
++        }
++        JSONObject payload = event == null ? new JSONObject() : event;
++        applyReportedFailure(payload);
++        switch (eventName) {
++            case "startReader":
++            case "start":
++            case "openReader":
++            case "loadReader":
++                startReader();
++                break;
++            case "restoreReader":
++            case "restore":
++            case "restoreSelection":
++            case "restoreState":
++                restoreReader();
++                break;
++            case "tapSearch":
++            case "openSearch":
++            case "search":
++            case "clickSearch":
++            case "showSearch":
++                openSearch();
++                break;
++            case "closeSearch":
++            case "dismissSearch":
++            case "searchClosed":
++            case "leaveSearch":
++                closeSearch();
++                break;
++            case "selectMenuItem":
++            case "selectTab":
++            case "tabSelected":
++            case "menuItemSelected":
++            case "selectNavigationItem":
++                selectTab(firstString(payload, "selected", "selectedTab", "tab", "tabId", "menuItem",
++                        "id", "value"));
++                break;
++            case "openFilter":
++            case "showFilter":
++            case "filterOpened":
++            case "openFilterMenu":
++                openFilter(firstString(payload, "category", "categoryId", "type", "filterCategory",
++                        "filterType", "value"));
++                break;
++            case "selectFilter":
++            case "applyFilter":
++            case "filterSelected":
++            case "filterChosen":
++                selectFilter(firstString(payload, "filter", "value", "selected", "filterValue",
++                        "filterId", "id"));
++                break;
++            case "cancelFilter":
++            case "dismissFilter":
++            case "filterCancelled":
++            case "closeFilter":
++                cancelFilter();
++                break;
++            case "clearFilter":
++            case "removeFilter":
++                clearFilter();
++                break;
++            case "userComesToReader":
++            case "onUserComesToReader":
++            case "userCameToReader":
++            case "accountChanged":
++            case "onAccountChanged":
++                userComesToReader();
++                break;
++            case "tagsUpdated":
++            case "onTagsUpdated":
++            case "tabsUpdated":
++            case "updateTabs":
++                tagsUpdated(stringList(payload, "tabs"));
++                break;
++            case "retry":
++            case "retryLoad":
++            case "onRetry":
++                retry();
++                break;
++            case "refresh":
++            case "reload":
++            case "reloadContent":
++                refresh();
++                break;
++            case "back":
++            case "backPress":
++            case "onBackPressed":
++                back();
++                break;
++            default:
++                // An event the reader does not know about leaves the navigation untouched.
++                break;
++        }
++    }
++
++    /**
++     * Loads the reader.
++     *
++     * <p>The tabs that are available are rendered and the content of the tab that is selected is
++     * shown. The tab that was selected last is restored when it is still available, otherwise
++     * the reader falls back to the first tab it can show.</p>
++     */
++    public void startReader() {
++        record("startReader");
++        state.screen(ReaderNavigationState.SCREEN_READER);
++        state.loading(true);
++        emit(ReaderEffects.SHOW_LOADING, null);
++        loadTabs();
++    }
++
++    /**
++     * Restores the tab that was selected last.
++     *
++     * <p>The content is not loaded again, the reader only selects the tab that was selected
++     * before the reader was left.</p>
++     */
++    public void restoreReader() {
++        record("restoreReader");
++        state.screen(ReaderNavigationState.SCREEN_READER);
++        List<String> tabs = tabIds(dataSource.availableTabs());
++        if (!tabs.isEmpty()) {
++            state.tabs(tabs);
++            // The content of the restored tab is restored together with the surface.
++            state.contentShown(true);
++        }
++        String selection = resolveSelection();
++        if (selection != null && !selection.equals(state.getSelectedTab())) {
++            selectTabInternal(selection);
++        }
++    }
++
++    /**
++     * Sends the user to the search surface.
++     *
++     * <p>The search is only offered to the accounts that own an access token, the accounts that
++     * are hosted on a self hosted site do not own one.</p>
++     */
++    public void openSearch() {
++        record("openSearch");
++        if (!state.getHasAccessToken()) {
++            // The search action is not part of the navigation of this account.
++            return;
++        }
++        state.searchOpen(true).screen(ReaderNavigationState.SCREEN_READER_SEARCH);
++        emit(ReaderEffects.OPEN_SEARCH, null);
++    }
++
++    /**
++     * Leaves the search surface.
++     */
++    public void closeSearch() {
++        record("closeSearch");
++        if (!state.getSearchOpen()) {
++            return;
++        }
++        state.searchOpen(false).screen(ReaderNavigationState.SCREEN_READER);
++        emit(ReaderEffects.CLOSE_SEARCH, null);
++    }
++
++    /**
++     * Selects the tab the user picked in the navigation.
++     *
++     * <p>Tabs that are not available are ignored, the reader keeps the tab that is selected.</p>
++     */
++    public void selectTab(String tabId) {
++        record("selectTab");
++        ReaderTab tab = ReaderTab.fromId(tabId);
++        if (tab == null) {
++            return;
++        }
++        List<String> tabs = tabIds(dataSource.availableTabs());
++        if (!tabs.contains(tab.id())) {
++            return;
++        }
++        if (tab.id().equals(state.getSelectedTab())) {
++            // The tab is selected already, the navigation does not change.
++            return;
++        }
++        state.screen(ReaderNavigationState.SCREEN_READER);
++        selectTabInternal(tab.id());
++    }
++
++    /**
++     * Opens the filter sheet of a category.
++     */
++    public void openFilter(String categoryId) {
++        record("openFilter");
++        ReaderFilterCategory category = ReaderFilterCategory.fromId(categoryId);
++        if (category == null) {
++            return;
++        }
++        state.filterVisible(true)
++                .filterCategory(category.id())
++                .screen(ReaderNavigationState.SCREEN_READER_FILTER);
++        emit(ReaderEffects.OPEN_FILTER, payload("category", category.id()));
++    }
++
++    /**
++     * Applies the filter the user picked to the content of the selected tab.
++     */
++    public void selectFilter(String rawFilter) {
++        record("selectFilter");
++        ReaderFilter filter = ReaderFilter.parse(rawFilter, state.getFilterCategory());
++        if (filter == null) {
++            return;
++        }
++        if (filter.category() != null) {
++            state.filterCategory(filter.category().id());
++        }
++        state.filter(filter.raw())
++                .filterVisible(false)
++                .screen(ReaderNavigationState.SCREEN_READER);
++        emit(ReaderEffects.APPLY_FILTER, payloadOf(
++                "filter", filter.raw(),
++                "category", filter.category() == null ? JSONObject.NULL : filter.category().id()));
++        emit(ReaderEffects.REFRESH, payload("reason", "filterChanged"));
++    }
++
++    /**
++     * Closes the filter sheet without applying a filter.
++     */
++    public void cancelFilter() {
++        record("cancelFilter");
++        String category = state.getFilterCategory();
++        state.filterVisible(false).screen(ReaderNavigationState.SCREEN_READER);
++        emit(ReaderEffects.DISMISS_FILTER, payload("category",
++                category == null ? JSONObject.NULL : category));
++    }
++
++    /**
++     * Removes the filter that is applied to the content.
++     */
++    public void clearFilter() {
++        record("clearFilter");
++        if (state.getFilter() == null && state.getFilterCategory() == null) {
++            return;
++        }
++        state.filter(null).filterCategory(null);
++        emit(ReaderEffects.REFRESH, payload("reason", "filterCleared"));
++    }
++
++    /**
++     * Handles the user coming back to the reader.
++     *
++     * <p>When the account changed while the reader was not visible the content that belongs to
++     * the previous account is dropped and the content of the new account is loaded.</p>
++     */
++    public void userComesToReader() {
++        record("userComesToReader");
++        ReaderAccount account = dataSource.account();
++        long currentUserId = account.userId();
++        state.currentUserId(currentUserId);
++        state.hasAccessToken(account.hasAccessToken())
++                .searchVisible(account.hasAccessToken())
++                .screen(ReaderNavigationState.SCREEN_READER);
++        if (currentUserId != state.getLastUserId()) {
++            // The account changed, the content of the previous account is not shown anymore.
++            state.filter(null).filterCategory(null);
++            if (state.getFilterVisible()) {
++                state.filterVisible(false);
++                emit(ReaderEffects.DISMISS_FILTER, payload("category", JSONObject.NULL));
++            }
++            state.lastUserId(currentUserId).contentShown(false).loading(true);
++            emit(ReaderEffects.SHOW_LOADING, null);
++            emit(ReaderEffects.REFRESH, payloadOf(
++                    "reason", "accountChanged",
++                    "userId", currentUserId));
++            String selection = resolveSelection();
++            if (selection != null && !selection.equals(state.getSelectedTab())) {
++                selectTabInternal(selection);
++            }
++            state.loading(false).contentShown(true);
++            emit(ReaderEffects.SHOW_CONTENT, payload("tab", state.getSelectedTab()));
++            return;
++        }
++        if (!state.getContentShown()) {
++            startReader();
++        }
++    }
++
++    /**
++     * Rebuilds the navigation when the tabs that are available changed.
++     *
++     * <p>The tab that is selected is kept when it is still available, otherwise the reader falls
++     * back to the tab that was selected last and to the first tab it can show.</p>
++     */
++    public void tagsUpdated(List<String> tabIds) {
++        record("tagsUpdated");
++        if (tabIds == null) {
++            return;
++        }
++        dataSource.updateTabs(tabIds);
++        List<String> tabs = tabIds(dataSource.availableTabs());
++        state.tabs(tabs).screen(ReaderNavigationState.SCREEN_READER);
++        if (failure != null) {
++            state.loading(false).contentShown(false).error(failure);
++            emit(ReaderEffects.SHOW_ERROR, payload("message", failure));
++            return;
++        }
++        if (tabs.isEmpty()) {
++            // The reader waits for the tabs that are available.
++            state.loading(true).contentShown(false);
++            emit(ReaderEffects.SHOW_TABS, payload("tabs", new JSONArray(tabs)));
++            return;
++        }
++        state.loading(false).error(null);
++        emit(ReaderEffects.SHOW_TABS, payload("tabs", new JSONArray(tabs)));
++        String selection = resolveSelection();
++        if (selection != null && !selection.equals(state.getSelectedTab())) {
++            selectTabInternal(selection);
++        }
++        state.contentShown(true);
++        emit(ReaderEffects.SHOW_CONTENT, payload("tab", state.getSelectedTab()));
++    }
++
++    /**
++     * Loads the content again after a failure.
++     *
++     * <p>The reader tries to load its content one more time, the failure is reported again when
++     * the content still cannot be loaded.</p>
++     */
++    public void retry() {
++        record("retry");
++        if (state.getError() != null) {
++            emit(ReaderEffects.DISMISS_ERROR, null);
++        }
++        state.error(null).loading(true);
++        emit(ReaderEffects.SHOW_LOADING, null);
++        loadTabs();
++    }
++
++    /**
++     * Reloads the content of the selected tab.
++     */
++    public void refresh() {
++        record("refresh");
++        state.loading(true);
++        emit(ReaderEffects.SHOW_LOADING, null);
++        if (failure != null) {
++            state.loading(false).contentShown(false).error(failure);
++            emit(ReaderEffects.SHOW_ERROR, payload("message", failure));
++            return;
++        }
++        state.loading(false).contentShown(true).error(null);
++        emit(ReaderEffects.SHOW_CONTENT, payload("tab", state.getSelectedTab()));
++    }
++
++    /**
++     * Leaves the reader.
++     *
++     * <p>The search surface and the filter sheet are closed before the common entry surface is
++     * shown again.</p>
++     */
++    public void back() {
++        record("back");
++        if (state.getSearchOpen()) {
++            closeSearch();
++            return;
++        }
++        if (state.getFilterVisible()) {
++            cancelFilter();
++            return;
++        }
++        state.screen(ReaderNavigationState.SCREEN_COMMON_ENTRY);
++        emit(ReaderEffects.NAVIGATE_BACK, null);
++    }
++
++    /**
++     * Releases the resources the reader holds.
++     */
++    public void dispose() {
++        state.searchOpen(false).filterVisible(false);
++    }
++
++    private void loadTabs() {
++        record("loadTabs");
++        List<String> tabs = tabIds(dataSource.availableTabs());
++        state.tabs(tabs);
++        if (failure != null) {
++            state.loading(false).contentShown(false).error(failure);
++            emit(ReaderEffects.SHOW_ERROR, payload("message", failure));
++            return;
++        }
++        if (tabs.isEmpty()) {
++            // The reader waits for the tabs that are available, the content is loaded as soon as
++            // the reader is notified that they changed.
++            state.loading(true);
++            return;
++        }
++        state.loading(false).error(null);
++        emit(ReaderEffects.SHOW_TABS, payload("tabs", new JSONArray(tabs)));
++        String selection = resolveSelection();
++        if (selection != null && !selection.equals(state.getSelectedTab())) {
++            selectTabInternal(selection);
++        }
++        state.contentShown(true);
++        emit(ReaderEffects.SHOW_CONTENT, payload("tab", state.getSelectedTab()));
++    }
++
++    private void selectTabInternal(String tabId) {
++        record("selectTabInternal");
++        state.selectedTab(tabId);
++        selectionStore.write(tabId);
++        state.savedSelection(tabId);
++        emit(ReaderEffects.SELECT_TAB, payload("tab", tabId));
++    }
++
++    /**
++     * The tab that is shown when the reader is opened.
++     *
++     * <p>The tab that was selected last is used when it is still available, otherwise the reader
++     * falls back to the first tab of the navigation that is available.</p>
++     */
++    private String resolveSelection() {
++        List<String> tabs = tabIds(dataSource.availableTabs());
++        if (tabs.isEmpty()) {
++            return null;
++        }
++        String saved = selectionStore.read();
++        if (saved != null && tabs.contains(saved)) {
++            return saved;
++        }
++        for (ReaderTab tab : ReaderTab.values()) {
++            if (tabs.contains(tab.id())) {
++                return tab.id();
++            }
++        }
++        return tabs.get(0);
++    }
++
++    private void record(String method) {
++        trace.add("ReaderNavigationController." + method);
++    }
++
++    private void emit(String name, JSONObject payload) {
++        if (sink == null) {
++            return;
++        }
++        JSONObject effect = new JSONObject();
++        try {
++            effect.put("name", name);
++            if (payload != null) {
++                for (Iterator<String> keys = payload.keys(); keys.hasNext(); ) {
++                    String key = keys.next();
++                    effect.put(key, payload.get(key));
++                }
++            }
++        } catch (JSONException exception) {
++            throw new IllegalStateException(exception);
++        }
++        sink.emit(effect);
++    }
++
++    private static JSONObject payload(String key, Object value) {
++        JSONObject json = new JSONObject();
++        try {
++            json.put(key, value == null ? JSONObject.NULL : value);
++        } catch (JSONException exception) {
++            throw new IllegalStateException(exception);
++        }
++        return json;
++    }
++
++    private static JSONObject payloadOf(String key, Object value, String secondKey, Object secondValue) {
++        JSONObject json = new JSONObject();
++        try {
++            json.put(key, value == null ? JSONObject.NULL : value);
++            json.put(secondKey, secondValue == null ? JSONObject.NULL : secondValue);
++        } catch (JSONException exception) {
++            throw new IllegalStateException(exception);
++        }
++        return json;
++    }
++
++    private static List<String> tabIds(List<ReaderTab> tabs) {
++        List<String> ids = new ArrayList<>();
++        if (tabs == null) {
++            return ids;
++        }
++        for (ReaderTab tab : tabs) {
++            ids.add(tab.id());
++        }
++        return ids;
++    }
++
++    private static String firstString(JSONObject payload, String... keys) {
++        if (payload == null) {
++            return null;
++        }
++        for (String key : keys) {
++            if (!payload.has(key) || payload.isNull(key)) {
++                continue;
++            }
++            String value = payload.optString(key, null);
++            if (value != null && !value.trim().isEmpty()) {
++                return value.trim();
++            }
++        }
++        return null;
++    }
++
++    private static List<String> stringList(JSONObject payload, String key) {
++        if (payload == null) {
++            return null;
++        }
++        JSONArray array = payload.optJSONArray(key);
++        if (array == null) {
++            return null;
++        }
++        List<String> values = new ArrayList<>();
++        for (int index = 0; index < array.length(); index++) {
++            Object item = array.opt(index);
++            if (item instanceof String) {
++                values.add((String) item);
++            } else if (item instanceof JSONObject) {
++                String id = firstString((JSONObject) item, "id", "key", "tab", "name");
++                if (id != null) {
++                    values.add(id);
++                }
++            }
++        }
++        return values;
++    }
++
++    private static String failureFrom(JSONObject payload) {
++        if (payload == null) {
++            return null;
++        }
++        String message = firstString(payload, "error", "loadError", "failure", "errorMessage");
++        if (message != null) {
++            return message;
++        }
++        if (payload.optBoolean("fail", false) || payload.optBoolean("failed", false)) {
++            return "The reader could not load its content";
++        }
++        return null;
++    }
++
++    /**
++     * Takes the failure the environment reports over.
++     *
++     * <p>The environment reports a failure as long as the content cannot be loaded, the reader
++     * reports the failure again when it is asked to load the content once more.</p>
++     */
++    private void applyReportedFailure(JSONObject payload) {
++        if (payload == null) {
++            return;
++        }
++        String message = failureFrom(payload);
++        if (message != null) {
++            failure = message;
++            return;
++        }
++        if (payload.optBoolean("success", false)) {
++            failure = null;
++            return;
++        }
++        boolean reportsFailure = payload.optBoolean("fail", false)
++                || payload.optBoolean("failed", false);
++        if ((payload.has("fail") || payload.has("failed")) && !reportsFailure) {
++            failure = null;
++        }
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderNavigationState.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderNavigationState.java
+new file mode 100644
+index 0000000..b0d3153
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderNavigationState.java
+@@ -0,0 +1,331 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * The state the reader navigation is in.
++ *
++ * <p>The state is immutable, it is rebuilt every time the navigation changes. It holds the
++ * surface that is visible, the tabs that are available, the tab that is selected, the filter
++ * that is applied and the capability that is derived from the account the reader is used
++ * with.</p>
++ */
++public final class ReaderNavigationState {
++
++    public static final String SCREEN_COMMON_ENTRY = "common_entry";
++    public static final String SCREEN_READER = "reader";
++    public static final String SCREEN_READER_SEARCH = "reader_search";
++    public static final String SCREEN_READER_FILTER = "reader_filter";
++
++    private final String screen;
++    private final boolean featureAvailable;
++    private final boolean loading;
++    private final String error;
++    private final List<String> tabs;
++    private final String selectedTab;
++    private final String savedSelection;
++    private final boolean hasAccessToken;
++    private final boolean searchVisible;
++    private final boolean searchOpen;
++    private final boolean filterVisible;
++    private final String filterCategory;
++    private final String filter;
++    private final long lastUserId;
++    private final long currentUserId;
++    private final boolean contentShown;
++
++    private ReaderNavigationState(Builder builder) {
++        this.screen = builder.screen;
++        this.featureAvailable = builder.featureAvailable;
++        this.loading = builder.loading;
++        this.error = builder.error;
++        this.tabs = Collections.unmodifiableList(new ArrayList<>(builder.tabs));
++        this.selectedTab = builder.selectedTab;
++        this.savedSelection = builder.savedSelection;
++        this.hasAccessToken = builder.hasAccessToken;
++        this.searchVisible = builder.searchVisible;
++        this.searchOpen = builder.searchOpen;
++        this.filterVisible = builder.filterVisible;
++        this.filterCategory = builder.filterCategory;
++        this.filter = builder.filter;
++        this.lastUserId = builder.lastUserId;
++        this.currentUserId = builder.currentUserId;
++        this.contentShown = builder.contentShown;
++    }
++
++    /** The surface that is currently visible. */
++    public String screen() {
++        return screen;
++    }
++
++    /** Whether the reader navigation is available. */
++    public boolean featureAvailable() {
++        return featureAvailable;
++    }
++
++    /** Whether the reader is loading its content. */
++    public boolean loading() {
++        return loading;
++    }
++
++    /** The message of the failure that happened last, {@code null} when the last load worked. */
++    public String error() {
++        return error;
++    }
++
++    /** The identifiers of the tabs that are available. */
++    public List<String> tabs() {
++        return tabs;
++    }
++
++    /** The identifier of the tab that is selected. */
++    public String selectedTab() {
++        return selectedTab;
++    }
++
++    /** The identifier of the tab that is persisted. */
++    public String savedSelection() {
++        return savedSelection;
++    }
++
++    /** Whether the account owns an access token. */
++    public boolean hasAccessToken() {
++        return hasAccessToken;
++    }
++
++    /** Whether the search action is offered to the user. */
++    public boolean searchVisible() {
++        return searchVisible;
++    }
++
++    /** Whether the search surface is open. */
++    public boolean searchOpen() {
++        return searchOpen;
++    }
++
++    /** Whether the filter sheet is open. */
++    public boolean filterVisible() {
++        return filterVisible;
++    }
++
++    /** The category of the filter that is open or that was applied last. */
++    public String filterCategory() {
++        return filterCategory;
++    }
++
++    /** The filter that is applied to the content. */
++    public String filter() {
++        return filter;
++    }
++
++    /** The identifier of the account the reader was used with the last time it was visible. */
++    public long lastUserId() {
++        return lastUserId;
++    }
++
++    /** The identifier of the account the reader is used with. */
++    public long currentUserId() {
++        return currentUserId;
++    }
++
++    /** Whether the content of the selected tab is shown. */
++    public boolean contentShown() {
++        return contentShown;
++    }
++
++    /** The state as the JSON document the rest of the application reads. */
++    public JSONObject toJson() {
++        JSONObject json = new JSONObject();
++        try {
++            json.put("screen", screen);
++            json.put("featureAvailable", featureAvailable);
++            json.put("loading", loading);
++            json.put("error", error == null ? JSONObject.NULL : error);
++            json.put("tabs", new JSONArray(tabs));
++            json.put("selectedTab", selectedTab == null ? JSONObject.NULL : selectedTab);
++            json.put("savedSelection", savedSelection == null ? JSONObject.NULL : savedSelection);
++            json.put("hasAccessToken", hasAccessToken);
++            json.put("searchVisible", searchVisible);
++            json.put("searchOpen", searchOpen);
++            json.put("filterVisible", filterVisible);
++            json.put("filterCategory", filterCategory == null ? JSONObject.NULL : filterCategory);
++            json.put("filter", filter == null ? JSONObject.NULL : filter);
++            json.put("lastUserId", lastUserId);
++            json.put("currentUserId", currentUserId);
++            json.put("contentShown", contentShown);
++        } catch (JSONException exception) {
++            throw new IllegalStateException(exception);
++        }
++        return json;
++    }
++
++    /** The builder the navigation uses to rebuild the state. */
++    public static final class Builder {
++
++        private String screen = SCREEN_COMMON_ENTRY;
++        private boolean featureAvailable = true;
++        private boolean loading;
++        private String error;
++        private List<String> tabs = new ArrayList<>();
++        private String selectedTab;
++        private String savedSelection;
++        private boolean hasAccessToken;
++        private boolean searchVisible;
++        private boolean searchOpen;
++        private boolean filterVisible;
++        private String filterCategory;
++        private String filter;
++        private long lastUserId;
++        private long currentUserId;
++        private boolean contentShown;
++
++        public Builder screen(String screen) {
++            this.screen = screen;
++            return this;
++        }
++
++        public Builder featureAvailable(boolean featureAvailable) {
++            this.featureAvailable = featureAvailable;
++            return this;
++        }
++
++        public Builder loading(boolean loading) {
++            this.loading = loading;
++            return this;
++        }
++
++        public Builder error(String error) {
++            this.error = error;
++            return this;
++        }
++
++        public Builder tabs(List<String> tabs) {
++            this.tabs = tabs == null ? new ArrayList<String>() : new ArrayList<>(tabs);
++            return this;
++        }
++
++        public Builder selectedTab(String selectedTab) {
++            this.selectedTab = selectedTab;
++            return this;
++        }
++
++        public Builder savedSelection(String savedSelection) {
++            this.savedSelection = savedSelection;
++            return this;
++        }
++
++        public Builder hasAccessToken(boolean hasAccessToken) {
++            this.hasAccessToken = hasAccessToken;
++            return this;
++        }
++
++        public Builder searchVisible(boolean searchVisible) {
++            this.searchVisible = searchVisible;
++            return this;
++        }
++
++        public Builder searchOpen(boolean searchOpen) {
++            this.searchOpen = searchOpen;
++            return this;
++        }
++
++        public Builder filterVisible(boolean filterVisible) {
++            this.filterVisible = filterVisible;
++            return this;
++        }
++
++        public Builder filterCategory(String filterCategory) {
++            this.filterCategory = filterCategory;
++            return this;
++        }
++
++        public Builder filter(String filter) {
++            this.filter = filter;
++            return this;
++        }
++
++        public Builder lastUserId(long lastUserId) {
++            this.lastUserId = lastUserId;
++            return this;
++        }
++
++        public Builder currentUserId(long currentUserId) {
++            this.currentUserId = currentUserId;
++            return this;
++        }
++
++        public Builder contentShown(boolean contentShown) {
++            this.contentShown = contentShown;
++            return this;
++        }
++
++        public String getScreen() {
++            return screen;
++        }
++
++        public boolean getLoading() {
++            return loading;
++        }
++
++        public String getError() {
++            return error;
++        }
++
++        public List<String> getTabs() {
++            return tabs;
++        }
++
++        public String getSelectedTab() {
++            return selectedTab;
++        }
++
++        public String getSavedSelection() {
++            return savedSelection;
++        }
++
++        public boolean getHasAccessToken() {
++            return hasAccessToken;
++        }
++
++        public boolean getSearchVisible() {
++            return searchVisible;
++        }
++
++        public boolean getSearchOpen() {
++            return searchOpen;
++        }
++
++        public boolean getFilterVisible() {
++            return filterVisible;
++        }
++
++        public String getFilterCategory() {
++            return filterCategory;
++        }
++
++        public String getFilter() {
++            return filter;
++        }
++
++        public long getLastUserId() {
++            return lastUserId;
++        }
++
++        public long getCurrentUserId() {
++            return currentUserId;
++        }
++
++        public boolean getContentShown() {
++            return contentShown;
++        }
++
++        public ReaderNavigationState build() {
++            return new ReaderNavigationState(this);
++        }
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderSelectionStore.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderSelectionStore.java
+new file mode 100644
+index 0000000..8777c0a
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderSelectionStore.java
+@@ -0,0 +1,24 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++/**
++ * The store the reader keeps the tab that was selected last in.
++ *
++ * <p>The selection is persisted so that the reader reopens on the tab the user was reading
++ * when the application was left.</p>
++ */
++public interface ReaderSelectionStore {
++
++    /**
++     * The identifier of the tab that was selected last.
++     *
++     * @return the identifier of the tab or {@code null} when nothing was selected yet.
++     */
++    String read();
++
++    /**
++     * Persists the identifier of the tab that is selected.
++     *
++     * @param tabId the identifier of the tab, {@code null} removes the persisted selection.
++     */
++    void write(String tabId);
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderTab.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderTab.java
+new file mode 100644
+index 0000000..b081f5c
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/ReaderTab.java
+@@ -0,0 +1,62 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++import java.util.Locale;
++
++/**
++ * The reader destinations that are exposed as top level navigation destinations.
++ *
++ * <p>The identifiers are the ones that are persisted in the reader preferences and that are
++ * exchanged with the rest of the application, the labels are the ones that are rendered in the
++ * navigation strip.</p>
++ */
++public enum ReaderTab {
++    DISCOVER("discover", "Discover"),
++    SUBSCRIPTIONS("subscriptions", "Subscriptions"),
++    SAVED("saved", "Saved");
++
++    private final String id;
++    private final String label;
++
++    ReaderTab(String id, String label) {
++        this.id = id;
++        this.label = label;
++    }
++
++    /** The stable identifier that is persisted and exchanged with the rest of the app. */
++    public String id() {
++        return id;
++    }
++
++    /** The label that is rendered in the reader navigation strip. */
++    public String label() {
++        return label;
++    }
++
++    /**
++     * Resolves a tab from its identifier.
++     *
++     * @return the matching tab or {@code null} when the identifier is unknown.
++     */
++    public static ReaderTab fromId(String value) {
++        if (value == null) {
++            return null;
++        }
++        String normalized = value.trim().toLowerCase(Locale.US);
++        switch (normalized) {
++            case "discover":
++            case "discoverposts":
++            case "discover_posts":
++                return DISCOVER;
++            case "subscriptions":
++            case "subscription":
++            case "subs":
++                return SUBSCRIPTIONS;
++            case "saved":
++            case "savedposts":
++            case "saved_posts":
++                return SAVED;
++            default:
++                return null;
++        }
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wprn/base/reader/SharedPreferencesReaderSelectionStore.java b/src/main/java/org/wordpress/benchmark/wprn/base/reader/SharedPreferencesReaderSelectionStore.java
+new file mode 100644
+index 0000000..1655ef5
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wprn/base/reader/SharedPreferencesReaderSelectionStore.java
+@@ -0,0 +1,47 @@
++package org.wordpress.benchmark.wprn.base.reader;
++
++import android.content.Context;
++import android.content.SharedPreferences;
++
++/**
++ * The selection store that keeps the selected tab in the preferences of the application.
++ */
++public class SharedPreferencesReaderSelectionStore implements ReaderSelectionStore {
++
++    static final String PREFERENCES_NAME = "reader_navigation";
++    static final String KEY_SELECTED_TAB = "reader_selected_tab";
++
++    private final SharedPreferences preferences;
++
++    public SharedPreferencesReaderSelectionStore(Context context) {
++        Context applicationContext = context == null ? null : context.getApplicationContext();
++        if (applicationContext == null) {
++            applicationContext = context;
++        }
++        this.preferences = applicationContext == null
++                ? null
++                : applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE);
++    }
++
++    @Override
++    public String read() {
++        if (preferences == null) {
++            return null;
++        }
++        return preferences.getString(KEY_SELECTED_TAB, null);
++    }
++
++    @Override
++    public void write(String tabId) {
++        if (preferences == null) {
++            return;
++        }
++        SharedPreferences.Editor editor = preferences.edit();
++        if (tabId == null) {
++            editor.remove(KEY_SELECTED_TAB);
++        } else {
++            editor.putString(KEY_SELECTED_TAB, tabId);
++        }
++        editor.apply();
++    }
++}

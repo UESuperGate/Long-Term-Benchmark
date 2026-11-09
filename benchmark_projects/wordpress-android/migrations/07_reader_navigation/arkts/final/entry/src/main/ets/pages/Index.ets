@@ -1,0 +1,2 @@
+import { MountedFeaturePageOwner, FeaturePageRuntime } from './FeaturePageOwner';
+@Entry @Component struct Index { private owner:MountedFeaturePageOwner=FeaturePageRuntime.createOwner(); @State summary:string='Loading'; aboutToAppear():void{void this.refresh();} private async refresh():Promise<void>{await this.owner.waitUntilReady();this.summary=JSON.stringify(this.owner.currentState());} build(){Column({space:14}){Text('WordPress feature').fontSize(28).fontWeight(FontWeight.Bold);Text(this.summary).fontSize(14)}.width('100%').height('100%').padding(24)}}

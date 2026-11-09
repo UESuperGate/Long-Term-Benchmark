@@ -1,0 +1,635 @@
+{
+  "schemaVersion": 1,
+  "taskId": "09_notification_experiment",
+  "description": "Implement Notifications Experiment V1: preserve eligibility across language changes after enrollment, distinguish control and treatment, schedule one-shot Monday 18:00 local alarms across normal and fired-alarm paths, render source-specific notification content, and emit exposure only after a successful post with retry recovery.",
+  "cases": [
+    {
+      "caseId": "ne_supported_language_eligible",
+      "key": "supported_language_eligible",
+      "traceSchemaVersion": 2,
+      "functionalArea": "eligibility",
+      "given": {
+        "sessionId": "ne-01",
+        "state": {
+          "surface": "settings"
+        },
+        "persistence": {
+          "testActive": true,
+          "rescheduled": false,
+          "notificationEnabled": true
+        },
+        "external": {
+          "language": "en",
+          "supportedLanguages": [
+            "en",
+            "fr"
+          ]
+        }
+      },
+      "event": {
+        "name": "evaluateEligibility"
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-01",
+          "eligible": true
+        },
+        "effects": [
+          {
+            "name": "evaluateNotificationExperimentEligibility"
+          }
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      }
+    },
+    {
+      "caseId": "ne_unsupported_language_ineligible",
+      "key": "unsupported_language_ineligible",
+      "traceSchemaVersion": 2,
+      "functionalArea": "eligibility",
+      "given": {
+        "sessionId": "ne-02",
+        "state": {
+          "surface": "settings"
+        },
+        "persistence": {
+          "testActive": true,
+          "rescheduled": false,
+          "notificationEnabled": true
+        },
+        "external": {
+          "language": "de",
+          "supportedLanguages": [
+            "en",
+            "fr"
+          ]
+        }
+      },
+      "event": {
+        "name": "evaluateEligibility"
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-02",
+          "eligible": false,
+          "ineligibleReason": "language"
+        },
+        "effects": [
+          {
+            "name": "evaluateNotificationExperimentEligibility"
+          }
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      }
+    },
+    {
+      "caseId": "ne_enrolled_user_survives_language_change",
+      "key": "enrolled_user_survives_language_change",
+      "traceSchemaVersion": 2,
+      "functionalArea": "eligibility",
+      "given": {
+        "sessionId": "ne-03",
+        "state": {
+          "surface": "settings"
+        },
+        "persistence": {
+          "testActive": true,
+          "rescheduled": true,
+          "notificationEnabled": true
+        },
+        "external": {
+          "language": "de",
+          "supportedLanguages": [
+            "en",
+            "fr"
+          ]
+        }
+      },
+      "event": {
+        "name": "evaluateEligibility"
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-03",
+          "eligible": true,
+          "retainedEnrollment": true
+        },
+        "effects": [
+          {
+            "name": "evaluateNotificationExperimentEligibility"
+          }
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      }
+    },
+    {
+      "caseId": "ne_control_group_not_enabled",
+      "key": "control_group_not_enabled",
+      "traceSchemaVersion": 2,
+      "functionalArea": "experiment_assignment",
+      "given": {
+        "sessionId": "ne-04",
+        "state": {
+          "surface": "settings"
+        },
+        "persistence": {
+          "testActive": true,
+          "notificationEnabled": true
+        },
+        "external": {
+          "language": "en",
+          "supportedLanguages": [
+            "en"
+          ],
+          "group": "control"
+        }
+      },
+      "event": {
+        "name": "evaluateExperimentEnabled"
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-04",
+          "eligible": true,
+          "experimentEnabled": false,
+          "groupName": "control"
+        },
+        "effects": [
+          {
+            "name": "resolveNotificationExperimentGroup"
+          }
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      }
+    },
+    {
+      "caseId": "ne_treatment_group_enabled",
+      "key": "treatment_group_enabled",
+      "traceSchemaVersion": 2,
+      "functionalArea": "experiment_assignment",
+      "given": {
+        "sessionId": "ne-05",
+        "state": {
+          "surface": "settings"
+        },
+        "persistence": {
+          "testActive": true,
+          "notificationEnabled": true
+        },
+        "external": {
+          "language": "en",
+          "supportedLanguages": [
+            "en"
+          ],
+          "group": "treatment"
+        }
+      },
+      "event": {
+        "name": "evaluateExperimentEnabled"
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-05",
+          "eligible": true,
+          "experimentEnabled": true,
+          "groupName": "treatment"
+        },
+        "effects": [
+          {
+            "name": "resolveNotificationExperimentGroup"
+          }
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      }
+    },
+    {
+      "caseId": "ne_schedule_before_monday_send",
+      "key": "schedule_before_monday_send",
+      "traceSchemaVersion": 2,
+      "functionalArea": "alarm_scheduling",
+      "given": {
+        "sessionId": "ne-06",
+        "state": {
+          "surface": "main"
+        },
+        "persistence": {},
+        "external": {}
+      },
+      "event": {
+        "name": "scheduleExperimentNotification",
+        "now": "2026-10-26T09:00:00-04:00[America/New_York]",
+        "fromFiredAlarm": false
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-06",
+          "scheduledLocal": "2026-10-26T18:00"
+        },
+        "effects": [
+          {
+            "name": "cancelExistingRecommendedAlarm"
+          },
+          {
+            "name": "setAndAllowWhileIdle",
+            "localTime": "2026-10-26T18:00"
+          }
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      }
+    },
+    {
+      "caseId": "ne_schedule_after_monday_send",
+      "key": "schedule_after_monday_send",
+      "traceSchemaVersion": 2,
+      "functionalArea": "alarm_scheduling",
+      "given": {
+        "sessionId": "ne-07",
+        "state": {
+          "surface": "main"
+        },
+        "persistence": {},
+        "external": {}
+      },
+      "event": {
+        "name": "scheduleExperimentNotification",
+        "now": "2026-10-26T18:00:00-04:00[America/New_York]",
+        "fromFiredAlarm": false
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-07",
+          "scheduledLocal": "2026-11-02T18:00"
+        },
+        "effects": [
+          {
+            "name": "setAndAllowWhileIdle",
+            "localTime": "2026-11-02T18:00"
+          }
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      }
+    },
+    {
+      "caseId": "ne_fired_alarm_skips_same_day",
+      "key": "fired_alarm_skips_same_day",
+      "traceSchemaVersion": 2,
+      "functionalArea": "alarm_scheduling",
+      "given": {
+        "sessionId": "ne-08",
+        "state": {
+          "surface": "main"
+        },
+        "persistence": {},
+        "external": {}
+      },
+      "event": {
+        "name": "scheduleExperimentNotification",
+        "now": "2026-10-26T15:00:00-04:00[America/New_York]",
+        "fromFiredAlarm": true
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-08",
+          "scheduledLocal": "2026-11-02T18:00"
+        },
+        "effects": [
+          {
+            "name": "setAndAllowWhileIdle",
+            "localTime": "2026-11-02T18:00"
+          }
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      }
+    },
+    {
+      "caseId": "ne_post_failure_withholds_exposure",
+      "key": "post_failure_withholds_exposure",
+      "traceSchemaVersion": 2,
+      "functionalArea": "failure_recovery",
+      "given": {
+        "sessionId": "ne-09",
+        "state": {
+          "surface": "main"
+        },
+        "persistence": {
+          "resetRecommendedReadingList": false
+        },
+        "external": {
+          "notificationPostResult": "failure",
+          "group": "treatment",
+          "discoverSource": "interests",
+          "articleTitle": "Mars"
+        }
+      },
+      "event": {
+        "name": "showExperimentNotification"
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-09",
+          "notificationPosted": false,
+          "postError": "notification_service_rejected",
+          "retryVisible": true
+        },
+        "persistence": {
+          "resetRecommendedReadingList": true
+        },
+        "effects": [
+          {
+            "name": "postRecommendedReadingNotification",
+            "result": "failure"
+          }
+        ],
+        "absentEffects": [
+          "sendExperimentExposure"
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      }
+    },
+    {
+      "caseId": "ne_retry_post_sends_exposure",
+      "key": "retry_post_sends_exposure",
+      "traceSchemaVersion": 2,
+      "functionalArea": "failure_recovery",
+      "given": {
+        "sessionId": "ne-10",
+        "state": {
+          "surface": "main",
+          "postError": "notification_service_rejected",
+          "retryVisible": true
+        },
+        "persistence": {
+          "resetRecommendedReadingList": true
+        },
+        "external": {
+          "notificationPostResult": "success",
+          "group": "treatment",
+          "discoverSource": "interests",
+          "articleTitle": "Mars"
+        }
+      },
+      "event": {
+        "name": "retryExperimentNotification"
+      },
+      "expected": {
+        "state": {
+          "sessionId": "ne-10",
+          "notificationPosted": true,
+          "postError": "",
+          "retryVisible": false,
+          "title": "Explore Mars",
+          "longText": "Discover more from your interests"
+        },
+        "persistence": {
+          "resetRecommendedReadingList": true
+        },
+        "effects": [
+          {
+            "name": "postRecommendedReadingNotification",
+            "result": "success"
+          },
+          {
+            "name": "sendExperimentExposure"
+          }
+        ]
+      },
+      "invariants": [
+        "the canonical given state is established through the production page owner before the event",
+        "the event is dispatched through the same owner rendered by the application entry page and reaches its production method",
+        "the session identity survives and persisted state is observed again from the platform backing store"
+      ],
+      "polarity": {
+        "finalPositive": true,
+        "baseSemanticFail": "The immutable base does not contain this production feature transition."
+      },
+      "evidence": {
+        "androidProduction": [
+          "app/src/main/java/org/wikipedia/notifications/experiment/NotificationsExperimentAbTest.kt",
+          "app/src/main/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManager.kt",
+          "app/src/main/java/org/wikipedia/notifications/NotificationPollBroadcastReceiver.kt",
+          "app/src/main/java/org/wikipedia/settings/Prefs.kt"
+        ],
+        "androidTests": [
+          "app/src/test/java/org/wikipedia/readinglist/recommended/RecommendedReadingListNotificationManagerTest.kt"
+        ],
+        "runtimeTrace": {
+          "required": true,
+          "entryPath": "BenchmarkActivity/Index -> rendered FeaturePageOwner -> production store -> external leaf or platform persistence"
+        }
+      },
+      "setup": [
+        {
+          "name": "showExperimentNotification",
+          "notificationPostResult": "failure"
+        }
+      ]
+    }
+  ]
+}

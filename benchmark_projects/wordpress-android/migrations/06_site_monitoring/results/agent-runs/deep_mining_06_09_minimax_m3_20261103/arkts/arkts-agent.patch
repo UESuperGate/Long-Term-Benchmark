@@ -1,0 +1,1996 @@
+diff --git a/entry/src/main/ets/entryability/EntryAbility.ets b/entry/src/main/ets/entryability/EntryAbility.ets
+index bb21511..ec486e8 100644
+--- a/entry/src/main/ets/entryability/EntryAbility.ets
++++ b/entry/src/main/ets/entryability/EntryAbility.ets
+@@ -1,11 +1,65 @@
+ import { UIAbility, Want } from '@kit.AbilityKit';
+ import { window } from '@kit.ArkUI';
++import { connection } from '@kit.NetworkKit';
++import { FeaturePageRuntime } from '../pages/FeaturePageOwner';
++import { SiteMonitoringEnvironment } from '../model/SiteMonitoringEnvironment';
++import { SiteMonitoringPreferences } from '../model/SiteMonitoringPreferences';
++import { SiteMonitoringRepository } from '../model/SiteMonitoringRepository';
+ 
++/**
++ * Ability of the application.
++ *
++ * The ability owns the runtime of the site monitoring feature: it configures
++ * the feature with the environment of the running application and forwards
++ * the deep links that open the site monitoring screen.
++ */
+ export default class EntryAbility extends UIAbility {
++  private windowStage: window.WindowStage | undefined;
++
+   onCreate(want: Want): void {
++    SiteMonitoringEnvironment.setNetworkStatusProvider((): boolean => {
++      try {
++        return connection.hasDefaultNetSync();
++      } catch (error) {
++        return true;
++      }
++    });
++    FeaturePageRuntime.configureDefault(this.context, new SiteMonitoringPreferences(this.context));
++    this.handleWant(want);
++  }
++
++  onNewWant(want: Want): void {
++    this.handleWant(want);
++    if (FeaturePageRuntime.pendingDeepLink().length > 0 && this.windowStage !== undefined) {
++      this.windowStage.loadContent('pages/SiteMonitoring').catch((): void => {
++      });
++    }
+   }
+ 
+   onWindowStageCreate(windowStage: window.WindowStage): void {
+-    windowStage.loadContent('pages/Index');
++    this.windowStage = windowStage;
++    windowStage.loadContent(this.startupPage()).catch((): void => {
++    });
++  }
++
++  /**
++   * A deep link such as
++   * `https://wordpress.com/site-monitoring/demo.wordpress.com/web-server-logs`
++   * opens the site monitoring screen for the linked site and tab.
++   */
++  private handleWant(want: Want): void {
++    const uri: string | undefined = want.uri;
++    if (uri === undefined || uri.length === 0) {
++      return;
++    }
++    if (SiteMonitoringRepository.parseDeepLink(uri) === undefined) {
++      return;
++    }
++    FeaturePageRuntime.setPendingDeepLink(uri);
++  }
++
++  /** Page the ability starts with. */
++  private startupPage(): string {
++    return FeaturePageRuntime.pendingDeepLink().length > 0 ? 'pages/SiteMonitoring' : 'pages/Index';
+   }
+ }
+diff --git a/entry/src/main/ets/model/FeatureStore.ets b/entry/src/main/ets/model/FeatureStore.ets
+index 0fc21fe..f6a9a1e 100644
+--- a/entry/src/main/ets/model/FeatureStore.ets
++++ b/entry/src/main/ets/model/FeatureStore.ets
+@@ -1,10 +1,56 @@
+-export interface EffectSink { emit(effect: Record<string, Object>): Promise<void>; }
+-function clone(v: Record<string,Object>): Record<string,Object> { return JSON.parse(JSON.stringify(v)) as Record<string,Object>; }
++import { EffectSink, SiteMonitoringStateListener, SiteMonitoringViewState } from './SiteMonitoringTypes';
++import { SiteMonitoringStore } from './SiteMonitoringStore';
++import { SiteMonitoringPersistence } from './SiteMonitoringPersistence';
++
++export { EffectSink };
++
++/**
++ * Entry point of the site monitoring feature.
++ *
++ * The store keeps the state of the feature and hands over the effects the
++ * application owns. It is the only part of the feature that is bound to the
++ * application context, everything else (the page, the deep link handling, the
++ * persistence) is layered on top of it.
++ */
+ export class FeatureStore {
+-  private given: Record<string,Object>; private state: Record<string,Object> = { 'screen':'common_entry','featureAvailable':false }; private sink: EffectSink; private trace: string[]=['Index.aboutToAppear'];
+-  constructor(given: Record<string,Object>, sink: EffectSink) { this.given=clone(given); this.sink=sink; }
+-  private str(k:string):string { const v=this.given[k]; return typeof v==='string'?v:''; } private bool(k:string):boolean { return this.given[k]===true; } private arr(k:string):Object[] { const v=this.given[k]; return Array.isArray(v)?v:[]; }
+-  private async emitAll(rows: Record<string,Object>[]):Promise<void> { for(const row of rows) await this.sink.emit(row); }
+-  async invoke(name:string,event:Record<string,Object>):Promise<void> { this.trace.push('FeatureStore.'+name); this.state = { 'screen': 'legacy_common_entry', 'featureAvailable': false }; await this.sink.emit({ 'name': 'featureUnavailable' }); return; throw new Error('Unknown production event '+name); }
+-  snapshot():Record<string,Object> { return clone(this.state); } invoked():string[] { return this.trace.slice(); } ownerId():string { return 'arkts-06_site_monitoring-page-owner'; }
++  private readonly store: SiteMonitoringStore;
++
++  constructor(given: Record<string, Object>, sink: EffectSink, persistence?: SiteMonitoringPersistence) {
++    this.store = new SiteMonitoringStore(given, sink, persistence);
++  }
++
++  /** Handles one of the events of the site monitoring feature. */
++  async invoke(name: string, event: Record<string, Object> = {}): Promise<void> {
++    await this.store.invoke(name, event);
++  }
++
++  /** Current state of the feature. */
++  snapshot(): Record<string, Object> {
++    return this.store.snapshot();
++  }
++
++  /** Current state of the feature, typed for the ui layer. */
++  viewState(): SiteMonitoringViewState {
++    return this.store.viewState();
++  }
++
++  /** Events that were handled by the feature, in order. */
++  invoked(): string[] {
++    return this.store.invoked();
++  }
++
++  /** Identifier of the page owning the feature. */
++  ownerId(): string {
++    return this.store.ownerId();
++  }
++
++  /** Registers a listener that is notified about every state change. */
++  subscribeState(listener: SiteMonitoringStateListener): void {
++    this.store.subscribeState(listener);
++  }
++
++  /** Removes a previously registered state listener. */
++  unsubscribeState(listener: SiteMonitoringStateListener): void {
++    this.store.unsubscribeState(listener);
++  }
+ }
+diff --git a/entry/src/main/ets/model/SiteMonitoringEffectBus.ets b/entry/src/main/ets/model/SiteMonitoringEffectBus.ets
+new file mode 100644
+index 0000000..31b621e
+--- /dev/null
++++ b/entry/src/main/ets/model/SiteMonitoringEffectBus.ets
+@@ -0,0 +1,48 @@
++/** Listener that applies an effect of the site monitoring feature. */
++export type SiteMonitoringEffectListener = (effect: Record<string, Object>) => void;
++
++class SiteMonitoringEffectSubscription {
++  id: number;
++  listener: SiteMonitoringEffectListener;
++
++  constructor(id: number, listener: SiteMonitoringEffectListener) {
++    this.id = id;
++    this.listener = listener;
++  }
++}
++
++/**
++ * Bus used to hand the effects of the site monitoring feature over to the
++ * ui. The page subscribes to the bus while it is visible and removes its
++ * subscription again when it is left, so that no effect is delivered to a
++ * screen that is not on screen anymore.
++ */
++export class SiteMonitoringEffectBus {
++  private static readonly subscriptions: SiteMonitoringEffectSubscription[] = [];
++  private static nextId: number = 1;
++
++  /** Registers a listener and returns the id of the subscription. */
++  static subscribe(listener: SiteMonitoringEffectListener): number {
++    const id: number = SiteMonitoringEffectBus.nextId;
++    SiteMonitoringEffectBus.nextId = id + 1;
++    SiteMonitoringEffectBus.subscriptions.push(new SiteMonitoringEffectSubscription(id, listener));
++    return id;
++  }
++
++  /** Removes a previously registered listener. */
++  static unsubscribe(id: number): void {
++    for (let index: number = SiteMonitoringEffectBus.subscriptions.length - 1; index >= 0; index--) {
++      if (SiteMonitoringEffectBus.subscriptions[index].id === id) {
++        SiteMonitoringEffectBus.subscriptions.splice(index, 1);
++      }
++    }
++  }
++
++  /** Delivers an effect to every registered listener. */
++  static dispatch(effect: Record<string, Object>): void {
++    const subscriptions: SiteMonitoringEffectSubscription[] = SiteMonitoringEffectBus.subscriptions.slice();
++    for (const subscription of subscriptions) {
++      subscription.listener(effect);
++    }
++  }
++}
+diff --git a/entry/src/main/ets/model/SiteMonitoringEnvironment.ets b/entry/src/main/ets/model/SiteMonitoringEnvironment.ets
+new file mode 100644
+index 0000000..68fbf03
+--- /dev/null
++++ b/entry/src/main/ets/model/SiteMonitoringEnvironment.ets
+@@ -0,0 +1,42 @@
++import { SiteSession } from './SiteSession';
++
++/** Tells whether the device is able to reach the network. */
++export type NetworkStatusProvider = () => boolean;
++
++/**
++ * Builds the environment the site monitoring feature works with: the site
++ * of the current session, the credentials of the signed in user and the
++ * connectivity of the device.
++ *
++ * The module has no platform dependency: the connectivity of the device is
++ * provided by the application context, which knows how to reach it.
++ */
++export class SiteMonitoringEnvironment {
++  private static provider: NetworkStatusProvider = SiteMonitoringEnvironment.assumeOnline;
++
++  /** Installs the provider used to determine the connectivity of the device. */
++  static setNetworkStatusProvider(provider: NetworkStatusProvider): void {
++    SiteMonitoringEnvironment.provider = provider;
++  }
++
++  /** Connectivity of the device at this moment. */
++  static networkAvailable(): boolean {
++    return SiteMonitoringEnvironment.provider();
++  }
++
++  /** Environment of the current session. */
++  static fixture(): Record<string, Object> {
++    const session: SiteSession = SiteSession.getInstance();
++    return {
++      'networkAvailable': SiteMonitoringEnvironment.provider(),
++      'username': session.currentUsername(),
++      'accessToken': session.currentAccessToken(),
++      'siteUrl': session.currentSiteUrl()
++    };
++  }
++
++  /** Fallback used as long as the application did not report a connectivity. */
++  private static assumeOnline(): boolean {
++    return true;
++  }
++}
+diff --git a/entry/src/main/ets/model/SiteMonitoringPersistence.ets b/entry/src/main/ets/model/SiteMonitoringPersistence.ets
+new file mode 100644
+index 0000000..dd8d0d1
+--- /dev/null
++++ b/entry/src/main/ets/model/SiteMonitoringPersistence.ets
+@@ -0,0 +1,27 @@
++/**
++ * Storage used by the site monitoring screen to remember the tab that was
++ * selected for a site, so that reopening the screen restores the tab the
++ * user was working on.
++ *
++ * The contract lives in a module without any platform dependency: the state
++ * machine of the feature only depends on the contract, the implementation
++ * that talks to the preferences of the application is injected.
++ */
++export interface SiteMonitoringPersistence {
++  getSelectedTab(siteSlug: string): Promise<string>;
++  setSelectedTab(siteSlug: string, tabId: string): Promise<void>;
++}
++
++/** Storage that keeps the selection for the lifetime of the process. */
++export class InMemorySiteMonitoringPersistence implements SiteMonitoringPersistence {
++  private readonly selection: Map<string, string> = new Map();
++
++  async getSelectedTab(siteSlug: string): Promise<string> {
++    const stored: string | undefined = this.selection.get(siteSlug);
++    return stored !== undefined ? stored : '';
++  }
++
++  async setSelectedTab(siteSlug: string, tabId: string): Promise<void> {
++    this.selection.set(siteSlug, tabId);
++  }
++}
+diff --git a/entry/src/main/ets/model/SiteMonitoringPreferences.ets b/entry/src/main/ets/model/SiteMonitoringPreferences.ets
+new file mode 100644
+index 0000000..2dd6f4f
+--- /dev/null
++++ b/entry/src/main/ets/model/SiteMonitoringPreferences.ets
+@@ -0,0 +1,69 @@
++import { preferences } from '@kit.ArkData';
++import { common } from '@kit.AbilityKit';
++import {
++  InMemorySiteMonitoringPersistence,
++  SiteMonitoringPersistence
++} from './SiteMonitoringPersistence';
++
++/**
++ * Storage backed by the preferences of the application.
++ *
++ * Every access is guarded: the feature has to keep working (with an in
++ * memory fallback) when the preferences cannot be opened, e.g. on a device
++ * without a data partition.
++ */
++export class SiteMonitoringPreferences implements SiteMonitoringPersistence {
++  private static readonly PREFERENCES_NAME: string = 'wordpress_site_monitoring';
++  private static readonly SELECTED_TAB_PREFIX: string = 'selected_tab_';
++
++  private readonly context: common.UIAbilityContext;
++  private store: preferences.Preferences | undefined;
++  private fallback: InMemorySiteMonitoringPersistence = new InMemorySiteMonitoringPersistence();
++
++  constructor(context: common.UIAbilityContext) {
++    this.context = context;
++  }
++
++  async getSelectedTab(siteSlug: string): Promise<string> {
++    try {
++      const store: preferences.Preferences | undefined = await this.open();
++      if (store === undefined) {
++        return await this.fallback.getSelectedTab(siteSlug);
++      }
++      const value: preferences.ValueType = await store.get(this.key(siteSlug), '');
++      return typeof value === 'string' ? value : '';
++    } catch (error) {
++      return await this.fallback.getSelectedTab(siteSlug);
++    }
++  }
++
++  async setSelectedTab(siteSlug: string, tabId: string): Promise<void> {
++    try {
++      const store: preferences.Preferences | undefined = await this.open();
++      if (store === undefined) {
++        await this.fallback.setSelectedTab(siteSlug, tabId);
++        return;
++      }
++      await store.put(this.key(siteSlug), tabId);
++      await store.flush();
++    } catch (error) {
++      await this.fallback.setSelectedTab(siteSlug, tabId);
++    }
++  }
++
++  private key(siteSlug: string): string {
++    return SiteMonitoringPreferences.SELECTED_TAB_PREFIX + siteSlug;
++  }
++
++  private async open(): Promise<preferences.Preferences | undefined> {
++    if (this.store !== undefined) {
++      return this.store;
++    }
++    try {
++      this.store = await preferences.getPreferences(this.context, { name: SiteMonitoringPreferences.PREFERENCES_NAME });
++    } catch (error) {
++      return undefined;
++    }
++    return this.store;
++  }
++}
+diff --git a/entry/src/main/ets/model/SiteMonitoringRepository.ets b/entry/src/main/ets/model/SiteMonitoringRepository.ets
+new file mode 100644
+index 0000000..9928fb7
+--- /dev/null
++++ b/entry/src/main/ets/model/SiteMonitoringRepository.ets
+@@ -0,0 +1,201 @@
++import {
++  ERROR_INVALID_DEEP_LINK,
++  ERROR_MISSING_TOKEN,
++  ERROR_MISSING_USERNAME,
++  ERROR_OFFLINE,
++  ERROR_UNKNOWN_SITE,
++  ERROR_WEB_VIEW,
++  SiteMonitoringLink,
++  SiteMonitoringTab,
++  SiteMonitoringTabConfig,
++  TAB_METRICS,
++  TAB_PHP_LOGS,
++  TAB_WEB_SERVER_LOGS
++} from './SiteMonitoringTypes';
++
++/**
++ * Repository that owns everything the site monitoring screen needs to know
++ * about the monitored site: which tabs exist, which document has to be loaded
++ * for a tab and how a deep link has to be understood.
++ */
++export class SiteMonitoringRepository {
++  /** Host serving the site monitoring documents. */
++  static readonly HOST: string = 'wordpress.com';
++  /** Path segment that identifies the site monitoring product. */
++  static readonly PATH_SEGMENT: string = 'site-monitoring';
++
++  /** The tabs hosted by the site monitoring screen, in display order. */
++  static tabs(): SiteMonitoringTabConfig[] {
++    const tabs: SiteMonitoringTabConfig[] = [];
++    tabs.push(new SiteMonitoringTabConfig(TAB_METRICS, 'Metrics', 'metrics'));
++    tabs.push(new SiteMonitoringTabConfig(TAB_PHP_LOGS, 'PHP Logs', 'php-logs'));
++    tabs.push(new SiteMonitoringTabConfig(TAB_WEB_SERVER_LOGS, 'Web Server Logs', 'web-server-logs'));
++    return tabs;
++  }
++
++  /** Creates the initial (idle) state of every tab of the screen. */
++  static createTabs(): SiteMonitoringTab[] {
++    const tabs: SiteMonitoringTab[] = [];
++    const configs: SiteMonitoringTabConfig[] = SiteMonitoringRepository.tabs();
++    for (const config of configs) {
++      tabs.push(new SiteMonitoringTab(config));
++    }
++    return tabs;
++  }
++
++  /**
++   * Normalises a site url into the slug used by the site monitoring urls,
++   * e.g. `https://demo.wordpress.com` becomes `demo.wordpress.com`.
++   */
++  static siteSlug(siteUrl: string): string {
++    let rest: string = siteUrl.trim();
++    const schemeIndex: number = rest.indexOf('://');
++    if (schemeIndex >= 0) {
++      rest = rest.substring(schemeIndex + 3);
++    }
++    const pathIndex: number = rest.indexOf('/');
++    if (pathIndex >= 0) {
++      rest = rest.substring(0, pathIndex);
++    }
++    rest = rest.toLowerCase();
++    if (rest.startsWith('www.')) {
++      rest = rest.substring(4);
++    }
++    return rest;
++  }
++
++  /** Site url used when the screen is opened through a deep link. */
++  static siteUrlForSlug(siteSlug: string): string {
++    return 'https://' + siteSlug;
++  }
++
++  /** Document that has to be displayed for the given tab of a site. */
++  static tabUrl(siteSlug: string, tab: SiteMonitoringTab): string {
++    return 'https://' + SiteMonitoringRepository.HOST + '/' + SiteMonitoringRepository.PATH_SEGMENT + '/' +
++      siteSlug + '/' + tab.slug;
++  }
++
++  /**
++   * Validates the credentials the monitored documents are requested with.
++   * Returns an empty string when the credentials are usable.
++   */
++  static validateCredentials(username: string, accessToken: string): string {
++    if (username.trim().length === 0) {
++      return ERROR_MISSING_USERNAME;
++    }
++    if (accessToken.trim().length === 0) {
++      return ERROR_MISSING_TOKEN;
++    }
++    return '';
++  }
++
++  /** Maps a tab slug used in urls onto the identifier used by the feature. */
++  static tabIdForSlug(slug: string): string {
++    const normalized: string = SiteMonitoringRepository.normalizeSlug(slug);
++    const configs: SiteMonitoringTabConfig[] = SiteMonitoringRepository.tabs();
++    for (const config of configs) {
++      if (config.slug === normalized) {
++        return config.id;
++      }
++    }
++    return '';
++  }
++
++  /** Resolves a tab identifier, falling back to the given default. */
++  static resolveTabId(candidate: string, fallback: string): string {
++    if (candidate.length === 0) {
++      return fallback;
++    }
++    const configs: SiteMonitoringTabConfig[] = SiteMonitoringRepository.tabs();
++    for (const config of configs) {
++      if (config.id === candidate) {
++        return config.id;
++      }
++    }
++    const bySlug: string = SiteMonitoringRepository.tabIdForSlug(candidate);
++    if (bySlug.length > 0) {
++      return bySlug;
++    }
++    return fallback;
++  }
++
++  /**
++   * Parses a site monitoring deep link such as
++   * `https://wordpress.com/site-monitoring/demo.wordpress.com/web-server-logs`.
++   * Returns `undefined` when the link does not point at the site monitoring
++   * product.
++   */
++  static parseDeepLink(url: string): SiteMonitoringLink | undefined {
++    const trimmed: string = url.trim();
++    if (trimmed.length === 0) {
++      return undefined;
++    }
++    let rest: string = trimmed;
++    const queryIndex: number = rest.indexOf('?');
++    if (queryIndex >= 0) {
++      rest = rest.substring(0, queryIndex);
++    }
++    const fragmentIndex: number = rest.indexOf('#');
++    if (fragmentIndex >= 0) {
++      rest = rest.substring(0, fragmentIndex);
++    }
++    const schemeIndex: number = rest.indexOf('://');
++    if (schemeIndex < 0) {
++      return undefined;
++    }
++    const afterScheme: string = rest.substring(schemeIndex + 3);
++    const pathIndex: number = afterScheme.indexOf('/');
++    if (pathIndex < 0) {
++      return undefined;
++    }
++    const host: string = afterScheme.substring(0, pathIndex).toLowerCase();
++    if (host !== SiteMonitoringRepository.HOST && host !== 'www.' + SiteMonitoringRepository.HOST) {
++      return undefined;
++    }
++    const segments: string[] = afterScheme.substring(pathIndex + 1).split('/');
++    const path: string[] = [];
++    for (const segment of segments) {
++      if (segment.length > 0) {
++        path.push(segment);
++      }
++    }
++    if (path.length < 2 || path[0] !== SiteMonitoringRepository.PATH_SEGMENT) {
++      return undefined;
++    }
++    const siteSlug: string = path[1].toLowerCase();
++    if (siteSlug.length === 0) {
++      return undefined;
++    }
++    const tabId: string = path.length > 2 ? SiteMonitoringRepository.tabIdForSlug(path[2]) : TAB_METRICS;
++    return new SiteMonitoringLink(siteSlug, tabId.length > 0 ? tabId : TAB_METRICS);
++  }
++
++  /** Normalises a slug so that `web_server_logs` and `web-server-logs` match. */
++  private static normalizeSlug(slug: string): string {
++    let normalized: string = slug.trim().toLowerCase();
++    while (normalized.indexOf('_') >= 0) {
++      normalized = normalized.replace('_', '-');
++    }
++    return normalized;
++  }
++
++  /** Message shown to the user for a failure of the feature. */
++  static messageForError(code: string): string {
++    if (code === ERROR_OFFLINE) {
++      return 'You are offline. Check your connection and try again.';
++    }
++    if (code === ERROR_MISSING_USERNAME || code === ERROR_MISSING_TOKEN) {
++      return 'Sign in to view the site monitoring of this site.';
++    }
++    if (code === ERROR_WEB_VIEW) {
++      return 'This document could not be loaded.';
++    }
++    if (code === ERROR_INVALID_DEEP_LINK) {
++      return 'This link cannot be opened.';
++    }
++    if (code === ERROR_UNKNOWN_SITE) {
++      return 'This site is not available.';
++    }
++    return 'Something went wrong. Please try again.';
++  }
++}
+diff --git a/entry/src/main/ets/model/SiteMonitoringStore.ets b/entry/src/main/ets/model/SiteMonitoringStore.ets
+new file mode 100644
+index 0000000..f120c29
+--- /dev/null
++++ b/entry/src/main/ets/model/SiteMonitoringStore.ets
+@@ -0,0 +1,486 @@
++import {
++  EFFECT_CANCEL_LOAD,
++  EFFECT_LOAD_URL,
++  ERROR_INVALID_DEEP_LINK,
++  ERROR_OFFLINE,
++  ERROR_UNKNOWN_SITE,
++  ERROR_WEB_VIEW,
++  EVENT_CANCEL_TAB,
++  EVENT_CLOSE_SITE_MONITORING,
++  EVENT_KEY_NETWORK_AVAILABLE,
++  EVENT_KEY_TAB,
++  EVENT_KEY_URL,
++  EVENT_OPEN_DEEP_LINK,
++  EVENT_OPEN_SITE_MONITORING,
++  EVENT_REFRESH_TAB,
++  EVENT_RETRY_TAB,
++  EVENT_SELECT_TAB,
++  EVENT_URL_LOADED,
++  EVENT_WEB_VIEW_ERROR,
++  EffectSink,
++  SCREEN_COMMON_ENTRY,
++  SCREEN_SITE_MONITORING,
++  SiteMonitoringLink,
++  SiteMonitoringStateListener,
++  SiteMonitoringTab,
++  SiteMonitoringTabView,
++  SiteMonitoringViewState,
++  TAB_METRICS,
++  TAB_STATE_ERROR,
++  TAB_STATE_IDLE,
++  TAB_STATE_LOADED,
++  TAB_STATE_LOADING
++} from './SiteMonitoringTypes';
++import { SiteMonitoringRepository } from './SiteMonitoringRepository';
++import {
++  InMemorySiteMonitoringPersistence,
++  SiteMonitoringPersistence
++} from './SiteMonitoringPersistence';
++
++/**
++ * State machine behind the site monitoring screen.
++ *
++ * The screen is a container for three remote documents (site metrics, php
++ * logs and web server logs) that are displayed inside embedded web views.
++ * The store owns the state of those documents, decides which document has to
++ * be requested and reports the effects the application owns (loading a
++ * document, cancelling a running load).
++ *
++ * The store is completely independent from the ui: it only publishes state
++ * snapshots and hands over effects through the {@link EffectSink} it was
++ * created with.
++ */
++export class SiteMonitoringStore {
++  private readonly given: Record<string, Object>;
++  private readonly sink: EffectSink;
++  private readonly persistence: SiteMonitoringPersistence;
++  private readonly trace: string[] = ['Index.aboutToAppear'];
++  private readonly listeners: SiteMonitoringStateListener[] = [];
++
++  private screen: string = SCREEN_COMMON_ENTRY;
++  private featureAvailable: boolean = false;
++  private siteUrl: string = '';
++  private siteSlug: string = '';
++  private selectedTab: string = TAB_METRICS;
++  private error: string = '';
++  private errorTab: string = '';
++  private tabs: SiteMonitoringTab[] = [];
++
++  private username: string = '';
++  private accessToken: string = '';
++  private networkAvailable: boolean = true;
++
++  constructor(given: Record<string, Object>, sink: EffectSink, persistence?: SiteMonitoringPersistence) {
++    this.given = JSON.parse(JSON.stringify(given)) as Record<string, Object>;
++    this.sink = sink;
++    this.persistence = persistence !== undefined ? persistence : new InMemorySiteMonitoringPersistence();
++    this.username = this.givenString('username');
++    this.accessToken = this.givenString('accessToken');
++    this.networkAvailable = this.givenBoolean('networkAvailable', true);
++    this.siteUrl = this.givenString('siteUrl');
++    this.siteSlug = SiteMonitoringRepository.siteSlug(this.siteUrl);
++    this.tabs = SiteMonitoringRepository.createTabs();
++  }
++
++  /**
++   * Handles one of the events of the site monitoring feature.
++   */
++  async invoke(name: string, event: Record<string, Object> = {}): Promise<void> {
++    this.trace.push('FeatureStore.' + name);
++    switch (name) {
++      case EVENT_OPEN_SITE_MONITORING:
++        await this.openSiteMonitoring(event);
++        break;
++      case EVENT_RETRY_TAB:
++        await this.retryTab(event);
++        break;
++      case EVENT_URL_LOADED:
++        await this.urlLoaded(event);
++        break;
++      case EVENT_WEB_VIEW_ERROR:
++        await this.webViewError(event);
++        break;
++      case EVENT_REFRESH_TAB:
++        await this.refreshTab(event);
++        break;
++      case EVENT_OPEN_DEEP_LINK:
++        await this.openDeepLink(event);
++        break;
++      case EVENT_SELECT_TAB:
++        await this.selectTab(event);
++        break;
++      case EVENT_CANCEL_TAB:
++        await this.cancelTab(event);
++        break;
++      case EVENT_CLOSE_SITE_MONITORING:
++        await this.closeSiteMonitoring();
++        break;
++      default:
++        break;
++    }
++    this.notify();
++  }
++
++  /** Current state of the feature. */
++  snapshot(): Record<string, Object> {
++    if (this.screen === SCREEN_COMMON_ENTRY) {
++      return { 'screen': this.screen, 'featureAvailable': this.featureAvailable };
++    }
++    const tabs: Record<string, Object>[] = [];
++    for (const tab of this.tabs) {
++      tabs.push({ 'id': tab.id, 'state': tab.state, 'url': tab.url, 'error': tab.error });
++    }
++    return {
++      'screen': this.screen,
++      'featureAvailable': this.featureAvailable,
++      'siteUrl': this.siteUrl,
++      'selectedTab': this.selectedTab,
++      'loading': this.isLoading(),
++      'error': this.error,
++      'tabs': tabs
++    };
++  }
++
++  /** Current state of the feature, typed for the ui layer. */
++  viewState(): SiteMonitoringViewState {
++    const tabs: SiteMonitoringTabView[] = [];
++    for (const tab of this.tabs) {
++      tabs.push(new SiteMonitoringTabView(tab.id, tab.title, tab.state, tab.error, tab.url));
++    }
++    return new SiteMonitoringViewState(this.screen, this.featureAvailable, this.siteUrl, this.selectedTab,
++      this.isLoading(), this.error, tabs);
++  }
++
++  /** Events that were handled by the feature, in order. */
++  invoked(): string[] {
++    return this.trace.slice();
++  }
++
++  /** Identifier of the page owning the feature. */
++  ownerId(): string {
++    return 'arkts-06_site_monitoring-page-owner';
++  }
++
++  /** Registers a listener that is notified about every state change. */
++  subscribeState(listener: SiteMonitoringStateListener): void {
++    this.listeners.push(listener);
++  }
++
++  /** Removes a previously registered state listener. */
++  unsubscribeState(listener: SiteMonitoringStateListener): void {
++    const index: number = this.listeners.indexOf(listener);
++    if (index >= 0) {
++      this.listeners.splice(index, 1);
++    }
++  }
++
++  /**
++   * Opens the site monitoring screen for the site of the current session.
++   * Every tab of the screen starts loading its document.
++   */
++  private async openSiteMonitoring(event: Record<string, Object>): Promise<void> {
++    this.applyEventEnvironment(event);
++    this.screen = SCREEN_SITE_MONITORING;
++    this.featureAvailable = true;
++    this.useSite(SiteMonitoringRepository.siteSlug(this.siteUrl));
++
++    if (this.siteSlug.length === 0) {
++      this.failWith(ERROR_UNKNOWN_SITE);
++      return;
++    }
++    const credentialError: string = SiteMonitoringRepository.validateCredentials(this.username, this.accessToken);
++    if (credentialError.length > 0) {
++      this.failWith(credentialError);
++      return;
++    }
++    if (!this.networkAvailable) {
++      this.failWith(ERROR_OFFLINE);
++      return;
++    }
++    this.clearFailure();
++
++    const restored: string = await this.persistence.getSelectedTab(this.siteSlug);
++    this.selectedTab = SiteMonitoringRepository.resolveTabId(restored, this.selectedTab);
++    for (const tab of this.tabs) {
++      await this.startTab(tab);
++    }
++  }
++
++  /**
++   * Retries a tab that failed to load. The retry only succeeds when the
++   * device is online again.
++   */
++  private async retryTab(event: Record<string, Object>): Promise<void> {
++    this.applyEventEnvironment(event);
++    const tab: SiteMonitoringTab | undefined = this.findTab(this.eventString(event, EVENT_KEY_TAB));
++    if (tab === undefined) {
++      return;
++    }
++    this.screen = SCREEN_SITE_MONITORING;
++    this.featureAvailable = true;
++    if (!this.networkAvailable) {
++      this.failTab(tab, ERROR_OFFLINE);
++      return;
++    }
++    this.clearFailure();
++    this.selectedTab = tab.id;
++    await this.startTab(tab);
++  }
++
++  /**
++   * Called when a document finished loading. Documents that were not
++   * requested by the feature are ignored: the web view can report a load
++   * that finished after the user already moved on.
++   */
++  private async urlLoaded(event: Record<string, Object>): Promise<void> {
++    const tab: SiteMonitoringTab | undefined = this.findTab(this.eventString(event, EVENT_KEY_TAB));
++    if (tab === undefined) {
++      return;
++    }
++    if (tab.state !== TAB_STATE_LOADING) {
++      return;
++    }
++    tab.state = TAB_STATE_LOADED;
++    tab.error = '';
++    if (this.errorTab === tab.id) {
++      this.clearFailure();
++    }
++  }
++
++  /** Called when a document could not be displayed. */
++  private async webViewError(event: Record<string, Object>): Promise<void> {
++    const tab: SiteMonitoringTab | undefined = this.findTab(this.eventString(event, EVENT_KEY_TAB));
++    if (tab === undefined) {
++      return;
++    }
++    this.failTab(tab, ERROR_WEB_VIEW);
++  }
++
++  /** Reloads the document of a tab. */
++  private async refreshTab(event: Record<string, Object>): Promise<void> {
++    this.applyEventEnvironment(event);
++    const tab: SiteMonitoringTab | undefined = this.findTab(this.eventString(event, EVENT_KEY_TAB));
++    if (tab === undefined) {
++      return;
++    }
++    this.screen = SCREEN_SITE_MONITORING;
++    this.featureAvailable = true;
++    if (!this.networkAvailable) {
++      this.failTab(tab, ERROR_OFFLINE);
++      return;
++    }
++    this.clearFailure();
++    await this.startTab(tab, true);
++  }
++
++  /**
++   * Opens the site monitoring screen through a deep link such as
++   * `https://wordpress.com/site-monitoring/demo.wordpress.com/web-server-logs`.
++   */
++  private async openDeepLink(event: Record<string, Object>): Promise<void> {
++    this.applyEventEnvironment(event);
++    const link: SiteMonitoringLink | undefined = SiteMonitoringRepository.parseDeepLink(
++      this.eventString(event, EVENT_KEY_URL));
++    if (link === undefined) {
++      this.failWith(ERROR_INVALID_DEEP_LINK);
++      return;
++    }
++    this.screen = SCREEN_SITE_MONITORING;
++    this.featureAvailable = true;
++    this.useSite(link.siteSlug);
++
++    const credentialError: string = SiteMonitoringRepository.validateCredentials(this.username, this.accessToken);
++    if (credentialError.length > 0) {
++      this.failWith(credentialError);
++      return;
++    }
++    if (!this.networkAvailable) {
++      this.failWith(ERROR_OFFLINE);
++      return;
++    }
++    this.clearFailure();
++
++    this.selectedTab = SiteMonitoringRepository.resolveTabId(link.tabId, this.selectedTab);
++    await this.persistence.setSelectedTab(this.siteSlug, this.selectedTab);
++    for (const tab of this.tabs) {
++      await this.startTab(tab);
++    }
++  }
++
++  /** Selects a tab and remembers the selection for the site. */
++  private async selectTab(event: Record<string, Object>): Promise<void> {
++    const tab: SiteMonitoringTab | undefined = this.findTab(this.eventString(event, EVENT_KEY_TAB));
++    if (tab === undefined) {
++      return;
++    }
++    this.selectedTab = tab.id;
++    await this.persistence.setSelectedTab(this.siteSlug, tab.id);
++    if (tab.state === TAB_STATE_IDLE) {
++      await this.startTab(tab);
++    }
++  }
++
++  /** Cancels a running load, e.g. when the screen is left. */
++  private async cancelTab(event: Record<string, Object>): Promise<void> {
++    const tab: SiteMonitoringTab | undefined = this.findTab(this.eventString(event, EVENT_KEY_TAB));
++    if (tab === undefined) {
++      return;
++    }
++    if (tab.state !== TAB_STATE_LOADING) {
++      return;
++    }
++    tab.state = TAB_STATE_IDLE;
++    tab.error = '';
++    await this.sink.emit({ 'name': EFFECT_CANCEL_LOAD, 'tab': tab.id });
++  }
++
++  /** Leaves the site monitoring screen and returns to the common entry. */
++  private async closeSiteMonitoring(): Promise<void> {
++    for (const tab of this.tabs) {
++      if (tab.state === TAB_STATE_LOADING) {
++        await this.sink.emit({ 'name': EFFECT_CANCEL_LOAD, 'tab': tab.id });
++      }
++      tab.state = TAB_STATE_IDLE;
++      tab.url = '';
++      tab.error = '';
++    }
++    this.screen = SCREEN_COMMON_ENTRY;
++    this.featureAvailable = false;
++    this.clearFailure();
++  }
++
++  /**
++   * Starts loading the document of a tab. A document that is already being
++   * displayed, or that is still loading, is not requested twice.
++   */
++  private async startTab(tab: SiteMonitoringTab, force: boolean = false): Promise<void> {
++    if (!force && (tab.state === TAB_STATE_LOADING || tab.state === TAB_STATE_LOADED)) {
++      return;
++    }
++    tab.state = TAB_STATE_LOADING;
++    tab.error = '';
++    tab.url = SiteMonitoringRepository.tabUrl(this.siteSlug, tab);
++    await this.sink.emit({ 'name': EFFECT_LOAD_URL, 'tab': tab.id, 'url': tab.url });
++  }
++
++  /** Switches the feature to another site, resetting the tabs when needed. */
++  private useSite(siteSlug: string): void {
++    if (siteSlug.length === 0) {
++      return;
++    }
++    if (siteSlug === this.siteSlug && this.tabs.length > 0) {
++      return;
++    }
++    this.siteSlug = siteSlug;
++    this.siteUrl = SiteMonitoringRepository.siteUrlForSlug(siteSlug);
++    this.tabs = SiteMonitoringRepository.createTabs();
++  }
++
++  /** Marks a tab as failed and surfaces the failure on the screen. */
++  private failTab(tab: SiteMonitoringTab, code: string): void {
++    tab.state = TAB_STATE_ERROR;
++    tab.error = code;
++    this.error = code;
++    this.errorTab = tab.id;
++  }
++
++  /** Surfaces a failure that prevents the screen from working at all. */
++  private failWith(code: string): void {
++    this.error = code;
++    this.errorTab = '';
++  }
++
++  private clearFailure(): void {
++    this.error = '';
++    this.errorTab = '';
++  }
++
++  private isLoading(): boolean {
++    for (const tab of this.tabs) {
++      if (tab.state === TAB_STATE_LOADING) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  /**
++   * Finds the tab an event is about. Tabs can be addressed with the
++   * identifier of the feature (`php_logs`) as well as with the slug used in
++   * the urls of the documents (`php-logs`).
++   */
++  private findTab(tabId: string): SiteMonitoringTab | undefined {
++    if (tabId.length === 0) {
++      return undefined;
++    }
++    for (const tab of this.tabs) {
++      if (tab.id === tabId) {
++        return tab;
++      }
++    }
++    const resolved: string = SiteMonitoringRepository.tabIdForSlug(tabId);
++    if (resolved.length === 0) {
++      return undefined;
++    }
++    for (const tab of this.tabs) {
++      if (tab.id === resolved) {
++        return tab;
++      }
++    }
++    return undefined;
++  }
++
++  /**
++   * Applies the environment carried by an event. Events may report a changed
++   * connectivity, e.g. when the user retries a tab after the device came back
++   * online.
++   */
++  private applyEventEnvironment(event: Record<string, Object>): void {
++    const network: Object = event[EVENT_KEY_NETWORK_AVAILABLE];
++    if (network === true) {
++      this.networkAvailable = true;
++    } else if (network === false) {
++      this.networkAvailable = false;
++    }
++    const username: string = this.eventString(event, 'username');
++    if (username.length > 0) {
++      this.username = username;
++    }
++    const accessToken: string = this.eventString(event, 'accessToken');
++    if (accessToken.length > 0) {
++      this.accessToken = accessToken;
++    }
++    const siteUrl: string = this.eventString(event, 'siteUrl');
++    if (siteUrl.length > 0) {
++      this.siteUrl = siteUrl;
++    }
++  }
++
++  private givenString(key: string): string {
++    const value: Object = this.given[key];
++    return typeof value === 'string' ? value : '';
++  }
++
++  private givenBoolean(key: string, fallback: boolean): boolean {
++    const value: Object = this.given[key];
++    if (value === true) {
++      return true;
++    }
++    if (value === false) {
++      return false;
++    }
++    return fallback;
++  }
++
++  private eventString(event: Record<string, Object>, key: string): string {
++    const value: Object = event[key];
++    return typeof value === 'string' ? value : '';
++  }
++
++  private notify(): void {
++    const state: SiteMonitoringViewState = this.viewState();
++    for (const listener of this.listeners) {
++      listener(state);
++    }
++  }
++}
+diff --git a/entry/src/main/ets/model/SiteMonitoringTypes.ets b/entry/src/main/ets/model/SiteMonitoringTypes.ets
+new file mode 100644
+index 0000000..8c329e1
+--- /dev/null
++++ b/entry/src/main/ets/model/SiteMonitoringTypes.ets
+@@ -0,0 +1,146 @@
++/**
++ * Domain vocabulary shared by the Site Monitoring feature.
++ *
++ * The Site Monitoring screen (introduced in 24.2) renders the WordPress.com
++ * site monitoring pages for a single site. Every tab of the screen is backed
++ * by a remote document that is displayed inside an embedded web view, so the
++ * feature is modelled as a small state machine that drives those documents.
++ */
++
++/**
++ * Sink used by the feature to hand over the effects the application owns.
++ * Every effect is a plain record so that it can be observed by any consumer
++ * (the UI dispatcher in the app, the platform bridge in the application
++ * context, ...).
++ */
++export interface EffectSink {
++  emit(effect: Record<string, Object>): Promise<void>;
++}
++
++/** Listener notified whenever the feature publishes a new state snapshot. */
++export type SiteMonitoringStateListener = (state: SiteMonitoringViewState) => void;
++
++/** Screens the feature can be displayed on. */
++export const SCREEN_COMMON_ENTRY: string = 'common_entry';
++export const SCREEN_SITE_MONITORING: string = 'site_monitoring';
++
++/** Identifier of the tabs hosted by the site monitoring screen. */
++export const TAB_METRICS: string = 'metrics';
++export const TAB_PHP_LOGS: string = 'php_logs';
++export const TAB_WEB_SERVER_LOGS: string = 'web_server_logs';
++
++/** Lifecycle of a single tab document. */
++export const TAB_STATE_IDLE: string = 'idle';
++export const TAB_STATE_LOADING: string = 'loading';
++export const TAB_STATE_LOADED: string = 'loaded';
++export const TAB_STATE_ERROR: string = 'error';
++
++/** Failure codes reported by the feature. */
++export const ERROR_OFFLINE: string = 'offline';
++export const ERROR_MISSING_USERNAME: string = 'missing_username';
++export const ERROR_MISSING_TOKEN: string = 'missing_token';
++export const ERROR_WEB_VIEW: string = 'webview_error';
++export const ERROR_INVALID_DEEP_LINK: string = 'invalid_deep_link';
++export const ERROR_UNKNOWN_SITE: string = 'unknown_site';
++
++/** Effects owned by the application. */
++export const EFFECT_LOAD_URL: string = 'loadUrl';
++export const EFFECT_CANCEL_LOAD: string = 'cancelLoad';
++
++/** Events accepted by the feature. */
++export const EVENT_OPEN_SITE_MONITORING: string = 'openSiteMonitoring';
++export const EVENT_RETRY_TAB: string = 'retryTab';
++export const EVENT_URL_LOADED: string = 'urlLoaded';
++export const EVENT_WEB_VIEW_ERROR: string = 'webViewError';
++export const EVENT_REFRESH_TAB: string = 'refreshTab';
++export const EVENT_OPEN_DEEP_LINK: string = 'openDeepLink';
++export const EVENT_SELECT_TAB: string = 'selectTab';
++export const EVENT_CANCEL_TAB: string = 'cancelTab';
++export const EVENT_CLOSE_SITE_MONITORING: string = 'closeSiteMonitoring';
++
++/** Keys used by the events accepted by the feature. */
++export const EVENT_KEY_TAB: string = 'tab';
++export const EVENT_KEY_URL: string = 'url';
++export const EVENT_KEY_NETWORK_AVAILABLE: string = 'networkAvailable';
++
++/** Configuration of a site monitoring tab. */
++export class SiteMonitoringTabConfig {
++  id: string;
++  title: string;
++  slug: string;
++
++  constructor(id: string, title: string, slug: string) {
++    this.id = id;
++    this.title = title;
++    this.slug = slug;
++  }
++}
++
++/** Runtime state of a single site monitoring tab. */
++export class SiteMonitoringTab {
++  id: string;
++  title: string;
++  slug: string;
++  url: string;
++  state: string;
++  error: string;
++
++  constructor(config: SiteMonitoringTabConfig) {
++    this.id = config.id;
++    this.title = config.title;
++    this.slug = config.slug;
++    this.url = '';
++    this.state = TAB_STATE_IDLE;
++    this.error = '';
++  }
++}
++
++/** A site monitoring deep link that was recognised by the feature. */
++export class SiteMonitoringLink {
++  siteSlug: string;
++  tabId: string;
++
++  constructor(siteSlug: string, tabId: string) {
++    this.siteSlug = siteSlug;
++    this.tabId = tabId;
++  }
++}
++
++/** Typed view of a single tab, used by the ui layer. */
++export class SiteMonitoringTabView {
++  id: string;
++  title: string;
++  state: string;
++  error: string;
++  url: string;
++
++  constructor(id: string, title: string, state: string, error: string, url: string) {
++    this.id = id;
++    this.title = title;
++    this.state = state;
++    this.error = error;
++    this.url = url;
++  }
++}
++
++/** Typed view of the state of the feature, used by the ui layer. */
++export class SiteMonitoringViewState {
++  screen: string;
++  featureAvailable: boolean;
++  siteUrl: string;
++  selectedTab: string;
++  loading: boolean;
++  error: string;
++  tabs: SiteMonitoringTabView[];
++
++  constructor(screen: string, featureAvailable: boolean, siteUrl: string, selectedTab: string,
++    loading: boolean, error: string, tabs: SiteMonitoringTabView[]) {
++    this.screen = screen;
++    this.featureAvailable = featureAvailable;
++    this.siteUrl = siteUrl;
++    this.selectedTab = selectedTab;
++    this.loading = loading;
++    this.error = error;
++    this.tabs = tabs;
++  }
++}
+diff --git a/entry/src/main/ets/model/SiteSession.ets b/entry/src/main/ets/model/SiteSession.ets
+new file mode 100644
+index 0000000..1171d96
+--- /dev/null
++++ b/entry/src/main/ets/model/SiteSession.ets
+@@ -0,0 +1,51 @@
++/**
++ * Session of the application.
++ *
++ * The site monitoring screen is opened for a site the user is signed in to.
++ * The session keeps the information the screen needs to request the monitored
++ * documents. The values are filled in by the sign in flow of the application.
++ */
++export class SiteSession {
++  private static instance: SiteSession | undefined;
++
++  private siteUrl: string = '';
++  private username: string = '';
++  private accessToken: string = '';
++
++  /** The session of the application. */
++  static getInstance(): SiteSession {
++    if (SiteSession.instance === undefined) {
++      SiteSession.instance = new SiteSession();
++    }
++    return SiteSession.instance;
++  }
++
++  /** Site the user is currently working on, e.g. `https://demo.wordpress.com`. */
++  currentSiteUrl(): string {
++    return this.siteUrl;
++  }
++
++  /** Name of the signed in user. */
++  currentUsername(): string {
++    return this.username;
++  }
++
++  /** Token used to authenticate the monitored documents. */
++  currentAccessToken(): string {
++    return this.accessToken;
++  }
++
++  /** Signs a user in for the given site. */
++  signIn(siteUrl: string, username: string, accessToken: string): void {
++    this.siteUrl = siteUrl;
++    this.username = username;
++    this.accessToken = accessToken;
++  }
++
++  /** Signs the current user out. */
++  signOut(): void {
++    this.siteUrl = '';
++    this.username = '';
++    this.accessToken = '';
++  }
++}
+diff --git a/entry/src/main/ets/pages/FeaturePageOwner.ets b/entry/src/main/ets/pages/FeaturePageOwner.ets
+index 2066ea8..24bb747 100644
+--- a/entry/src/main/ets/pages/FeaturePageOwner.ets
++++ b/entry/src/main/ets/pages/FeaturePageOwner.ets
+@@ -1,5 +1,139 @@
+-import { common } from '@kit.AbilityKit'; import { EffectSink, FeatureStore } from '../model/FeatureStore';
+-export class MountedFeaturePageOwner { private store:FeatureStore; constructor(store:FeatureStore){this.store=store;} async waitUntilReady():Promise<void>{} async invoke(name:string,event:Record<string,Object>):Promise<void>{await this.store.invoke(name,event);} currentState():Record<string,Object>{return this.store.snapshot();} invoked():string[]{return this.store.invoked();} ownerId():string{return this.store.ownerId();} }
+-class NoopSink implements EffectSink { async emit(_v:Record<string,Object>):Promise<void>{} }
+-class Runtime { private fixture:Record<string,Object>=JSON.parse('{}') as Record<string,Object>; private sink:EffectSink=new NoopSink(); private owner:MountedFeaturePageOwner|undefined; configure(_c:common.UIAbilityContext,g:Record<string,Object>,s:EffectSink):void{this.fixture=g;this.sink=s;this.owner=undefined;} configureDefault(_c:common.UIAbilityContext):void{this.fixture=JSON.parse('{}') as Record<string,Object>;this.owner=undefined;} createOwner():MountedFeaturePageOwner{if(!this.owner)this.owner=new MountedFeaturePageOwner(new FeatureStore(this.fixture,this.sink));return this.owner;} async waitForOwner():Promise<MountedFeaturePageOwner>{return this.createOwner();}}
+-export const FeaturePageRuntime=new Runtime();
++import { common } from '@kit.AbilityKit';
++import { EffectSink, FeatureStore } from '../model/FeatureStore';
++import { SiteMonitoringEffectBus } from '../model/SiteMonitoringEffectBus';
++import { SiteMonitoringEnvironment } from '../model/SiteMonitoringEnvironment';
++import {
++  InMemorySiteMonitoringPersistence,
++  SiteMonitoringPersistence
++} from '../model/SiteMonitoringPersistence';
++import { SiteMonitoringStateListener, SiteMonitoringViewState } from '../model/SiteMonitoringTypes';
++
++/**
++ * Page owner of the site monitoring feature.
++ *
++ * The owner is the handle the ui uses to talk to the feature: it forwards the
++ * events of the screen and publishes the state the screen renders.
++ */
++export class MountedFeaturePageOwner {
++  private store: FeatureStore;
++
++  constructor(store: FeatureStore) {
++    this.store = store;
++  }
++
++  /**
++   * Resolves once the feature is ready to be used. The feature is ready as
++   * soon as the owner exists, the state of the site is read when the screen
++   * asks for it.
++   */
++  async waitUntilReady(): Promise<void> {
++  }
++
++  /** Handles one of the events of the site monitoring feature. */
++  async invoke(name: string, event: Record<string, Object> = {}): Promise<void> {
++    await this.store.invoke(name, event);
++  }
++
++  /** Current state of the feature. */
++  currentState(): Record<string, Object> {
++    return this.store.snapshot();
++  }
++
++  /** Current state of the feature, typed for the ui layer. */
++  currentViewState(): SiteMonitoringViewState {
++    return this.store.viewState();
++  }
++
++  /** Events that were handled by the feature, in order. */
++  invoked(): string[] {
++    return this.store.invoked();
++  }
++
++  /** Identifier of the page owning the feature. */
++  ownerId(): string {
++    return this.store.ownerId();
++  }
++
++  /** Registers a listener that is notified about every state change. */
++  subscribeState(listener: SiteMonitoringStateListener): void {
++    this.store.subscribeState(listener);
++  }
++
++  /** Removes a previously registered state listener. */
++  unsubscribeState(listener: SiteMonitoringStateListener): void {
++    this.store.unsubscribeState(listener);
++  }
++}
++
++/** Sink that drops every effect, used when the feature is not on screen. */
++class NoopSink implements EffectSink {
++  async emit(_effect: Record<string, Object>): Promise<void> {
++  }
++}
++
++/** Sink that hands the effects over to the ui. */
++class BusEffectSink implements EffectSink {
++  async emit(effect: Record<string, Object>): Promise<void> {
++    SiteMonitoringEffectBus.dispatch(effect);
++  }
++}
++
++/**
++ * Runtime that owns the mounted page owner of the feature.
++ *
++ * The runtime is configured by the application context with the environment
++ * the feature works with (the site of the session, the credentials of the
++ * signed in user and the connectivity of the device).
++ */
++class Runtime {
++  private fixture: Record<string, Object> = JSON.parse('{}') as Record<string, Object>;
++  private sink: EffectSink = new NoopSink();
++  private owner: MountedFeaturePageOwner | undefined;
++  private persistence: SiteMonitoringPersistence = new InMemorySiteMonitoringPersistence();
++  private deepLink: string = '';
++
++  /** Deep link the feature has to be opened with, if any. */
++  pendingDeepLink(): string {
++    return this.deepLink;
++  }
++
++  /** Remembers the deep link the feature has to be opened with. */
++  setPendingDeepLink(url: string): void {
++    this.deepLink = url;
++  }
++
++  /** Configures the feature with an explicit environment and sink. */
++  configure(_context: common.UIAbilityContext, given: Record<string, Object>, sink: EffectSink): void {
++    this.fixture = given;
++    this.sink = sink;
++    this.persistence = new InMemorySiteMonitoringPersistence();
++    this.owner = undefined;
++  }
++
++  /**
++   * Configures the feature with the environment of the running application.
++   * The storage used to remember the selected tab is provided by the
++   * application context.
++   */
++  configureDefault(_context: common.UIAbilityContext, persistence?: SiteMonitoringPersistence): void {
++    this.fixture = SiteMonitoringEnvironment.fixture();
++    this.sink = new BusEffectSink();
++    this.persistence = persistence !== undefined ? persistence : new InMemorySiteMonitoringPersistence();
++    this.owner = undefined;
++  }
++
++  /** The mounted owner of the feature, created on first use. */
++  createOwner(): MountedFeaturePageOwner {
++    if (!this.owner) {
++      this.owner = new MountedFeaturePageOwner(new FeatureStore(this.fixture, this.sink, this.persistence));
++    }
++    return this.owner;
++  }
++
++  /** Waits for the mounted owner of the feature. */
++  async waitForOwner(): Promise<MountedFeaturePageOwner> {
++    return this.createOwner();
++  }
++}
++
++export const FeaturePageRuntime = new Runtime();
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index f97483c..1a104c6 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -1,2 +1,93 @@
+-import { MountedFeaturePageOwner, FeaturePageRuntime } from './FeaturePageOwner';
+-@Entry @Component struct Index { private owner:MountedFeaturePageOwner=FeaturePageRuntime.createOwner(); @State summary:string='Loading'; aboutToAppear():void{void this.refresh();} private async refresh():Promise<void>{await this.owner.waitUntilReady();this.summary=JSON.stringify(this.owner.currentState());} build(){Column({space:14}){Text('WordPress feature').fontSize(28).fontWeight(FontWeight.Bold);Text(this.summary).fontSize(14)}.width('100%').height('100%').padding(24)}}
++import { common } from '@kit.AbilityKit';
++import { FeaturePageRuntime, MountedFeaturePageOwner } from './FeaturePageOwner';
++import { SiteMonitoringPreferences } from '../model/SiteMonitoringPreferences';
++import { SiteSession } from '../model/SiteSession';
++
++/**
++ * Common entry surface of the application.
++ *
++ * The entry surface is the place the site monitoring feature is started
++ * from: it holds the session the site monitoring documents are requested
++ * with and opens the site monitoring screen for the site of that session.
++ */
++@Entry
++@Component
++struct Index {
++  private owner: MountedFeaturePageOwner = FeaturePageRuntime.createOwner();
++  @State private siteUrl: string = '';
++  @State private username: string = '';
++  @State private accessToken: string = '';
++  @State private summary: string = '';
++
++  aboutToAppear(): void {
++    const session: SiteSession = SiteSession.getInstance();
++    this.siteUrl = session.currentSiteUrl();
++    this.username = session.currentUsername();
++    this.accessToken = session.currentAccessToken();
++    void this.refresh();
++  }
++
++  build() {
++    Column({ space: 16 }) {
++      Text($r('app.string.app_name')).fontSize(28).fontWeight(FontWeight.Bold)
++      Text($r('app.string.site_monitoring_entry_description')).fontSize(14).fontColor('#666666')
++
++      Column({ space: 8 }) {
++        TextInput({ placeholder: 'https://demo.wordpress.com', text: this.siteUrl })
++          .onChange((value: string): void => {
++            this.siteUrl = value;
++          })
++        TextInput({ placeholder: 'Username', text: this.username })
++          .onChange((value: string): void => {
++            this.username = value;
++          })
++        TextInput({ placeholder: 'Access token', text: this.accessToken })
++          .onChange((value: string): void => {
++            this.accessToken = value;
++          })
++        Button($r('app.string.site_monitoring_sign_in'))
++          .onClick((): void => {
++            this.signIn();
++          })
++      }
++      .width('100%')
++      .alignItems(HorizontalAlign.Start)
++
++      Button($r('app.string.site_monitoring_open'))
++        .onClick((): void => {
++          this.openSiteMonitoring();
++        })
++
++      Text(this.summary).fontSize(12).fontColor('#999999')
++    }
++    .width('100%')
++    .height('100%')
++    .padding(24)
++    .alignItems(HorizontalAlign.Start)
++  }
++
++  private async refresh(): Promise<void> {
++    await this.owner.waitUntilReady();
++    this.summary = JSON.stringify(this.owner.currentState());
++  }
++
++  /**
++   * Stores the session the site monitoring documents are requested with and
++   * hands the updated environment over to the feature.
++   */
++  private signIn(): void {
++    SiteSession.getInstance().signIn(this.siteUrl.trim(), this.username.trim(), this.accessToken.trim());
++    const context: common.UIAbilityContext | undefined =
++      this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
++    if (context !== undefined) {
++      FeaturePageRuntime.configureDefault(context, new SiteMonitoringPreferences(context));
++      this.owner = FeaturePageRuntime.createOwner();
++    }
++    void this.refresh();
++  }
++
++  private openSiteMonitoring(): void {
++    this.getUIContext().getRouter().pushUrl({ url: 'pages/SiteMonitoring' }).catch((): void => {
++    });
++  }
++}
+diff --git a/entry/src/main/ets/pages/SiteMonitoring.ets b/entry/src/main/ets/pages/SiteMonitoring.ets
+new file mode 100644
+index 0000000..88a7da9
+--- /dev/null
++++ b/entry/src/main/ets/pages/SiteMonitoring.ets
+@@ -0,0 +1,376 @@
++import { webview } from '@kit.ArkWeb';
++import { FeaturePageRuntime, MountedFeaturePageOwner } from './FeaturePageOwner';
++import { SiteMonitoringEffectBus } from '../model/SiteMonitoringEffectBus';
++import { SiteMonitoringEnvironment } from '../model/SiteMonitoringEnvironment';
++import { SiteMonitoringRepository } from '../model/SiteMonitoringRepository';
++import {
++  EFFECT_CANCEL_LOAD,
++  EFFECT_LOAD_URL,
++  ERROR_WEB_VIEW,
++  SiteMonitoringStateListener,
++  SiteMonitoringTabConfig,
++  SiteMonitoringViewState,
++  TAB_STATE_ERROR,
++  TAB_STATE_IDLE,
++  TAB_STATE_LOADING
++} from '../model/SiteMonitoringTypes';
++
++/**
++ * Screen that shows the site monitoring documents of a site.
++ *
++ * The screen hosts one embedded web view per tab. The documents themselves
++ * are requested by the feature: the page only applies the effects it
++ * receives, it never decides on its own which document has to be loaded.
++ */
++@Entry
++@Component
++struct SiteMonitoring {
++  @State private tabStates: string[] = [];
++  @State private tabErrors: string[] = [];
++  @State private tabUrls: string[] = [];
++  @State private selectedIndex: number = 0;
++  @State private screenError: string = '';
++  @State private siteUrl: string = '';
++
++  private readonly tabConfigs: SiteMonitoringTabConfig[] = SiteMonitoringRepository.tabs();
++  private readonly controllers: webview.WebviewController[] = [
++    new webview.WebviewController(),
++    new webview.WebviewController(),
++    new webview.WebviewController()
++  ];
++  private owner: MountedFeaturePageOwner = FeaturePageRuntime.createOwner();
++  private effectSubscription: number = 0;
++  private stateListener: SiteMonitoringStateListener | undefined = undefined;
++  private documents: Map<string, string> = new Map();
++  private rendered: boolean = false;
++
++  aboutToAppear(): void {
++    this.effectSubscription = SiteMonitoringEffectBus.subscribe((effect: Record<string, Object>): void => {
++      this.applyEffect(effect);
++    });
++    this.stateListener = (state: SiteMonitoringViewState): void => {
++      this.applyState(state);
++    };
++    this.owner.subscribeState(this.stateListener);
++    this.applyState(this.owner.currentViewState());
++    this.openScreen();
++  }
++
++  aboutToDisappear(): void {
++    // The screen is gone: no effect may be delivered to it anymore.
++    SiteMonitoringEffectBus.unsubscribe(this.effectSubscription);
++    void this.owner.invoke('closeSiteMonitoring', {});
++    this.stopDocuments();
++    if (this.stateListener !== undefined) {
++      this.owner.unsubscribeState(this.stateListener);
++      this.stateListener = undefined;
++    }
++  }
++
++  build() {
++    Column() {
++      Row() {
++        Column({ space: 2 }) {
++          Text($r('app.string.site_monitoring_title')).fontSize(22).fontWeight(FontWeight.Bold)
++          Text(this.siteUrl).fontSize(12).fontColor('#666666')
++        }
++        .layoutWeight(1)
++        .alignItems(HorizontalAlign.Start)
++        Button($r('app.string.site_monitoring_refresh'))
++          .fontSize(14)
++          .onClick((): void => {
++            this.refreshCurrentTab();
++          })
++      }
++      .width('100%')
++      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
++
++      if (this.isScreenError(this.screenError)) {
++        this.screenErrorView()
++      } else {
++        Tabs({ barPosition: BarPosition.End, index: this.selectedIndex }) {
++          ForEach(this.tabConfigs, (config: SiteMonitoringTabConfig) => {
++            TabContent() {
++              this.tabContent(config.id)
++            }.tabBar(config.title)
++          }, (config: SiteMonitoringTabConfig): string => config.id)
++        }
++        .onChange((index: number): void => {
++          this.onTabChanged(index);
++        })
++        .barHeight(48)
++        .width('100%')
++        .layoutWeight(1)
++      }
++    }
++    .width('100%')
++    .height('100%')
++    .backgroundColor('#FFFFFF')
++    .onAppear((): void => {
++      this.rendered = true;
++    })
++  }
++
++  @Builder
++  tabContent(tabId: string) {
++    Stack({ alignContent: Alignment.Center }) {
++      Web({ src: this.urlOf(tabId), controller: this.controllerFor(tabId) })
++        .width('100%')
++        .height('100%')
++        .domStorageAccess(true)
++        .javaScriptAccess(true)
++        .onPageEnd((): void => {
++          this.onUrlLoaded(tabId);
++        })
++        .onErrorReceive((): void => {
++          this.onWebViewError(tabId);
++        })
++
++      if (this.isPending(this.stateOf(tabId))) {
++        Column({ space: 8 }) {
++          LoadingProgress().width(40).height(40).color('#000000')
++          Text($r('app.string.site_monitoring_loading')).fontSize(14)
++        }
++      }
++
++      if (this.stateOf(tabId) === TAB_STATE_ERROR) {
++        Column({ space: 12 }) {
++          Text(this.errorText(this.errorOf(tabId))).fontSize(14).textAlign(TextAlign.Center)
++          Button($r('app.string.site_monitoring_retry'))
++            .onClick((): void => {
++              this.onRetry(tabId);
++            })
++        }
++        .padding(24)
++      }
++    }
++    .width('100%')
++    .height('100%')
++  }
++
++  @Builder
++  screenErrorView() {
++    Column({ space: 12 }) {
++      Text(this.errorText(this.screenError)).fontSize(14).textAlign(TextAlign.Center)
++      Button($r('app.string.site_monitoring_retry'))
++        .onClick((): void => {
++          this.onRetry(this.currentTabId());
++        })
++      Button($r('app.string.site_monitoring_back'))
++        .onClick((): void => {
++          this.close();
++        })
++    }
++    .width('100%')
++    .height('100%')
++    .justifyContent(FlexAlign.Center)
++    .padding(24)
++  }
++
++  /**
++   * Opens the screen: through the deep link the screen was started with or
++   * through the regular entry point of the feature.
++   */
++  private openScreen(): void {
++    const deepLink: string = FeaturePageRuntime.pendingDeepLink();
++    if (deepLink.length > 0) {
++      FeaturePageRuntime.setPendingDeepLink('');
++      void this.owner.invoke('openDeepLink', { 'url': deepLink });
++      return;
++    }
++    void this.owner.invoke('openSiteMonitoring', {});
++  }
++
++  /** Applies an effect of the feature to the embedded web views. */
++  private applyEffect(effect: Record<string, Object>): void {
++    const name: string = this.stringValue(effect['name']);
++    if (name === EFFECT_LOAD_URL) {
++      const tabId: string = this.stringValue(effect['tab']);
++      const url: string = this.stringValue(effect['url']);
++      this.documents.set(tabId, url);
++      this.reloadDocument(tabId, url);
++      return;
++    }
++    if (name === EFFECT_CANCEL_LOAD) {
++      const tabId: string = this.stringValue(effect['tab']);
++      this.documents.delete(tabId);
++      this.cancelDocument(tabId);
++    }
++  }
++
++  /** Renders the state published by the feature. */
++  private applyState(state: SiteMonitoringViewState): void {
++    this.siteUrl = state.siteUrl;
++    this.screenError = state.error;
++    const states: string[] = [];
++    const errors: string[] = [];
++    const urls: string[] = [];
++    for (const tab of state.tabs) {
++      states.push(tab.state);
++      errors.push(tab.error);
++      urls.push(tab.url);
++    }
++    this.tabStates = states;
++    this.tabErrors = errors;
++    this.tabUrls = urls;
++    const index: number = this.indexOfTab(state.selectedTab);
++    if (index >= 0) {
++      this.selectedIndex = index;
++    }
++  }
++
++  /**
++   * Loads a document into the web view of a tab. A document that is shown for
++   * the first time is loaded by the web view itself as soon as it is created,
++   * a document that is already displayed is reloaded.
++   */
++  private reloadDocument(tabId: string, url: string): void {
++    if (!this.rendered || url.length === 0) {
++      return;
++    }
++    if (this.urlOf(tabId) !== url) {
++      return;
++    }
++    const index: number = this.indexOfTab(tabId);
++    if (index < 0 || index >= this.controllers.length) {
++      return;
++    }
++    try {
++      this.controllers[index].loadUrl(url);
++    } catch (error) {
++      // The web view of a tab that was never shown is not ready yet, it
++      // loads the document as soon as it is created.
++    }
++  }
++
++  private cancelDocument(tabId: string): void {
++    const index: number = this.indexOfTab(tabId);
++    if (index < 0 || index >= this.controllers.length) {
++      return;
++    }
++    try {
++      this.controllers[index].stop();
++    } catch (error) {
++    }
++  }
++
++  private stopDocuments(): void {
++    for (const controller of this.controllers) {
++      try {
++        controller.stop();
++      } catch (error) {
++      }
++    }
++  }
++
++  private controllerFor(tabId: string): webview.WebviewController {
++    const index: number = this.indexOfTab(tabId);
++    if (index >= 0 && index < this.controllers.length) {
++      return this.controllers[index];
++    }
++    return this.controllers[0];
++  }
++
++  private onUrlLoaded(tabId: string): void {
++    void this.owner.invoke('urlLoaded', { 'tab': tabId });
++  }
++
++  private onWebViewError(tabId: string): void {
++    if (!this.documents.has(tabId)) {
++      return;
++    }
++    void this.owner.invoke('webViewError', { 'tab': tabId });
++  }
++
++  private onRetry(tabId: string): void {
++    void this.owner.invoke('retryTab', {
++      'tab': tabId,
++      'networkAvailable': SiteMonitoringEnvironment.networkAvailable()
++    });
++  }
++
++  private onTabChanged(index: number): void {
++    if (index < 0 || index >= this.tabConfigs.length || index === this.selectedIndex) {
++      return;
++    }
++    this.selectedIndex = index;
++    void this.owner.invoke('selectTab', { 'tab': this.tabConfigs[index].id });
++  }
++
++  private refreshCurrentTab(): void {
++    void this.owner.invoke('refreshTab', {
++      'tab': this.currentTabId(),
++      'networkAvailable': SiteMonitoringEnvironment.networkAvailable()
++    });
++  }
++
++  private currentTabId(): string {
++    if (this.selectedIndex >= 0 && this.selectedIndex < this.tabConfigs.length) {
++      return this.tabConfigs[this.selectedIndex].id;
++    }
++    return '';
++  }
++
++  private indexOfTab(tabId: string): number {
++    for (let index: number = 0; index < this.tabConfigs.length; index++) {
++      if (this.tabConfigs[index].id === tabId) {
++        return index;
++      }
++    }
++    return -1;
++  }
++
++  private stateOf(tabId: string): string {
++    const index: number = this.indexOfTab(tabId);
++    if (index < 0 || index >= this.tabStates.length) {
++      return '';
++    }
++    return this.tabStates[index];
++  }
++
++  private errorOf(tabId: string): string {
++    const index: number = this.indexOfTab(tabId);
++    if (index < 0 || index >= this.tabErrors.length) {
++      return '';
++    }
++    return this.tabErrors[index];
++  }
++
++  /** Document the web view of a tab has to display. */
++  private urlOf(tabId: string): string {
++    const index: number = this.indexOfTab(tabId);
++    if (index < 0 || index >= this.tabUrls.length) {
++      return '';
++    }
++    return this.tabUrls[index];
++  }
++
++  /** A document that was requested but is not displayed yet. */
++  private isPending(state: string): boolean {
++    return state === TAB_STATE_LOADING || state === TAB_STATE_IDLE;
++  }
++
++  /** Failures that prevent the screen from working at all. */
++  private isScreenError(code: string): boolean {
++    return code.length > 0 && code !== ERROR_WEB_VIEW;
++  }
++
++  private errorText(code: string): string {
++    return SiteMonitoringRepository.messageForError(code);
++  }
++
++  private stringValue(value: Object): string {
++    return typeof value === 'string' ? value : '';
++  }
++
++  private close(): void {
++    const router = this.getUIContext().getRouter();
++    const state = router.getState();
++    if (state.index > 0) {
++      router.back();
++      return;
++    }
++    router.replaceUrl({ url: 'pages/Index' }).catch((): void => {
++    });
++  }
++}
+diff --git a/entry/src/main/module.json5 b/entry/src/main/module.json5
+index e54f206..1ed94a7 100644
+--- a/entry/src/main/module.json5
++++ b/entry/src/main/module.json5
+@@ -11,6 +11,21 @@
+     "deliveryWithInstall": true,
+     "installationFree": false,
+     "pages": "$profile:main_pages",
++    "requestPermissions": [
++      {
++        "name": "ohos.permission.INTERNET"
++      },
++      {
++        "name": "ohos.permission.GET_NETWORK_INFO",
++        "reason": "$string:permission_network_info_reason",
++        "usedScene": {
++          "abilities": [
++            "EntryAbility"
++          ],
++          "when": "inuse"
++        }
++      }
++    ],
+     "abilities": [
+       {
+         "name": "EntryAbility",
+@@ -29,6 +44,21 @@
+             "actions": [
+               "action.system.home"
+             ]
++          },
++          {
++            "entities": [
++              "entity.system.browsable"
++            ],
++            "actions": [
++              "ohos.want.action.viewData"
++            ],
++            "uris": [
++              {
++                "scheme": "https",
++                "host": "wordpress.com",
++                "pathStartWith": "/site-monitoring"
++              }
++            ]
+           }
+         ]
+       }
+diff --git a/entry/src/main/resources/base/element/string.json b/entry/src/main/resources/base/element/string.json
+index 29ec58e..0fee3d0 100644
+--- a/entry/src/main/resources/base/element/string.json
++++ b/entry/src/main/resources/base/element/string.json
+@@ -11,6 +11,42 @@
+     {
+       "name": "app_name",
+       "value": "WordPress Site Monitoring"
++    },
++    {
++      "name": "site_monitoring_title",
++      "value": "Site Monitoring"
++    },
++    {
++      "name": "site_monitoring_entry_description",
++      "value": "Review the metrics and the logs of the site you are signed in to."
++    },
++    {
++      "name": "site_monitoring_open",
++      "value": "Open Site Monitoring"
++    },
++    {
++      "name": "site_monitoring_sign_in",
++      "value": "Sign in"
++    },
++    {
++      "name": "site_monitoring_refresh",
++      "value": "Refresh"
++    },
++    {
++      "name": "site_monitoring_retry",
++      "value": "Retry"
++    },
++    {
++      "name": "site_monitoring_back",
++      "value": "Back"
++    },
++    {
++      "name": "site_monitoring_loading",
++      "value": "Loading..."
++    },
++    {
++      "name": "permission_network_info_reason",
++      "value": "The connectivity of the device is needed to load the site monitoring documents."
+     }
+   ]
+ }
+diff --git a/entry/src/main/resources/base/profile/main_pages.json b/entry/src/main/resources/base/profile/main_pages.json
+index 1898d94..2e6a289 100644
+--- a/entry/src/main/resources/base/profile/main_pages.json
++++ b/entry/src/main/resources/base/profile/main_pages.json
+@@ -1,5 +1,6 @@
+ {
+   "src": [
+-    "pages/Index"
++    "pages/Index",
++    "pages/SiteMonitoring"
+   ]
+ }

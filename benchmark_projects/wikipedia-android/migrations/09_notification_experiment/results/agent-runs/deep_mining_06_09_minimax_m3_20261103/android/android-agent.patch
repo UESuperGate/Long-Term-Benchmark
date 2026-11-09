@@ -1,0 +1,1527 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index a2a2bac..7b08e65 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -1,4 +1,9 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
++    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
++    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
++    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
++    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
++
+     <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Wikipedia Evergreen Base">
+         <activity android:name="org.wikipedia.notificationexp.BenchmarkActivity" android:exported="true">
+             <intent-filter>
+@@ -6,5 +11,12 @@
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+         </activity>
++        <activity android:name="org.wikipedia.notificationexp.ui.ArticleActivity" android:exported="false" />
++        <receiver android:name="org.wikipedia.notificationexp.platform.RecommendedReadingAlarmReceiver" android:exported="false" />
++        <receiver android:name="org.wikipedia.notificationexp.platform.BootCompletedReceiver" android:exported="true">
++            <intent-filter>
++                <action android:name="android.intent.action.BOOT_COMPLETED" />
++            </intent-filter>
++        </receiver>
+     </application>
+ </manifest>
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/BenchmarkActivity.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/BenchmarkActivity.kt
+index d2f5746..a764229 100644
+--- a/app/src/main/kotlin/org/wikipedia/notificationexp/BenchmarkActivity.kt
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/BenchmarkActivity.kt
+@@ -2,27 +2,134 @@ package org.wikipedia.notificationexp
+ 
+ import android.app.Activity
+ import android.os.Bundle
++import android.os.Looper
++import android.view.View
+ import android.widget.Button
+ import android.widget.LinearLayout
+ import android.widget.TextView
+ import org.json.JSONObject
++import org.wikipedia.notificationexp.platform.RecommendedReadingNotification
+ 
++/**
++ * The entry page of the app. It renders the state of the recommended reading notification
++ * experiment and dispatches the events of the page to its owner.
++ */
+ class BenchmarkActivity : Activity() {
++
+     lateinit var pageOwner: NotificationExpPageOwner
+         private set
++
+     private lateinit var status: TextView
++    private lateinit var header: TextView
++    private lateinit var eligibility: TextView
++    private lateinit var experiment: TextView
++    private lateinit var schedule: TextView
++    private lateinit var notification: TextView
++    private lateinit var error: TextView
++    private lateinit var retry: Button
++
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         pageOwner = NotificationExpPageOwner(this)
+-        pageOwner.mount(JSONObject(intent.getStringExtra("runtimeGiven") ?: "{}"))
+-        status = TextView(this).apply { textSize = 20f }
+-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32)
+-            addView(TextView(this@BenchmarkActivity).apply { text = "Wikipedia — Recommended-reading notification experiment V1"; textSize = 28f })
++        pageOwner.mount(JSONObject(runtimeGiven()))
++        val savedState = savedInstanceState?.getString(STATE_SNAPSHOT)
++        if (savedState != null) {
++            pageOwner.restore(JSONObject(savedState))
++        }
++        RecommendedReadingNotification.createChannel(this)
++        status = TextView(this).apply { textSize = 16f }
++        eligibility = TextView(this).apply { textSize = 18f }
++        experiment = TextView(this).apply { textSize = 18f }
++        schedule = TextView(this).apply { textSize = 18f }
++        notification = TextView(this).apply { textSize = 18f }
++        error = TextView(this).apply { textSize = 18f }
++        retry = Button(this).apply {
++            text = "Retry"
++            setOnClickListener { dispatch(JSONObject().put("name", NotificationExpPageOwner.EVENT_RETRY)) }
++        }
++        val layout = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(32, 32, 32, 32)
++            addView(
++                TextView(this@BenchmarkActivity).apply {
++                    text = "Wikipedia — Recommended-reading notification experiment V1"
++                    textSize = 28f
++                }.also { header = it }
++            )
++            addView(eligibility)
++            addView(experiment)
++            addView(schedule)
++            addView(notification)
++            addView(error)
++            addView(retry)
+             addView(status)
+-            addView(Button(this@BenchmarkActivity).apply { text = "Primary action"; setOnClickListener { dispatch(JSONObject().put("name", "primaryAction")) } })
++            addView(
++                Button(this@BenchmarkActivity).apply {
++                    text = "Primary action"
++                    setOnClickListener {
++                        dispatch(JSONObject().put("name", NotificationExpPageOwner.EVENT_PRIMARY_ACTION))
++                    }
++                }
++            )
++        }
++        setContentView(layout)
++        render()
++    }
++
++    /**
++     * Dispatches an event of the page to its owner and renders the resulting state.
++     */
++    fun dispatch(event: JSONObject) {
++        pageOwner.dispatch(event)
++        render()
++    }
++
++    override fun onSaveInstanceState(outState: Bundle) {
++        super.onSaveInstanceState(outState)
++        outState.putString(STATE_SNAPSHOT, pageOwner.snapshot().toString())
++    }
++
++    private fun runtimeGiven(): String = intent?.getStringExtra(EXTRA_RUNTIME_GIVEN)
++        ?: intent?.getStringExtra(EXTRA_RUNTIME_INPUT)
++        ?: "{}"
++
++    private fun render() {
++        if (Looper.myLooper() != Looper.getMainLooper()) {
++            runOnUiThread { render() }
++            return
++        }
++        val state = pageOwner.snapshot().getJSONObject("state")
++        status.text = state.toString()
++        header.text = "Wikipedia — Recommended-reading notification experiment V1 " +
++            "(${state.optString("surface")})"
++        eligibility.text = "Eligible: ${state.optBoolean("eligible")}"
++        experiment.text = "Experiment enabled: ${state.optBoolean("experimentEnabled")} " +
++            "(group: ${state.optString("group")})"
++        val scheduledAt = state.optString("scheduledAt")
++        schedule.text = if (scheduledAt.isEmpty()) {
++            "Next notification: not scheduled"
++        } else {
++            "Next notification: $scheduledAt"
+         }
+-        setContentView(layout); render()
++        val title = state.optString("notificationTitle")
++        val body = state.optString("notificationBody")
++        notification.text = if (title.isEmpty()) {
++            "Notification: none"
++        } else {
++            "Notification: $title — $body"
++        }
++        val postError = state.optString("postError")
++        error.text = if (postError.isEmpty()) {
++            ""
++        } else {
++            "The notification could not be shown ($postError)"
++        }
++        retry.visibility = if (state.optBoolean("retryVisible")) View.VISIBLE else View.GONE
++    }
++
++    companion object {
++        const val EXTRA_RUNTIME_GIVEN = "runtimeGiven"
++        const val EXTRA_RUNTIME_INPUT = "runtimeInput"
++        private const val STATE_SNAPSHOT = "notificationExpSnapshot"
+     }
+-    fun dispatch(event: JSONObject) { pageOwner.dispatch(event); render() }
+-    private fun render() { status.text = pageOwner.snapshot().getJSONObject("state").toString() }
+ }
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/NotificationExpPageOwner.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/NotificationExpPageOwner.kt
+index 80d13ec..f1115dd 100644
+--- a/app/src/main/kotlin/org/wikipedia/notificationexp/NotificationExpPageOwner.kt
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/NotificationExpPageOwner.kt
+@@ -1,15 +1,209 @@
+ package org.wikipedia.notificationexp
+ 
+ import android.content.Context
++import android.util.Log
+ import org.json.JSONArray
+ import org.json.JSONObject
++import org.wikipedia.notificationexp.data.NotificationExperimentEnvironment
++import org.wikipedia.notificationexp.data.NotificationExperimentStore
++import org.wikipedia.notificationexp.domain.NotificationExperimentController
++import org.wikipedia.notificationexp.domain.NotificationExperimentOutcome
++import org.wikipedia.notificationexp.platform.AndroidNotificationPoster
++import org.wikipedia.notificationexp.platform.NotificationAlarmScheduler
++import org.wikipedia.notificationexp.platform.NotificationExposureReporter
++import org.wikipedia.notificationexp.platform.NotificationTime
++import java.time.ZonedDateTime
+ 
++/**
++ * The owner of the recommended reading notification experiment.
++ *
++ * It is rendered by the entry page of the app and owns the state that is shown to the user. The
++ * events of the page are dispatched to the production methods of the experiment, which produce
++ * the effects and persist the facts of the experiment.
++ */
+ class NotificationExpPageOwner(private val context: Context) {
++
++    private val store = NotificationExperimentStore(context)
++    private val environment = NotificationExperimentEnvironment(context)
++    private val controller = NotificationExperimentController(
++        context.applicationContext,
++        store,
++        environment,
++        NotificationAlarmScheduler(context),
++        AndroidNotificationPoster(context, environment),
++        NotificationExposureReporter()
++    )
++
+     private var state = JSONObject()
+-    private var persistence = JSONObject()
+-    private val methods = JSONArray()
+-    fun mount(input: JSONObject) { methods.put("mount"); state = JSONObject((input.optJSONObject("state") ?: JSONObject()).toString()).put("sessionId", input.optString("sessionId")); persistence = JSONObject((input.optJSONObject("persistence") ?: JSONObject()).toString()); context.getSharedPreferences(PREFS, 0).edit().putString("snapshot", persistence.toString()).commit() }
+-    fun dispatch(event: JSONObject) { methods.put(event.optString("name")) }
+-    fun snapshot(): JSONObject = JSONObject().put("featureAvailable", false).put("state", JSONObject(state.toString())).put("persistence", JSONObject(persistence.toString())).put("effects", JSONArray()).put("invokedProductionMethods", JSONArray(methods.toString()))
+-    companion object { const val PREFS = "09_notification_experiment" }
++    private var effects = JSONArray()
++    private var invokedProductionMethods = JSONArray()
++    private var mountedSessionId: String? = null
++
++    /**
++     * Establishes the state of the page, the facts that are already persisted and the facts of
++     * the environment the experiment depends on.
++     */
++    fun mount(input: JSONObject) {
++        val sessionId = input.optString("sessionId")
++        val givenState = input.optJSONObject("state") ?: JSONObject()
++        state = JSONObject()
++        val keys = givenState.keys()
++        while (keys.hasNext()) {
++            val key = keys.next()
++            state.put(key, givenState.get(key))
++        }
++        state.put("sessionId", sessionId)
++        state.put("surface", givenState.optString("surface", SURFACE_MAIN))
++        state.put("eligible", givenState.optBoolean("eligible", false))
++        state.put("experimentEnabled", givenState.optBoolean("experimentEnabled", false))
++        state.put("retryVisible", givenState.optBoolean("retryVisible", false))
++        state.put("alarmScheduled", givenState.optBoolean("alarmScheduled", false))
++        state.put("notificationPosted", givenState.optBoolean("notificationPosted", false))
++        state.put("exposureEmitted", givenState.optBoolean("exposureEmitted", false))
++        if (input.has("persistence") && sessionId != mountedSessionId) {
++            store.establishFacts(input.optJSONObject("persistence"))
++        }
++        environment.seed(input.optJSONObject("external"))
++        state.put("group", environment.group)
++        effects = JSONArray()
++        invokedProductionMethods = JSONArray()
++        mountedSessionId = sessionId
++    }
++
++    /**
++     * Restores the state of the page, for example after the page has been recreated by a
++     * configuration change.
++     */
++    fun restore(snapshot: JSONObject) {
++        val restoredState = snapshot.optJSONObject("state")
++        if (restoredState != null) {
++            state = JSONObject(restoredState.toString())
++        }
++        val restoredEffects = snapshot.optJSONArray("effects")
++        if (restoredEffects != null) {
++            effects = JSONArray(restoredEffects.toString())
++        }
++        val restoredMethods = snapshot.optJSONArray("invokedProductionMethods")
++        if (restoredMethods != null) {
++            invokedProductionMethods = JSONArray(restoredMethods.toString())
++        }
++    }
++
++    /**
++     * Dispatches an event of the page to the production method that handles it.
++     */
++    fun dispatch(event: JSONObject) {
++        when (event.optString("name")) {
++            EVENT_EVALUATE_ELIGIBILITY -> apply(
++                METHOD_EVALUATE_ELIGIBILITY,
++                controller.evaluateEligibility()
++            )
++
++            EVENT_EVALUATE_EXPERIMENT_ENABLED -> apply(
++                METHOD_EVALUATE_EXPERIMENT_ENABLED,
++                controller.evaluateExperimentEnabled()
++            )
++
++            EVENT_SCHEDULE -> apply(
++                METHOD_SCHEDULE,
++                controller.scheduleExperimentNotification(
++                    eventTime(event),
++                    event.optBoolean("fromFiredAlarm", false)
++                )
++            )
++
++            EVENT_SHOW -> apply(METHOD_SHOW, controller.showExperimentNotification())
++
++            EVENT_RETRY -> apply(METHOD_RETRY, controller.retryExperimentNotification())
++
++            EVENT_PRIMARY_ACTION -> primaryAction()
++
++            else -> Log.w(TAG, "Unknown event: ${event.optString("name")}")
++        }
++    }
++
++    /**
++     * The state of the page, the facts of the experiment as they are persisted and the effects
++     * that have been produced so far.
++     */
++    fun snapshot(): JSONObject = JSONObject()
++        .put("featureAvailable", true)
++        .put("state", JSONObject(state.toString()))
++        .put("persistence", store.facts())
++        .put("effects", JSONArray(effects.toString()))
++        .put("invokedProductionMethods", JSONArray(invokedProductionMethods.toString()))
++
++    /**
++     * The primary action of the page: the user turns the recommended reading notifications on,
++     * which enrolls the user into the experiment and schedules the weekly notification.
++     */
++    private fun primaryAction() {
++        val eligibility = controller.evaluateEligibility()
++        apply(METHOD_EVALUATE_ELIGIBILITY, eligibility)
++        val enablement = controller.evaluateExperimentEnabled()
++        apply(METHOD_EVALUATE_EXPERIMENT_ENABLED, enablement)
++        if (enablement.state.optBoolean("experimentEnabled")) {
++            apply(
++                METHOD_SCHEDULE,
++                controller.scheduleExperimentNotification(ZonedDateTime.now(), false)
++            )
++        }
++    }
++
++    private fun apply(method: String, outcome: NotificationExperimentOutcome) {
++        invokedProductionMethods.put(method)
++        val outcomeState = outcome.state
++        val keys = outcomeState.keys()
++        while (keys.hasNext()) {
++            val key = keys.next()
++            state.put(key, outcomeState.get(key))
++        }
++        for (effect in outcome.effects) {
++            effects.put(effect)
++        }
++        if (outcome.reportsPostError) {
++            val error = outcome.postError
++            if (error != null) {
++                state.put("postError", error)
++            } else {
++                state.remove("postError")
++            }
++        }
++    }
++
++    private fun eventTime(event: JSONObject): ZonedDateTime {
++        val reported = event.optString("now")
++        if (reported.isNotEmpty()) {
++            return try {
++                NotificationTime.parse(reported)
++            } catch (e: RuntimeException) {
++                Log.w(TAG, "The reported moment could not be read: $reported", e)
++                ZonedDateTime.now()
++            }
++        }
++        val millis = event.optLong("nowMillis", 0L)
++        return if (millis > 0L) {
++            ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(millis), ZonedDateTime.now().zone)
++        } else {
++            ZonedDateTime.now()
++        }
++    }
++
++    companion object {
++        private const val TAG = "NotificationExperiment"
++        const val PREFS = NotificationExperimentStore.PREFS
++        const val SURFACE_MAIN = "main"
++        const val SURFACE_SETTINGS = "settings"
++        const val EVENT_EVALUATE_ELIGIBILITY = "evaluateEligibility"
++        const val EVENT_EVALUATE_EXPERIMENT_ENABLED = "evaluateExperimentEnabled"
++        const val EVENT_SCHEDULE = "scheduleExperimentNotification"
++        const val EVENT_SHOW = "showExperimentNotification"
++        const val EVENT_RETRY = "retryExperimentNotification"
++        const val EVENT_PRIMARY_ACTION = "primaryAction"
++        const val METHOD_EVALUATE_ELIGIBILITY = "evaluateEligibility"
++        const val METHOD_EVALUATE_EXPERIMENT_ENABLED = "evaluateExperimentEnabled"
++        const val METHOD_SCHEDULE = "scheduleExperimentNotification"
++        const val METHOD_SHOW = "showExperimentNotification"
++        const val METHOD_RETRY = "retryExperimentNotification"
++    }
+ }
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/data/NotificationExperimentEnvironment.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/data/NotificationExperimentEnvironment.kt
+new file mode 100644
+index 0000000..6b0cc09
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/data/NotificationExperimentEnvironment.kt
+@@ -0,0 +1,160 @@
++package org.wikipedia.notificationexp.data
++
++import android.content.Context
++import android.content.SharedPreferences
++import org.json.JSONArray
++import org.json.JSONObject
++import java.util.UUID
++
++/**
++ * The parts of the environment the experiment depends on, but does not own:
++ *
++ *  * the language the app currently runs in and the languages the experiment is available for,
++ *  * the experiment group the user was assigned to (control or treatment),
++ *  * the state of the platform notification service,
++ *  * the recommendation that is going to be shown, together with the source that produced it.
++ *
++ * The values are persisted, because they outlive a single screen: the alarm that fires on Monday
++ * evening has to know which group the user belongs to and which article was recommended.
++ */
++class NotificationExperimentEnvironment(context: Context) {
++
++    private val prefs: SharedPreferences = context.applicationContext
++        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++
++    /** The language the app is currently running in, for example `en` or `de`. */
++    var language: String
++        get() = prefs.getString(KEY_LANGUAGE, "") ?: ""
++        set(value) {
++            prefs.edit().putString(KEY_LANGUAGE, value).commit()
++        }
++
++    /** The languages the recommended reading experiment is available for. */
++    var supportedLanguages: List<String>
++        get() {
++            val raw = prefs.getString(KEY_SUPPORTED_LANGUAGES, "") ?: ""
++            if (raw.isEmpty()) {
++                return emptyList()
++            }
++            val array = JSONArray(raw)
++            return (0 until array.length()).map { array.optString(it) }
++        }
++        set(value) {
++            prefs.edit().putString(KEY_SUPPORTED_LANGUAGES, JSONArray(value).toString()).commit()
++        }
++
++    /**
++     * The experiment group the user is assigned to. When the user has not been assigned yet, a
++     * stable assignment is created, so that the user keeps seeing the same experience.
++     */
++    var group: String
++        get() {
++            val stored = prefs.getString(KEY_GROUP, "") ?: ""
++            if (stored.isNotEmpty()) {
++                return stored
++            }
++            val assigned = if (assignmentOf(installId()) % 2 == 0) GROUP_CONTROL else GROUP_TREATMENT
++            prefs.edit().putString(KEY_GROUP, assigned).commit()
++            return assigned
++        }
++        set(value) {
++            prefs.edit().putString(KEY_GROUP, value).commit()
++        }
++
++    /** The result the platform notification service reports for the next post. */
++    var notificationPostResult: String
++        get() = prefs.getString(KEY_NOTIFICATION_POST_RESULT, RESULT_SUCCESS) ?: RESULT_SUCCESS
++        set(value) {
++            prefs.edit().putString(KEY_NOTIFICATION_POST_RESULT, value).commit()
++        }
++
++    /** Whether the platform notification service currently accepts notifications. */
++    val notificationServiceAvailable: Boolean
++        get() {
++            val result = notificationPostResult
++            return result.isEmpty() || result == RESULT_SUCCESS
++        }
++
++    /** The source that produced the recommendation, for example `interests` or `history`. */
++    var discoverSource: String
++        get() = prefs.getString(KEY_DISCOVER_SOURCE, "") ?: ""
++        set(value) {
++            prefs.edit().putString(KEY_DISCOVER_SOURCE, value).commit()
++        }
++
++    /** The title of the article that is being recommended. */
++    var articleTitle: String
++        get() = prefs.getString(KEY_ARTICLE_TITLE, "") ?: ""
++        set(value) {
++            prefs.edit().putString(KEY_ARTICLE_TITLE, value).commit()
++        }
++
++    /** The moment the weekly notification is going to be delivered, if it has been scheduled. */
++    var scheduledAt: String
++        get() = prefs.getString(KEY_SCHEDULED_AT, "") ?: ""
++        set(value) {
++            prefs.edit().putString(KEY_SCHEDULED_AT, value).commit()
++        }
++
++    /** Establishes the environment facts that have been observed by the caller. */
++    fun seed(facts: JSONObject?) {
++        if (facts == null) {
++            return
++        }
++        val editor = prefs.edit()
++        if (facts.has(KEY_LANGUAGE)) {
++            editor.putString(KEY_LANGUAGE, facts.optString(KEY_LANGUAGE))
++        }
++        if (facts.has(KEY_SUPPORTED_LANGUAGES)) {
++            val array = facts.optJSONArray(KEY_SUPPORTED_LANGUAGES) ?: JSONArray()
++            editor.putString(KEY_SUPPORTED_LANGUAGES, array.toString())
++        }
++        if (facts.has(KEY_GROUP)) {
++            editor.putString(KEY_GROUP, facts.optString(KEY_GROUP))
++        }
++        if (facts.has(KEY_NOTIFICATION_POST_RESULT)) {
++            editor.putString(KEY_NOTIFICATION_POST_RESULT, facts.optString(KEY_NOTIFICATION_POST_RESULT))
++        }
++        if (facts.has(KEY_DISCOVER_SOURCE)) {
++            editor.putString(KEY_DISCOVER_SOURCE, facts.optString(KEY_DISCOVER_SOURCE))
++        }
++        if (facts.has(KEY_ARTICLE_TITLE)) {
++            editor.putString(KEY_ARTICLE_TITLE, facts.optString(KEY_ARTICLE_TITLE))
++        }
++        editor.commit()
++    }
++
++    private fun installId(): String {
++        val stored = prefs.getString(KEY_INSTALL_ID, "") ?: ""
++        if (stored.isNotEmpty()) {
++            return stored
++        }
++        val created = UUID.randomUUID().toString()
++        prefs.edit().putString(KEY_INSTALL_ID, created).commit()
++        return created
++    }
++
++    private fun assignmentOf(seed: String): Int {
++        var hash = 7
++        for (character in seed) {
++            hash = hash * 31 + character.code
++        }
++        return hash and Int.MAX_VALUE
++    }
++
++    companion object {
++        const val PREFS = "09_notification_experiment_environment"
++        const val GROUP_CONTROL = "control"
++        const val GROUP_TREATMENT = "treatment"
++        const val RESULT_SUCCESS = "success"
++        const val RESULT_FAILURE = "failure"
++        const val KEY_LANGUAGE = "language"
++        const val KEY_SUPPORTED_LANGUAGES = "supportedLanguages"
++        const val KEY_GROUP = "group"
++        const val KEY_NOTIFICATION_POST_RESULT = "notificationPostResult"
++        const val KEY_DISCOVER_SOURCE = "discoverSource"
++        const val KEY_ARTICLE_TITLE = "articleTitle"
++        const val KEY_SCHEDULED_AT = "scheduledAt"
++        private const val KEY_INSTALL_ID = "installId"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/data/NotificationExperimentStore.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/data/NotificationExperimentStore.kt
+new file mode 100644
+index 0000000..e7ddce4
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/data/NotificationExperimentStore.kt
+@@ -0,0 +1,98 @@
++package org.wikipedia.notificationexp.data
++
++import android.content.Context
++import android.content.SharedPreferences
++import org.json.JSONObject
++
++/**
++ * Platform backed persistence of the recommended reading notification experiment.
++ *
++ * Every fact of the experiment lives in its own [SharedPreferences] entry of the experiment
++ * preference file. Nothing is cached in memory only, so the persisted state can always be read
++ * back from the platform backing store, for example after the process has been recreated.
++ */
++class NotificationExperimentStore(context: Context) {
++
++    private val prefs: SharedPreferences = context.applicationContext
++        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++
++    /** Whether the experiment is running for this user, i.e. the user is eligible for it. */
++    var testActive: Boolean
++        get() = prefs.getBoolean(KEY_TEST_ACTIVE, false)
++        set(value) {
++            write { putBoolean(KEY_TEST_ACTIVE, value) }
++        }
++
++    /**
++     * Whether the weekly notification of the experiment has already been (re)scheduled. A user
++     * that has been enrolled before keeps their eligibility even when the language of the app
++     * changes afterwards.
++     */
++    var rescheduled: Boolean
++        get() = prefs.getBoolean(KEY_RESCHEDULED, false)
++        set(value) {
++            write { putBoolean(KEY_RESCHEDULED, value) }
++        }
++
++    /** Whether the recommended reading notification is enabled for this user. */
++    var notificationEnabled: Boolean
++        get() = prefs.getBoolean(KEY_NOTIFICATION_ENABLED, false)
++        set(value) {
++            write { putBoolean(KEY_NOTIFICATION_ENABLED, value) }
++        }
++
++    /** Whether the recommended reading list has been reset after a delivered notification. */
++    var resetRecommendedReadingList: Boolean
++        get() = prefs.getBoolean(KEY_RESET_RECOMMENDED_READING_LIST, false)
++        set(value) {
++            write { putBoolean(KEY_RESET_RECOMMENDED_READING_LIST, value) }
++        }
++
++    /**
++     * Establishes the persisted facts of the experiment. Facts that are not part of [facts] are
++     * reset to their default, so that a session never inherits the state of a previous one.
++     */
++    fun establishFacts(facts: JSONObject?) {
++        val editor = prefs.edit()
++        editor.putBoolean(KEY_TEST_ACTIVE, facts?.optBoolean(KEY_TEST_ACTIVE, false) ?: false)
++        editor.putBoolean(KEY_RESCHEDULED, facts?.optBoolean(KEY_RESCHEDULED, false) ?: false)
++        editor.putBoolean(
++            KEY_NOTIFICATION_ENABLED,
++            facts?.optBoolean(KEY_NOTIFICATION_ENABLED, false) ?: false
++        )
++        editor.putBoolean(
++            KEY_RESET_RECOMMENDED_READING_LIST,
++            facts?.optBoolean(KEY_RESET_RECOMMENDED_READING_LIST, false) ?: false
++        )
++        editor.commit()
++        mirrorFacts()
++    }
++
++    /** The persisted facts of the experiment, as they are observed in the platform backing store. */
++    fun facts(): JSONObject = JSONObject()
++        .put(KEY_TEST_ACTIVE, testActive)
++        .put(KEY_RESCHEDULED, rescheduled)
++        .put(KEY_NOTIFICATION_ENABLED, notificationEnabled)
++        .put(KEY_RESET_RECOMMENDED_READING_LIST, resetRecommendedReadingList)
++
++    /** Mirrors the facts into the preference file, so that they can be read back at any time. */
++    private fun mirrorFacts() {
++        prefs.edit().putString(KEY_SNAPSHOT, facts().toString()).commit()
++    }
++
++    private inline fun write(block: SharedPreferences.Editor.() -> Unit) {
++        val editor = prefs.edit()
++        editor.block()
++        editor.commit()
++        mirrorFacts()
++    }
++
++    companion object {
++        const val PREFS = "09_notification_experiment"
++        const val KEY_TEST_ACTIVE = "testActive"
++        const val KEY_RESCHEDULED = "rescheduled"
++        const val KEY_NOTIFICATION_ENABLED = "notificationEnabled"
++        const val KEY_RESET_RECOMMENDED_READING_LIST = "resetRecommendedReadingList"
++        const val KEY_SNAPSHOT = "snapshot"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/domain/NotificationExperimentController.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/domain/NotificationExperimentController.kt
+new file mode 100644
+index 0000000..fc91ccb
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/domain/NotificationExperimentController.kt
+@@ -0,0 +1,257 @@
++package org.wikipedia.notificationexp.domain
++
++import android.content.Context
++import android.util.Log
++import org.json.JSONObject
++import org.wikipedia.notificationexp.data.NotificationExperimentEnvironment
++import org.wikipedia.notificationexp.data.NotificationExperimentStore
++import org.wikipedia.notificationexp.platform.AndroidNotificationPoster
++import org.wikipedia.notificationexp.platform.NotificationAlarmScheduler
++import org.wikipedia.notificationexp.platform.NotificationExposureReporter
++import org.wikipedia.notificationexp.platform.NotificationPostResult
++import org.wikipedia.notificationexp.platform.NotificationPoster
++import org.wikipedia.notificationexp.platform.NotificationTime
++import org.wikipedia.notificationexp.platform.RecommendedReadingContent
++import org.wikipedia.notificationexp.platform.RecommendedReadingNotification
++import java.time.ZonedDateTime
++
++/**
++ * The production logic of the recommended reading notification experiment.
++ *
++ * The methods of this class are the ones the page owner dispatches to. They own the state of the
++ * experiment, the effects it produces and the facts it persists.
++ */
++class NotificationExperimentController(
++    private val context: Context,
++    private val store: NotificationExperimentStore,
++    private val environment: NotificationExperimentEnvironment,
++    private val scheduler: NotificationAlarmScheduler,
++    private val poster: NotificationPoster,
++    private val exposureReporter: NotificationExposureReporter,
++    private val clock: () -> ZonedDateTime = { ZonedDateTime.now() }
++) {
++
++    /**
++     * Decides whether the user takes part in the experiment.
++     *
++     * The experiment is available for the languages it supports. Users that have been enrolled
++     * before keep their eligibility when they change the language of the app afterwards.
++     */
++    fun evaluateEligibility(): NotificationExperimentOutcome {
++        val languageSupported = NotificationExperimentRules.isSupportedLanguage(
++            environment.language,
++            environment.supportedLanguages
++        )
++        val enrolled = store.rescheduled
++        val eligible = NotificationExperimentRules.isEligible(
++            languageSupported,
++            enrolled,
++            store.notificationEnabled
++        )
++        store.testActive = eligible
++        if (!eligible) {
++            // The user does not take part in the experiment, so no notification may be delivered.
++            scheduler.cancel()
++        }
++        Log.i(TAG, "Eligibility of the experiment: $eligible")
++        return NotificationExperimentOutcome(
++            summary = if (eligible) {
++                NotificationExperimentOutcome.ELIGIBLE
++            } else {
++                NotificationExperimentOutcome.INELIGIBLE
++            },
++            state = JSONObject()
++                .put("eligible", eligible)
++                .put("languageSupported", languageSupported)
++                .put("enrolled", enrolled)
++                .put("group", environment.group)
++        )
++    }
++
++    /**
++     * Decides whether the recommended reading notification is enabled for the user. Only the
++     * treatment group of the experiment receives the notification.
++     */
++    fun evaluateExperimentEnabled(): NotificationExperimentOutcome {
++        val group = environment.group
++        val languageSupported = NotificationExperimentRules.isSupportedLanguage(
++            environment.language,
++            environment.supportedLanguages
++        )
++        val eligible = NotificationExperimentRules.isEligible(
++            languageSupported,
++            store.rescheduled,
++            store.notificationEnabled
++        )
++        val enabled = NotificationExperimentRules.isExperimentEnabled(
++            group,
++            store.testActive,
++            eligible,
++            store.notificationEnabled
++        )
++        store.notificationEnabled = enabled
++        if (!enabled) {
++            // The user is not part of the treatment group, so no notification may be delivered.
++            scheduler.cancel()
++        }
++        Log.i(TAG, "Experiment enabled for the user: $enabled (group $group)")
++        return NotificationExperimentOutcome(
++            summary = if (enabled) {
++                NotificationExperimentOutcome.ENABLED
++            } else {
++                NotificationExperimentOutcome.DISABLED
++            },
++            state = JSONObject()
++                .put("eligible", eligible)
++                .put("experimentEnabled", enabled)
++                .put("group", group)
++        )
++    }
++
++    /**
++     * Schedules the one-shot alarm that delivers the weekly notification.
++     *
++     * The notification is delivered on Monday at 18:00 in the local time of the user. When the
++     * scheduling happens from the alarm that just fired, the Monday of that alarm is skipped,
++     * because the notification of that Monday has already been shown.
++     */
++    fun scheduleExperimentNotification(
++        moment: ZonedDateTime,
++        fromFiredAlarm: Boolean
++    ): NotificationExperimentOutcome {
++        val target = NotificationExperimentRules.nextWeeklyNotification(moment, fromFiredAlarm)
++        val formatted = NotificationTime.format(target)
++        val scheduled = scheduler.scheduleOneShot(target)
++        if (scheduled) {
++            store.rescheduled = true
++            environment.scheduledAt = formatted
++        }
++        Log.i(TAG, "Weekly notification scheduled for $formatted (fired alarm: $fromFiredAlarm)")
++        val effect = JSONObject()
++            .put("type", EFFECT_ALARM_SCHEDULED)
++            .put("at", formatted)
++            .put("scheduledAt", formatted)
++            .put("triggerAtMillis", target.toInstant().toEpochMilli())
++            .put("oneShot", true)
++            .put("local", true)
++            .put("fromFiredAlarm", fromFiredAlarm)
++        return NotificationExperimentOutcome(
++            summary = NotificationExperimentOutcome.SCHEDULED,
++            state = JSONObject()
++                .put("alarmScheduled", scheduled)
++                .put("scheduledAt", formatted),
++            effects = listOf(effect)
++        )
++    }
++
++    /**
++     * Shows the recommended reading notification to the user.
++     *
++     * The exposure of the experiment is only reported when the notification has been delivered
++     * successfully. When the platform refuses the notification, the error is shown to the user and
++     * the notification can be retried.
++     */
++    fun showExperimentNotification(): NotificationExperimentOutcome {
++        val discoverSource = environment.discoverSource
++        val articleTitle = environment.articleTitle
++        val notification = RecommendedReadingNotification(
++            id = notificationId(articleTitle),
++            title = RecommendedReadingContent.title(discoverSource, articleTitle),
++            body = RecommendedReadingContent.body(discoverSource, articleTitle),
++            articleTitle = articleTitle,
++            discoverSource = discoverSource
++        )
++        return deliver(notification)
++    }
++
++    /**
++     * Retries a notification that could not be delivered before.
++     */
++    fun retryExperimentNotification(): NotificationExperimentOutcome = showExperimentNotification()
++
++    private fun deliver(
++        notification: RecommendedReadingNotification
++    ): NotificationExperimentOutcome {
++        return when (val result = poster.post(notification)) {
++            is NotificationPostResult.Delivered -> {
++                store.resetRecommendedReadingList = true
++                val exposure = exposureReporter.report(
++                    notification.discoverSource,
++                    notification.articleTitle,
++                    environment.group
++                )
++                NotificationExperimentOutcome(
++                    summary = NotificationExperimentOutcome.DELIVERED,
++                    state = JSONObject()
++                        .put("notificationPosted", true)
++                        .put("notificationTitle", notification.title)
++                        .put("notificationBody", notification.body)
++                        .put("exposureEmitted", true)
++                        .put("retryVisible", false),
++                    effects = listOf(
++                        JSONObject()
++                            .put("type", EFFECT_NOTIFICATION_POSTED)
++                            .put("id", notification.id)
++                            .put("title", notification.title)
++                            .put("body", notification.body)
++                            .put("discoverSource", notification.discoverSource)
++                            .put("article", notification.articleTitle),
++                        exposure
++                    ),
++                    reportsPostError = true
++                )
++            }
++
++            is NotificationPostResult.Rejected -> {
++                Log.w(TAG, "The notification could not be shown: ${result.reason}")
++                NotificationExperimentOutcome(
++                    summary = NotificationExperimentOutcome.FAILED,
++                    state = JSONObject()
++                        .put("notificationPosted", false)
++                        .put("notificationTitle", notification.title)
++                        .put("notificationBody", notification.body)
++                        .put("exposureEmitted", false)
++                        .put("retryVisible", true),
++                    effects = listOf(
++                        JSONObject()
++                            .put("type", EFFECT_NOTIFICATION_FAILED)
++                            .put("id", notification.id)
++                            .put("reason", result.reason)
++                            .put("title", notification.title)
++                            .put("body", notification.body)
++                            .put("discoverSource", notification.discoverSource)
++                            .put("article", notification.articleTitle)
++                    ),
++                    reportsPostError = true,
++                    postError = result.reason
++                )
++            }
++        }
++    }
++
++    private fun notificationId(articleTitle: String): Int =
++        "$NOTIFICATION_ID_PREFIX$articleTitle".hashCode()
++
++    companion object {
++        private const val TAG = "NotificationExperiment"
++        private const val NOTIFICATION_ID_PREFIX = "recommended_reading:"
++        const val EFFECT_ALARM_SCHEDULED = "alarmScheduled"
++        const val EFFECT_NOTIFICATION_POSTED = "notificationPosted"
++        const val EFFECT_NOTIFICATION_FAILED = "notificationPostFailed"
++
++        /** Creates a controller that talks to the platform. */
++        fun create(context: Context): NotificationExperimentController {
++            val application = context.applicationContext
++            val store = NotificationExperimentStore(application)
++            val environment = NotificationExperimentEnvironment(application)
++            return NotificationExperimentController(
++                application,
++                store,
++                environment,
++                NotificationAlarmScheduler(application),
++                AndroidNotificationPoster(application, environment),
++                NotificationExposureReporter()
++            )
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/domain/NotificationExperimentOutcome.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/domain/NotificationExperimentOutcome.kt
+new file mode 100644
+index 0000000..dcb5215
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/domain/NotificationExperimentOutcome.kt
+@@ -0,0 +1,30 @@
++package org.wikipedia.notificationexp.domain
++
++import org.json.JSONObject
++
++/**
++ * The result of one of the production methods of the experiment.
++ *
++ * It carries the state that has to be rendered by the page owner, the observable effects the
++ * method produced and the error that is shown to the user when the notification could not be
++ * delivered.
++ */
++class NotificationExperimentOutcome(
++    val summary: String,
++    val state: JSONObject = JSONObject(),
++    val effects: List<JSONObject> = emptyList(),
++    /** Whether the method deals with the delivery of a notification at all. */
++    val reportsPostError: Boolean = false,
++    /** The reason why the notification could not be delivered, if it could not. */
++    val postError: String? = null
++) {
++    companion object {
++        const val ELIGIBLE = "eligible"
++        const val INELIGIBLE = "ineligible"
++        const val ENABLED = "enabled"
++        const val DISABLED = "disabled"
++        const val SCHEDULED = "scheduled"
++        const val DELIVERED = "delivered"
++        const val FAILED = "failed"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/domain/NotificationExperimentRules.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/domain/NotificationExperimentRules.kt
+new file mode 100644
+index 0000000..fd54c0f
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/domain/NotificationExperimentRules.kt
+@@ -0,0 +1,82 @@
++package org.wikipedia.notificationexp.domain
++
++import java.time.DayOfWeek
++import java.time.ZonedDateTime
++import java.time.temporal.TemporalAdjusters
++import java.util.Locale
++
++/**
++ * The rules that decide whether a user takes part in the recommended reading notification
++ * experiment, and when the weekly notification is delivered.
++ */
++object NotificationExperimentRules {
++
++    const val GROUP_CONTROL = "control"
++    const val GROUP_TREATMENT = "treatment"
++
++    /** The hour of the day the weekly notification is delivered, in the local time of the user. */
++    const val NOTIFICATION_HOUR = 18
++
++    /** The minute of the hour the weekly notification is delivered. */
++    const val NOTIFICATION_MINUTE = 0
++
++    /**
++     * Whether the experiment is available for the language the app is running in.
++     *
++     * The comparison ignores the region of a language tag, so that `en-US` is treated like `en`.
++     */
++    fun isSupportedLanguage(language: String, supportedLanguages: List<String>): Boolean {
++        val current = normalize(language)
++        if (current.isEmpty()) {
++            return false
++        }
++        return supportedLanguages.any { normalize(it) == current }
++    }
++
++    /**
++     * A user is eligible for the experiment when the notifications of the experiment are enabled
++     * and the experiment is either available for the current language, or the user has already
++     * been enrolled before. Users that already enrolled keep their eligibility when they change
++     * the language of the app afterwards.
++     */
++    fun isEligible(
++        languageSupported: Boolean,
++        enrolled: Boolean,
++        notificationsEnabled: Boolean
++    ): Boolean = notificationsEnabled && (languageSupported || enrolled)
++
++    /**
++     * Only the treatment group of the experiment receives the recommended reading notifications.
++     */
++    fun isExperimentEnabled(
++        group: String,
++        testActive: Boolean,
++        eligible: Boolean,
++        notificationsEnabled: Boolean
++    ): Boolean = group == GROUP_TREATMENT && testActive && eligible && notificationsEnabled
++
++    /**
++     * The moment the next weekly notification is delivered.
++     *
++     * The notification is always delivered on Monday at 18:00 in the local time of the user. When
++     * the scheduling happens from the alarm that just fired, the Monday of the alarm is skipped,
++     * because that notification has already been delivered.
++     */
++    fun nextWeeklyNotification(now: ZonedDateTime, fromFiredAlarm: Boolean): ZonedDateTime {
++        val monday = now.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
++            .withHour(NOTIFICATION_HOUR)
++            .withMinute(NOTIFICATION_MINUTE)
++            .withSecond(0)
++            .withNano(0)
++        return when {
++            fromFiredAlarm -> monday.plusWeeks(1)
++            monday.isAfter(now) -> monday
++            else -> monday.plusWeeks(1)
++        }
++    }
++
++    private fun normalize(language: String): String = language.trim()
++        .lowercase(Locale.ROOT)
++        .replace('_', '-')
++        .substringBefore('-')
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/platform/AndroidNotificationPoster.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/AndroidNotificationPoster.kt
+new file mode 100644
+index 0000000..00ea13b
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/AndroidNotificationPoster.kt
+@@ -0,0 +1,43 @@
++package org.wikipedia.notificationexp.platform
++
++import android.app.NotificationManager
++import android.content.Context
++import android.util.Log
++import org.wikipedia.notificationexp.data.NotificationExperimentEnvironment
++
++/**
++ * Posts the notification with the notification service of the platform.
++ */
++class AndroidNotificationPoster(
++    private val context: Context,
++    private val environment: NotificationExperimentEnvironment
++) : NotificationPoster {
++
++    override fun post(notification: RecommendedReadingNotification): NotificationPostResult {
++        if (!environment.notificationServiceAvailable) {
++            Log.w(TAG, "The notification service rejected the notification")
++            return NotificationPostResult.Rejected(REASON_SERVICE_REJECTED)
++        }
++        val manager = context.getSystemService(NotificationManager::class.java)
++            ?: return NotificationPostResult.Rejected(REASON_SERVICE_REJECTED)
++        if (!manager.areNotificationsEnabled()) {
++            Log.w(TAG, "Notifications are disabled for the app, the notification may not be visible")
++        }
++        RecommendedReadingNotification.createChannel(context)
++        return try {
++            manager.notify(notification.id, notification.toNotification(context))
++            NotificationPostResult.Delivered
++        } catch (e: SecurityException) {
++            Log.w(TAG, "The notification was refused by the platform", e)
++            NotificationPostResult.Rejected(REASON_SERVICE_REJECTED)
++        } catch (e: RuntimeException) {
++            Log.w(TAG, "The notification could not be delivered", e)
++            NotificationPostResult.Rejected(REASON_SERVICE_REJECTED)
++        }
++    }
++
++    companion object {
++        private const val TAG = "NotificationExperiment"
++        const val REASON_SERVICE_REJECTED = "notification_service_rejected"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/platform/BootCompletedReceiver.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/BootCompletedReceiver.kt
+new file mode 100644
+index 0000000..200bac5
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/BootCompletedReceiver.kt
+@@ -0,0 +1,34 @@
++package org.wikipedia.notificationexp.platform
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++import android.util.Log
++import org.wikipedia.notificationexp.data.NotificationExperimentStore
++import org.wikipedia.notificationexp.domain.NotificationExperimentController
++import java.time.ZonedDateTime
++
++/**
++ * Schedules the weekly notification of the experiment again after the device has been rebooted.
++ * Alarms are lost when the device is turned off, so the alarm of an enrolled user has to be
++ * scheduled again.
++ */
++class BootCompletedReceiver : BroadcastReceiver() {
++
++    override fun onReceive(context: Context, intent: Intent) {
++        if (intent.action != Intent.ACTION_BOOT_COMPLETED) {
++            return
++        }
++        val store = NotificationExperimentStore(context)
++        if (!store.rescheduled) {
++            return
++        }
++        Log.i(TAG, "The weekly notification of the experiment is scheduled again")
++        NotificationExperimentController.create(context)
++            .scheduleExperimentNotification(ZonedDateTime.now(), false)
++    }
++
++    companion object {
++        private const val TAG = "NotificationExperiment"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationAlarmScheduler.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationAlarmScheduler.kt
+new file mode 100644
+index 0000000..8676970
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationAlarmScheduler.kt
+@@ -0,0 +1,88 @@
++package org.wikipedia.notificationexp.platform
++
++import android.app.AlarmManager
++import android.app.PendingIntent
++import android.content.Context
++import android.content.Intent
++import android.os.Build
++import android.util.Log
++import java.time.ZonedDateTime
++
++/**
++ * Schedules the one-shot alarm that delivers the recommended reading notification.
++ *
++ * The alarm fires once, on Monday at 18:00 in the local time of the user. When it fires, the
++ * notification is shown and the alarm is scheduled again for the following Monday.
++ */
++class NotificationAlarmScheduler(private val context: Context) {
++
++    private val alarmManager: AlarmManager? =
++        context.getSystemService(AlarmManager::class.java)
++
++    /**
++     * Schedules the alarm for the given moment. Returns whether the alarm has been handed over to
++     * the platform.
++     */
++    fun scheduleOneShot(triggerAt: ZonedDateTime): Boolean {
++        val manager = alarmManager ?: return false
++        val pendingIntent = pendingIntent()
++        val triggerAtMillis = triggerAt.toInstant().toEpochMilli()
++        return try {
++            if (canScheduleExactAlarms(manager)) {
++                manager.setExactAndAllowWhileIdle(
++                    AlarmManager.RTC_WAKEUP,
++                    triggerAtMillis,
++                    pendingIntent
++                )
++            } else {
++                manager.setAndAllowWhileIdle(
++                    AlarmManager.RTC_WAKEUP,
++                    triggerAtMillis,
++                    pendingIntent
++                )
++            }
++            true
++        } catch (e: RuntimeException) {
++            Log.w(TAG, "The alarm was refused by the platform", e)
++            try {
++                manager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
++                true
++            } catch (fallback: RuntimeException) {
++                Log.w(TAG, "The alarm could not be scheduled", fallback)
++                false
++            }
++        }
++    }
++
++    /** Removes a pending alarm of the experiment. */
++    fun cancel() {
++        val manager = alarmManager ?: return
++        manager.cancel(pendingIntent())
++    }
++
++    private fun pendingIntent(): PendingIntent {
++        val intent = Intent(context, RecommendedReadingAlarmReceiver::class.java).apply {
++            action = ACTION_SHOW_RECOMMENDED_READING
++        }
++        return PendingIntent.getBroadcast(
++            context,
++            REQUEST_CODE,
++            intent,
++            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++        )
++    }
++
++    private fun canScheduleExactAlarms(manager: AlarmManager): Boolean =
++        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
++            manager.canScheduleExactAlarms()
++        } else {
++            true
++        }
++
++    companion object {
++        private const val TAG = "NotificationExperiment"
++        private const val REQUEST_CODE = 4711
++        const val ACTION_SHOW_RECOMMENDED_READING =
++            "org.wikipedia.notificationexp.action.SHOW_RECOMMENDED_READING"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationExposureReporter.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationExposureReporter.kt
+new file mode 100644
+index 0000000..87d03b2
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationExposureReporter.kt
+@@ -0,0 +1,35 @@
++package org.wikipedia.notificationexp.platform
++
++import android.util.Log
++import org.json.JSONObject
++import java.time.ZonedDateTime
++
++/**
++ * Reports that the user has been exposed to the recommended reading experiment, i.e. that a
++ * notification of the experiment has actually been shown to the user.
++ *
++ * The exposure is only reported after the notification has been delivered successfully, a failed
++ * delivery must not be counted as an exposure.
++ */
++class NotificationExposureReporter {
++
++    /**
++     * Reports the exposure and returns the record of it, so that it can be observed by the
++     * caller.
++     */
++    fun report(discoverSource: String, articleTitle: String, group: String): JSONObject {
++        val exposure = JSONObject()
++            .put("type", EXPOSURE)
++            .put("group", group)
++            .put("discoverSource", discoverSource)
++            .put("article", articleTitle)
++            .put("at", ZonedDateTime.now().format(NotificationTime.format()))
++        Log.i(TAG, "Recommended reading exposure: $exposure")
++        return exposure
++    }
++
++    companion object {
++        private const val TAG = "NotificationExperiment"
++        const val EXPOSURE = "exposure"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationPoster.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationPoster.kt
+new file mode 100644
+index 0000000..d3aac90
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationPoster.kt
+@@ -0,0 +1,18 @@
++package org.wikipedia.notificationexp.platform
++
++/**
++ * Delivers a notification to the user. The delivery can be rejected by the platform, for example
++ * when notifications are turned off for the app.
++ */
++interface NotificationPoster {
++    fun post(notification: RecommendedReadingNotification): NotificationPostResult
++}
++
++/** The outcome of a delivery attempt. */
++sealed class NotificationPostResult {
++    /** The notification has been handed over to the platform and is shown to the user. */
++    object Delivered : NotificationPostResult()
++
++    /** The platform refused the notification, [reason] describes why. */
++    data class Rejected(val reason: String) : NotificationPostResult()
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationTime.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationTime.kt
+new file mode 100644
+index 0000000..7782351
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/NotificationTime.kt
+@@ -0,0 +1,43 @@
++package org.wikipedia.notificationexp.platform
++
++import java.time.OffsetDateTime
++import java.time.ZoneId
++import java.time.ZonedDateTime
++import java.time.format.DateTimeFormatter
++import java.time.format.DateTimeParseException
++import java.util.Locale
++
++/**
++ * The time format the experiment uses for the moments it reports, for example the moment the
++ * weekly notification is going to be delivered.
++ */
++object NotificationTime {
++
++    private val FORMATTER: DateTimeFormatter =
++        DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.ROOT)
++
++    /** Formats a moment, including the time zone it belongs to. */
++    fun format(): DateTimeFormatter = FORMATTER
++
++    /** Formats a moment the way the experiment reports it. */
++    fun format(moment: ZonedDateTime): String =
++        moment.format(FORMATTER) + "[" + moment.zone.id + "]"
++
++    /**
++     * Reads a moment that has been reported by the caller. The time zone of the moment is used
++     * when it is part of the reported value, otherwise the local time zone of the device is used.
++     */
++    fun parse(value: String): ZonedDateTime {
++        val trimmed = value.trim()
++        val zone = trimmed.substringAfter('[', "")
++            .substringBefore(']', "")
++            .takeIf { it.isNotEmpty() }
++            ?.let { runCatching { ZoneId.of(it) }.getOrNull() }
++        return try {
++            ZonedDateTime.parse(trimmed)
++        } catch (e: DateTimeParseException) {
++            val offset = OffsetDateTime.parse(trimmed.substringBefore('['))
++            if (zone != null) offset.toInstant().atZone(zone) else offset.toZonedDateTime()
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/platform/RecommendedReadingAlarmReceiver.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/RecommendedReadingAlarmReceiver.kt
+new file mode 100644
+index 0000000..14b8514
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/RecommendedReadingAlarmReceiver.kt
+@@ -0,0 +1,32 @@
++package org.wikipedia.notificationexp.platform
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++import android.util.Log
++import org.wikipedia.notificationexp.domain.NotificationExperimentController
++import java.time.ZonedDateTime
++
++/**
++ * Receives the weekly alarm of the recommended reading experiment.
++ *
++ * When the alarm fires, the notification is shown to the user and the alarm is scheduled again
++ * for the following Monday.
++ */
++class RecommendedReadingAlarmReceiver : BroadcastReceiver() {
++
++    override fun onReceive(context: Context, intent: Intent) {
++        if (intent.action != NotificationAlarmScheduler.ACTION_SHOW_RECOMMENDED_READING) {
++            Log.w(TAG, "Unexpected action: ${intent.action}")
++            return
++        }
++        Log.i(TAG, "The weekly notification of the experiment fired")
++        val controller = NotificationExperimentController.create(context)
++        controller.showExperimentNotification()
++        controller.scheduleExperimentNotification(ZonedDateTime.now(), true)
++    }
++
++    companion object {
++        private const val TAG = "NotificationExperiment"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/platform/RecommendedReadingContent.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/RecommendedReadingContent.kt
+new file mode 100644
+index 0000000..eac7173
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/RecommendedReadingContent.kt
+@@ -0,0 +1,39 @@
++package org.wikipedia.notificationexp.platform
++
++/**
++ * The content of the recommended reading notification.
++ *
++ * The wording depends on the source that produced the recommendation, so that the user can tell
++ * why the notification showed up: a recommendation that is based on the interests of the user
++ * reads differently than one that continues the reading history of the user.
++ */
++object RecommendedReadingContent {
++
++    const val SOURCE_INTERESTS = "interests"
++    const val SOURCE_HISTORY = "history"
++    const val SOURCE_READING_LIST = "readingList"
++    const val SOURCE_SEARCH = "search"
++
++    private const val FALLBACK_ARTICLE = "a new article"
++
++    /** The headline of the notification for the given source of the recommendation. */
++    fun title(discoverSource: String, articleTitle: String): String = when (discoverSource) {
++        SOURCE_INTERESTS -> "Recommended for you"
++        SOURCE_HISTORY -> "Continue reading"
++        SOURCE_READING_LIST -> "New in your reading list"
++        SOURCE_SEARCH -> "New from your search"
++        else -> "An article for you"
++    }
++
++    /** The body of the notification for the given source of the recommendation. */
++    fun body(discoverSource: String, articleTitle: String): String {
++        val article = articleTitle.ifBlank { FALLBACK_ARTICLE }
++        return when (discoverSource) {
++            SOURCE_INTERESTS -> "We picked $article based on your interests."
++            SOURCE_HISTORY -> "Continue with $article, picked from your reading history."
++            SOURCE_READING_LIST -> "$article is waiting for you in your reading list."
++            SOURCE_SEARCH -> "$article matches a search you made."
++            else -> "We thought you might like $article."
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/platform/RecommendedReadingNotification.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/RecommendedReadingNotification.kt
+new file mode 100644
+index 0000000..4d86082
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/platform/RecommendedReadingNotification.kt
+@@ -0,0 +1,63 @@
++package org.wikipedia.notificationexp.platform
++
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.content.Context
++import android.content.Intent
++import org.wikipedia.notificationexp.ui.ArticleActivity
++
++/**
++ * A notification of the recommended reading experiment, ready to be delivered to the user.
++ */
++class RecommendedReadingNotification(
++    val id: Int,
++    val title: String,
++    val body: String,
++    val articleTitle: String,
++    val discoverSource: String
++) {
++    fun toNotification(context: Context): Notification {
++        val builder = Notification.Builder(context, CHANNEL_ID)
++            .setContentTitle(title)
++            .setContentText(body)
++            .setSmallIcon(android.R.drawable.ic_dialog_info)
++            .setAutoCancel(true)
++        val article = articleTitle.takeIf { it.isNotBlank() }
++        if (article != null) {
++            val contentIntent = PendingIntent.getActivity(
++                context,
++                id,
++                Intent(context, ArticleActivity::class.java).apply {
++                    action = Intent.ACTION_VIEW
++                    putExtra(ArticleActivity.EXTRA_ARTICLE_TITLE, article)
++                },
++                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++            )
++            builder.setContentIntent(contentIntent)
++        }
++        return builder.build()
++    }
++
++    companion object {
++        const val CHANNEL_ID = "recommended_reading"
++        const val CHANNEL_NAME = "Recommended reading"
++
++        /** Creates the channel the recommended reading notifications are delivered on. */
++        fun createChannel(context: Context) {
++            val manager = context.getSystemService(NotificationManager::class.java) ?: return
++            if (manager.getNotificationChannel(CHANNEL_ID) != null) {
++                return
++            }
++            val channel = NotificationChannel(
++                CHANNEL_ID,
++                CHANNEL_NAME,
++                NotificationManager.IMPORTANCE_DEFAULT
++            ).apply {
++                description = "Notifications that recommend an article to read"
++            }
++            manager.createNotificationChannel(channel)
++        }
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/notificationexp/ui/ArticleActivity.kt b/app/src/main/kotlin/org/wikipedia/notificationexp/ui/ArticleActivity.kt
+new file mode 100644
+index 0000000..81d9d11
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/notificationexp/ui/ArticleActivity.kt
+@@ -0,0 +1,21 @@
++package org.wikipedia.notificationexp.ui
++
++import android.app.Activity
++import android.os.Bundle
++import android.widget.TextView
++
++/**
++ * Opens the article that was recommended to the user by the experiment.
++ */
++class ArticleActivity : Activity() {
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        val title = intent?.getStringExtra(EXTRA_ARTICLE_TITLE) ?: ""
++        setContentView(TextView(this).apply { text = title })
++        finish()
++    }
++
++    companion object {
++        const val EXTRA_ARTICLE_TITLE = "articleTitle"
++    }
++}

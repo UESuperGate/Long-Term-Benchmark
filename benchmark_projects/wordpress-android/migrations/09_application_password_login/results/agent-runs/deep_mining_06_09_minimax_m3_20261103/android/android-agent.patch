@@ -1,0 +1,1938 @@
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ApplicationPasswordCallback.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ApplicationPasswordCallback.java
+new file mode 100644
+index 0000000..f1c4c68
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ApplicationPasswordCallback.java
+@@ -0,0 +1,113 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++/**
++ * The callback that carries the application password credentials of a self hosted site.
++ *
++ * <p>The callback is handed to the application by the site it is authenticating against, either as
++ * a query string or as a url that carries the query string. The credentials are read from the
++ * {@code site_url}, {@code user_login} and {@code password} parameters.</p>
++ */
++public final class ApplicationPasswordCallback {
++    public static final String PARAM_SITE_URL = "site_url";
++    public static final String PARAM_USER_LOGIN = "user_login";
++    public static final String PARAM_PASSWORD = "password";
++
++    private static final String ALIAS_SITE_URL = "siteUrl";
++    private static final String ALIAS_USER_LOGIN = "userLogin";
++    private static final String ALIAS_USERNAME = "username";
++    private static final String ALIAS_PASSWORD = "pass";
++
++    private final String siteUrl;
++    private final String username;
++    private final String password;
++
++    private ApplicationPasswordCallback(String siteUrl, String username, String password) {
++        this.siteUrl = siteUrl;
++        this.username = username;
++        this.password = password;
++    }
++
++    public String siteUrl() {
++        return siteUrl;
++    }
++
++    public String username() {
++        return username;
++    }
++
++    public String password() {
++        return password;
++    }
++
++    /**
++     * Parses the raw callback data.
++     *
++     * @throws CallbackException when the callback is empty or does not carry the credentials.
++     */
++    public static ApplicationPasswordCallback parse(String rawData) throws CallbackException {
++        if (rawData == null || rawData.trim().isEmpty()) {
++            throw new CallbackException(CallbackException.EMPTY_CALLBACK,
++                    "The application password callback did not contain any data.");
++        }
++        String query = extractQuery(rawData);
++        String siteUrl = firstValue(query, PARAM_SITE_URL, ALIAS_SITE_URL);
++        String username = firstValue(query, PARAM_USER_LOGIN, ALIAS_USER_LOGIN, ALIAS_USERNAME);
++        String password = firstValue(query, PARAM_PASSWORD, ALIAS_PASSWORD);
++        if (siteUrl == null || username == null || password == null) {
++            throw new CallbackException(CallbackException.MALFORMED_CALLBACK,
++                    "The application password callback did not contain the site url, the username "
++                            + "and the application password.");
++        }
++        String normalizedSiteUrl = SiteUrlNormalizer.normalize(siteUrl);
++        if (normalizedSiteUrl == null) {
++            throw new CallbackException(CallbackException.MALFORMED_CALLBACK,
++                    "The application password callback contained an invalid site url.");
++        }
++        return new ApplicationPasswordCallback(normalizedSiteUrl, username, password);
++    }
++
++    private static String extractQuery(String rawData) {
++        String value = rawData.trim();
++        int questionMark = value.lastIndexOf('?');
++        if (questionMark >= 0 && questionMark < value.length() - 1) {
++            value = value.substring(questionMark + 1);
++        }
++        return value;
++    }
++
++    private static String firstValue(String query, String... keys) {
++        for (String pair : query.split("[&;]")) {
++            int separator = pair.indexOf('=');
++            if (separator <= 0) {
++                continue;
++            }
++            String key = decode(pair.substring(0, separator).trim());
++            if (key == null) {
++                continue;
++            }
++            for (String candidate : keys) {
++                if (candidate.equalsIgnoreCase(key)) {
++                    String value = decode(pair.substring(separator + 1).trim());
++                    if (value != null) {
++                        return value;
++                    }
++                }
++            }
++        }
++        return null;
++    }
++
++    private static String decode(String value) {
++        if (value == null || value.isEmpty()) {
++            return null;
++        }
++        String decoded = value;
++        try {
++            decoded = java.net.URLDecoder.decode(value, "UTF-8");
++        } catch (Exception ignored) {
++            // The value is used as it is when it cannot be decoded.
++        }
++        decoded = decoded.trim();
++        return decoded.isEmpty() ? null : decoded;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ApplicationPasswordLoginController.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ApplicationPasswordLoginController.java
+new file mode 100644
+index 0000000..72486ac
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ApplicationPasswordLoginController.java
+@@ -0,0 +1,420 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++import org.wordpress.benchmark.wpap.applicationpassword.model.Site;
++import org.wordpress.benchmark.wpap.applicationpassword.model.UserProfile;
++
++/**
++ * The controller that drives the application password login.
++ *
++ * <p>The login is started from the common entry surface, the callback that carries the
++ * application password is handed to {@link #setupSite()} and the login continues when the sites of
++ * the account change and when the profile of the user has been fetched.</p>
++ */
++public final class ApplicationPasswordLoginController {
++    /** The listener that receives the effects the login produces. */
++    public interface EffectListener {
++        void onEffect(LoginEffect effect);
++    }
++
++    /** The values the common entry surface holds when the login is started. */
++    public static final class Entry {
++        private final String siteUrl;
++        private final String username;
++        private final String password;
++        private final String callbackData;
++
++        public Entry(String siteUrl, String username, String password, String callbackData) {
++            this.siteUrl = siteUrl;
++            this.username = username;
++            this.password = password;
++            this.callbackData = callbackData;
++        }
++
++        public String siteUrl() {
++            return siteUrl;
++        }
++
++        public String username() {
++            return username;
++        }
++
++        public String password() {
++            return password;
++        }
++
++        public String callbackData() {
++            return callbackData;
++        }
++    }
++
++    private final SiteService siteService;
++    private final CredentialStore credentialStore;
++    private final SiteStore siteStore;
++    private final PendingLoginStore pendingLoginStore;
++    private final LoginEnvironment environment;
++    private final EffectListener listener;
++    private final LoginState state = new LoginState();
++    private final Entry entry;
++
++    private String endpoint;
++    private Site matchedSite;
++    private UserProfile profile;
++    private List<Site> pendingSites = new ArrayList<>();
++
++    public ApplicationPasswordLoginController(Entry entry,
++                                              SiteService siteService,
++                                              CredentialStore credentialStore,
++                                              SiteStore siteStore,
++                                              PendingLoginStore pendingLoginStore,
++                                              LoginEnvironment environment,
++                                              EffectListener listener) {
++        this.entry = entry;
++        this.siteService = siteService;
++        this.credentialStore = credentialStore;
++        this.siteStore = siteStore;
++        this.pendingLoginStore = pendingLoginStore;
++        this.environment = environment;
++        this.listener = listener;
++        this.state.setSiteUrl(entry.siteUrl());
++        this.state.setUsername(entry.username());
++        this.state.setExistingSites(siteStore.sites());
++    }
++
++    public LoginState state() {
++        return state;
++    }
++
++    /**
++     * Starts the login with the callback data the common entry surface received.
++     *
++     * <p>The callback is validated first, an empty or a malformed callback fails the login. When
++     * the credentials of the site are already known the login succeeds without talking to the
++     * site, otherwise the XML-RPC endpoint is discovered and the sites of the account are
++     * fetched.</p>
++     */
++    public void setupSite() {
++        state.clearError();
++        state.setInterstitialVisible(false);
++        state.setSelectedSiteId(null);
++
++        ApplicationPasswordCallback callback;
++        try {
++            callback = ApplicationPasswordCallback.parse(entry.callbackData());
++        } catch (CallbackException e) {
++            fail(e.code() == CallbackException.EMPTY_CALLBACK
++                    ? LoginState.STATE_EMPTY_CALLBACK_ERROR
++                    : LoginState.STATE_MALFORMED_CALLBACK_ERROR, e.code(), e.getMessage());
++            return;
++        }
++
++        String siteUrl = callback.siteUrl() != null ? callback.siteUrl() : entry.siteUrl();
++        String username = callback.username() != null ? callback.username() : entry.username();
++        String password = callback.password() != null ? callback.password() : entry.password();
++        state.setSiteUrl(siteUrl);
++        state.setUsername(username);
++
++        SiteCredential stored = credentialStore.findCredential(siteUrl, username);
++        if (stored != null) {
++            succeedWithStoredCredentials(siteUrl, username, stored);
++            return;
++        }
++
++        state.setLoading(true);
++        state.setStatus("loading");
++        state.setState(LoginState.STATE_DISCOVER_AND_FETCH_SITES);
++        pendingLoginStore.save(new PendingLogin(siteUrl, username, null, System.currentTimeMillis()));
++        emit(LoginEffect.of("showLoading").with(LoginEffect.STATE, state.state()));
++
++        String discovered;
++        try {
++            discovered = siteService.discoverEndpoint(siteUrl);
++        } catch (SiteServiceException e) {
++            fail(LoginState.STATE_ENDPOINT_DISCOVERY_FAILURE, "endpoint_discovery_failed",
++                    e.getMessage());
++            return;
++        }
++        endpoint = discovered;
++
++        try {
++            pendingSites = siteService.fetchSites(endpoint, username, password);
++        } catch (SiteServiceException e) {
++            fail(LoginState.STATE_ENDPOINT_DISCOVERY_FAILURE, "sites_fetch_failed", e.getMessage());
++            return;
++        }
++        state.setSites(pendingSites);
++        state.setExistingSites(siteStore.sites());
++    }
++
++    /**
++     * Handles the change of the sites of the account.
++     *
++     * <p>The site the user logged into has to be part of the sites of the account, otherwise the
++     * login fails. When the site is found the profile of the user is fetched.</p>
++     */
++    public void onSitesChanged(List<Site> sites) {
++        state.clearError();
++        if (sites != null) {
++            pendingSites = new ArrayList<>(sites);
++        }
++        List<Site> available = pendingSites == null ? new ArrayList<Site>() : pendingSites;
++        state.setSites(available);
++
++        String target = state.siteUrl() != null ? state.siteUrl() : entry.siteUrl();
++        Site match = findSite(available, target);
++        if (match == null) {
++            fail(LoginState.STATE_SITE_MISSING_AFTER_FETCH, "site_not_found",
++                    "The site " + target + " is not one of the sites of the account.");
++            return;
++        }
++
++        matchedSite = match;
++        state.setSiteId(match.id());
++        state.setSiteName(match.name());
++        state.setSiteUrl(match.url() != null ? match.url() : state.siteUrl());
++        state.setLoading(true);
++        state.setStatus("loading");
++        state.setState(LoginState.STATE_SITE_MATCH_FETCH_PROFILE);
++        emit(LoginEffect.of("showLoading").with(LoginEffect.STATE, state.state()));
++
++        String username = state.username() != null ? state.username() : entry.username();
++        String password = entry.password();
++        try {
++            profile = siteService.fetchProfile(endpoint, match, username, password);
++        } catch (SiteServiceException e) {
++            fail(LoginState.STATE_SITE_MATCH_FETCH_PROFILE, "profile_fetch_failed", e.getMessage());
++            return;
++        }
++        state.setProfile(profile);
++    }
++
++    /**
++     * Handles the profile of the user that has been fetched.
++     *
++     * <p>When the account already owns sites the user picks one of them, otherwise the site is
++     * added to the application and opened, either right away or after the user confirmed it.</p>
++     */
++    public void onProfileFetched(UserProfile fetchedProfile) {
++        state.clearError();
++        if (fetchedProfile != null) {
++            profile = fetchedProfile;
++        }
++        if (profile == null) {
++            String username = state.username() != null ? state.username() : entry.username();
++            try {
++                profile = siteService.fetchProfile(endpoint, matchedSite, username, entry.password());
++            } catch (SiteServiceException e) {
++                fail(LoginState.STATE_SITE_MATCH_FETCH_PROFILE, "profile_fetch_failed", e.getMessage());
++                return;
++            }
++        }
++        state.setProfile(profile);
++        state.setLoading(false);
++        state.setStatus("success");
++
++        if (environment.hasExistingSites()) {
++            state.setState(LoginState.STATE_PROFILE_EXISTING_SITES_SELECTOR);
++            state.setExistingSites(siteStore.sites());
++            emit(LoginEffect.of("showSiteSelector")
++                    .with(LoginEffect.STATE, state.state())
++                    .with(LoginEffect.SITES, sitesJson(siteStore.sites())));
++            return;
++        }
++
++        if (environment.shouldShowInterstitial()) {
++            state.setState(LoginState.STATE_PROFILE_NEW_SITE_INTERSTITIAL);
++            state.setInterstitialVisible(true);
++            emit(LoginEffect.of("showInterstitial")
++                    .with(LoginEffect.STATE, state.state())
++                    .with(LoginEffect.SITE_URL, state.siteUrl())
++                    .with(LoginEffect.USERNAME, state.username()));
++            return;
++        }
++
++        Site site = newSite();
++        siteStore.addSite(site);
++        state.setSite(site);
++        state.setSites(siteStore.sites());
++        persistCredentials(site);
++        state.setState(LoginState.STATE_PROFILE_NEW_SITE_NO_INTERSTITIAL);
++        emit(LoginEffect.of("siteAdded")
++                .with(LoginEffect.STATE, state.state())
++                .with(LoginEffect.SITE_URL, site.url())
++                .with(LoginEffect.SITE_ID, site.id())
++                .with(LoginEffect.SITE_NAME, site.name()));
++        emit(LoginEffect.of("openSite")
++                .with(LoginEffect.STATE, state.state())
++                .with(LoginEffect.SITE_URL, site.url())
++                .with(LoginEffect.SITE_ID, site.id())
++                .with(LoginEffect.SITE_NAME, site.name())
++                .with(LoginEffect.USERNAME, state.username()));
++    }
++
++    /** Handles the confirmation of the new site by the user. */
++    public void onInterstitialConfirmed() {
++        state.clearError();
++        Site site = newSite();
++        siteStore.addSite(site);
++        state.setSite(site);
++        state.setSites(siteStore.sites());
++        persistCredentials(site);
++        state.setInterstitialVisible(false);
++        state.setLoading(false);
++        state.setStatus("success");
++        state.setState(LoginState.STATE_PROFILE_NEW_SITE_NO_INTERSTITIAL);
++        emit(LoginEffect.of("siteAdded")
++                .with(LoginEffect.STATE, state.state())
++                .with(LoginEffect.SITE_URL, site.url())
++                .with(LoginEffect.SITE_ID, site.id())
++                .with(LoginEffect.SITE_NAME, site.name()));
++        emit(LoginEffect.of("openSite")
++                .with(LoginEffect.STATE, state.state())
++                .with(LoginEffect.SITE_URL, site.url())
++                .with(LoginEffect.SITE_ID, site.id())
++                .with(LoginEffect.SITE_NAME, site.name())
++                .with(LoginEffect.USERNAME, state.username()));
++    }
++
++    /** Handles the selection of one of the existing sites of the account. */
++    public void onSiteSelected(long siteId) {
++        state.clearError();
++        Site selected = siteStore.findById(siteId);
++        if (selected == null) {
++            for (Site site : siteStore.sites()) {
++                if (site.id() != null && site.id() == siteId) {
++                    selected = site;
++                    break;
++                }
++            }
++        }
++        if (selected == null) {
++            fail(LoginState.STATE_PROFILE_EXISTING_SITES_SELECTOR, "site_not_found",
++                    "The site " + siteId + " is not one of the sites of the account.");
++            return;
++        }
++        state.setSelectedSiteId(selected.id());
++        state.setSite(selected);
++        state.setSiteId(selected.id());
++        state.setSiteName(selected.name());
++        state.setSiteUrl(selected.url() != null ? selected.url() : state.siteUrl());
++        state.setLoading(false);
++        state.setStatus("success");
++        persistCredentials(selected);
++        emit(LoginEffect.of("openSite")
++                .with(LoginEffect.STATE, state.state())
++                .with(LoginEffect.SITE_URL, selected.url())
++                .with(LoginEffect.SITE_ID, selected.id())
++                .with(LoginEffect.SITE_NAME, selected.name())
++                .with(LoginEffect.USERNAME, state.username()));
++    }
++
++    /** Cancels the login and cleans the pending login up. */
++    public void onCancel() {
++        pendingLoginStore.clear();
++        state.setLoading(false);
++        state.setStatus("cancelled");
++        state.setState(LoginState.STATE_LOGIN_CANCELLED);
++        state.clearError();
++        emit(LoginEffect.of("loginCancelled").with(LoginEffect.STATE, state.state()));
++    }
++
++    /** Repeats the step of the login that failed. */
++    public void onRetry() {
++        state.clearError();
++        state.setLoading(false);
++        if (state.state() == null || state.state().equals(LoginState.STATE_COMMON_ENTRY)
++                || state.state().equals(LoginState.STATE_LOGIN_CANCELLED)) {
++            setupSite();
++            return;
++        }
++        if (state.state().equals(LoginState.STATE_SITE_MATCH_FETCH_PROFILE)
++                || state.state().equals(LoginState.STATE_PROFILE_EXISTING_SITES_SELECTOR)
++                || state.state().equals(LoginState.STATE_PROFILE_NEW_SITE_INTERSTITIAL)
++                || state.state().equals(LoginState.STATE_PROFILE_NEW_SITE_NO_INTERSTITIAL)) {
++            onProfileFetched(null);
++            return;
++        }
++        setupSite();
++    }
++
++    private void succeedWithStoredCredentials(String siteUrl, String username, SiteCredential stored) {
++        Site site = siteStore.findByUrl(siteUrl);
++        if (site == null) {
++            site = new Site(stored.siteId(), siteUrl, stored.siteUrl());
++        }
++        state.setSite(site);
++        state.setSiteId(site.id());
++        state.setSiteName(site.name());
++        state.setSiteUrl(siteUrl);
++        state.setUsername(username);
++        state.setCredentialsStored(true);
++        state.setLoading(false);
++        state.setStatus("success");
++        state.setState(LoginState.STATE_EXISTING_CREDENTIALS_SUCCESS);
++        pendingLoginStore.clear();
++        emit(LoginEffect.of("openSite")
++                .with(LoginEffect.STATE, state.state())
++                .with(LoginEffect.SITE_URL, siteUrl)
++                .with(LoginEffect.SITE_ID, site.id())
++                .with(LoginEffect.SITE_NAME, site.name())
++                .with(LoginEffect.USERNAME, username));
++    }
++
++    private Site newSite() {
++        if (matchedSite != null) {
++            return matchedSite;
++        }
++        String url = state.siteUrl() != null ? state.siteUrl() : entry.siteUrl();
++        return new Site(null, url, url);
++    }
++
++    private void persistCredentials(Site site) {
++        String username = state.username() != null ? state.username() : entry.username();
++        String password = entry.password();
++        credentialStore.saveCredential(new SiteCredential(site.id(), site.url(), username, password));
++        state.setCredentialsStored(true);
++    }
++
++    private static Site findSite(List<Site> sites, String siteUrl) {
++        if (sites == null || siteUrl == null) {
++            return null;
++        }
++        for (Site site : sites) {
++            if (SiteUrlNormalizer.matches(site.url(), siteUrl)) {
++                return site;
++            }
++        }
++        return null;
++    }
++
++    private void fail(String stateName, String errorCode, String errorMessage) {
++        state.setState(stateName);
++        state.setStatus("error");
++        state.setLoading(false);
++        state.setError(errorCode, errorMessage);
++        emit(LoginEffect.of("showError")
++                .with(LoginEffect.STATE, state.state())
++                .with(LoginEffect.STATUS, state.status())
++                .with(LoginEffect.ERROR_CODE, errorCode)
++                .with(LoginEffect.ERROR_MESSAGE, errorMessage)
++                .with(LoginEffect.SITE_URL, state.siteUrl()));
++    }
++
++    private void emit(LoginEffect effect) {
++        if (listener != null) {
++            listener.onEffect(effect);
++        }
++    }
++
++    private static JSONArray sitesJson(List<Site> sites) {
++        JSONArray array = new JSONArray();
++        for (Site site : sites) {
++            array.put(site.toJson());
++        }
++        return array;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/CallbackException.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/CallbackException.java
+new file mode 100644
+index 0000000..e842aec
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/CallbackException.java
+@@ -0,0 +1,18 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++/** Raised when the application password callback cannot be used to log in. */
++public class CallbackException extends Exception {
++    public static final String EMPTY_CALLBACK = "empty_callback";
++    public static final String MALFORMED_CALLBACK = "malformed_callback";
++
++    private final String code;
++
++    public CallbackException(String code, String message) {
++        super(message);
++        this.code = code;
++    }
++
++    public String code() {
++        return code;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ConfiguredLoginEnvironment.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ConfiguredLoginEnvironment.java
+new file mode 100644
+index 0000000..0fb3f33
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ConfiguredLoginEnvironment.java
+@@ -0,0 +1,35 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import org.json.JSONObject;
++
++/**
++ * A {@link LoginEnvironment} that is bound to the configuration the application was started with.
++ */
++public final class ConfiguredLoginEnvironment implements LoginEnvironment {
++    private final boolean hasExistingSites;
++    private final boolean showInterstitial;
++
++    public ConfiguredLoginEnvironment(boolean hasExistingSites, boolean showInterstitial) {
++        this.hasExistingSites = hasExistingSites;
++        this.showInterstitial = showInterstitial;
++    }
++
++    public static ConfiguredLoginEnvironment fromJson(JSONObject json) {
++        if (json == null) {
++            return new ConfiguredLoginEnvironment(false, false);
++        }
++        return new ConfiguredLoginEnvironment(
++                json.optBoolean("hasExistingSite", false),
++                json.optBoolean("shouldShowInterstitial", false));
++    }
++
++    @Override
++    public boolean hasExistingSites() {
++        return hasExistingSites;
++    }
++
++    @Override
++    public boolean shouldShowInterstitial() {
++        return showInterstitial;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ConfiguredSiteService.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ConfiguredSiteService.java
+new file mode 100644
+index 0000000..5aa3b58
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/ConfiguredSiteService.java
+@@ -0,0 +1,107 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.List;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++import org.wordpress.benchmark.wpap.applicationpassword.model.Site;
++import org.wordpress.benchmark.wpap.applicationpassword.model.UserProfile;
++
++/**
++ * A {@link SiteService} that is backed by the site configuration the application was started with.
++ *
++ * <p>The configuration holds the endpoint that has been discovered for the site, the sites that
++ * are returned by the remote install and it decides whether the endpoint discovery fails. A
++ * failing discovery is reported through {@link SiteServiceException}, exactly like a failing
++ * request against a real install would be.</p>
++ */
++public final class ConfiguredSiteService implements SiteService {
++    private final String endpoint;
++    private final boolean discoveryFails;
++    private final List<Site> sites;
++
++    public ConfiguredSiteService(String endpoint, boolean discoveryFails, List<Site> sites) {
++        this.endpoint = endpoint;
++        this.discoveryFails = discoveryFails;
++        this.sites = sites == null ? new ArrayList<Site>() : new ArrayList<>(sites);
++    }
++
++    public static ConfiguredSiteService fromJson(JSONObject json) {
++        if (json == null) {
++            return new ConfiguredSiteService(null, false, new ArrayList<Site>());
++        }
++        return new ConfiguredSiteService(
++                optString(json, "xmlRpcEndpoint"),
++                json.optBoolean("discoveryThrows", false),
++                sitesFrom(json));
++    }
++
++    private static List<Site> sitesFrom(JSONObject json) {
++        List<Site> result = new ArrayList<>();
++        if (!json.has("sites") || json.isNull("sites")) {
++            return result;
++        }
++        JSONArray array = json.optJSONArray("sites");
++        if (array == null) {
++            return result;
++        }
++        for (int i = 0; i < array.length(); i++) {
++            JSONObject entry = array.optJSONObject(i);
++            if (entry == null) {
++                continue;
++            }
++            Site site = Site.fromJson(entry);
++            if (site != null) {
++                result.add(site);
++            }
++        }
++        return result;
++    }
++
++    static String optString(JSONObject json, String key) {
++        if (json == null || !json.has(key) || json.isNull(key)) {
++            return null;
++        }
++        String value = json.optString(key, null);
++        if (value == null) {
++            return null;
++        }
++        value = value.trim();
++        return value.isEmpty() ? null : value;
++    }
++
++    @Override
++    public String discoverEndpoint(String siteUrl) throws SiteServiceException {
++        if (discoveryFails || endpoint == null) {
++            throw new SiteServiceException("Could not find the XML-RPC endpoint of " + siteUrl + ".");
++        }
++        return endpoint;
++    }
++
++    @Override
++    public List<Site> fetchSites(String endpoint, String username, String password)
++            throws SiteServiceException {
++        if (discoveryFails) {
++            throw new SiteServiceException("Could not load the sites of " + username + ".");
++        }
++        return Collections.unmodifiableList(new ArrayList<>(sites));
++    }
++
++    @Override
++    public UserProfile fetchProfile(String endpoint, Site site, String username, String password)
++            throws SiteServiceException {
++        if (username == null || username.isEmpty()) {
++            return null;
++        }
++        String email = null;
++        if (site != null && site.url() != null) {
++            String host = SiteUrlNormalizer.host(site.url());
++            if (host != null && host.contains(".")) {
++                email = username + "@" + host;
++            }
++        }
++        return new UserProfile(null, username, username, email);
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/CredentialStore.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/CredentialStore.java
+new file mode 100644
+index 0000000..b48c5f0
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/CredentialStore.java
+@@ -0,0 +1,23 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import org.wordpress.benchmark.wpap.applicationpassword.model.SiteCredential;
++
++/**
++ * The store that keeps the credentials of the sites the user has logged into.
++ *
++ * <p>The store is queried before a login is attempted so that a site that has already been added
++ * to the application does not require the user to authenticate again.</p>
++ */
++public interface CredentialStore {
++    /** The credentials that are stored for the given site and user, or {@code null}. */
++    SiteCredential findCredential(String siteUrl, String username);
++
++    /** Stores the credentials of a site. */
++    void saveCredential(SiteCredential credential);
++
++    /** Removes the credentials of a site. */
++    void removeCredential(String siteUrl, String username);
++
++    /** Whether credentials are stored for the given site and user. */
++    boolean hasCredential(String siteUrl, String username);
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/InMemoryCredentialStore.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/InMemoryCredentialStore.java
+new file mode 100644
+index 0000000..d037597
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/InMemoryCredentialStore.java
+@@ -0,0 +1,73 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import org.wordpress.benchmark.wpap.applicationpassword.model.SiteCredential;
++
++/** A {@link CredentialStore} that keeps the credentials in memory for the running session. */
++public final class InMemoryCredentialStore implements CredentialStore {
++    private final List<SiteCredential> credentials = new ArrayList<>();
++
++    @Override
++    public SiteCredential findCredential(String siteUrl, String username) {
++        String normalized = SiteUrlNormalizer.normalize(siteUrl);
++        for (SiteCredential credential : credentials) {
++            if (matchesSite(credential, normalized) && matchesUser(credential, username)) {
++                return credential;
++            }
++        }
++        return null;
++    }
++
++    @Override
++    public void saveCredential(SiteCredential credential) {
++        if (credential == null) {
++            return;
++        }
++        for (int i = 0; i < credentials.size(); i++) {
++            SiteCredential existing = credentials.get(i);
++            if (matchesSite(existing, SiteUrlNormalizer.normalize(credential.siteUrl()))
++                    && matchesUser(existing, credential.username())) {
++                credentials.set(i, credential);
++                return;
++            }
++        }
++        credentials.add(credential);
++    }
++
++    @Override
++    public void removeCredential(String siteUrl, String username) {
++        String normalized = SiteUrlNormalizer.normalize(siteUrl);
++        for (int i = credentials.size() - 1; i >= 0; i--) {
++            SiteCredential existing = credentials.get(i);
++            if (matchesSite(existing, normalized) && matchesUser(existing, username)) {
++                credentials.remove(i);
++            }
++        }
++    }
++
++    @Override
++    public boolean hasCredential(String siteUrl, String username) {
++        return findCredential(siteUrl, username) != null;
++    }
++
++    /** The credentials that are currently stored. */
++    public List<SiteCredential> credentials() {
++        return new ArrayList<>(credentials);
++    }
++
++    private static boolean matchesSite(SiteCredential credential, String normalizedSiteUrl) {
++        if (credential == null || normalizedSiteUrl == null) {
++            return false;
++        }
++        return normalizedSiteUrl.equals(SiteUrlNormalizer.normalize(credential.siteUrl()));
++    }
++
++    private static boolean matchesUser(SiteCredential credential, String username) {
++        if (credential == null || credential.username() == null || username == null) {
++            return false;
++        }
++        return credential.username().equals(username);
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/InMemoryPendingLoginStore.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/InMemoryPendingLoginStore.java
+new file mode 100644
+index 0000000..4da8886
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/InMemoryPendingLoginStore.java
+@@ -0,0 +1,23 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import org.wordpress.benchmark.wpap.applicationpassword.model.PendingLogin;
++
++/** A {@link PendingLoginStore} that keeps the pending login for the lifetime of the process. */
++public final class InMemoryPendingLoginStore implements PendingLoginStore {
++    private PendingLogin pendingLogin;
++
++    @Override
++    public PendingLogin load() {
++        return pendingLogin;
++    }
++
++    @Override
++    public void save(PendingLogin pendingLogin) {
++        this.pendingLogin = pendingLogin;
++    }
++
++    @Override
++    public void clear() {
++        this.pendingLogin = null;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/InMemorySiteStore.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/InMemorySiteStore.java
+new file mode 100644
+index 0000000..68826e6
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/InMemorySiteStore.java
+@@ -0,0 +1,88 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import org.wordpress.benchmark.wpap.applicationpassword.model.Site;
++
++/**
++ * A {@link SiteStore} that keeps the sites for the lifetime of the process.
++ *
++ * <p>It is the store the login writes to and it is seeded with the sites that were already known
++ * to the application before the login was started.</p>
++ */
++public final class InMemorySiteStore implements SiteStore {
++    private final List<Site> sites = new ArrayList<>();
++
++    public InMemorySiteStore() {
++    }
++
++    public InMemorySiteStore(List<Site> initialSites) {
++        if (initialSites != null) {
++            for (Site site : initialSites) {
++                addSite(site);
++            }
++        }
++    }
++
++    @Override
++    public List<Site> sites() {
++        return new ArrayList<>(sites);
++    }
++
++    @Override
++    public List<Long> siteIds() {
++        List<Long> ids = new ArrayList<>(sites.size());
++        for (Site site : sites) {
++            if (site.id() != null) {
++                ids.add(site.id());
++            }
++        }
++        return ids;
++    }
++
++    @Override
++    public Site findByUrl(String siteUrl) {
++        String normalized = SiteUrlNormalizer.normalize(siteUrl);
++        if (normalized == null) {
++            return null;
++        }
++        for (Site site : sites) {
++            if (normalized.equals(SiteUrlNormalizer.normalize(site.url()))) {
++                return site;
++            }
++        }
++        return null;
++    }
++
++    @Override
++    public Site findById(long siteId) {
++        for (Site site : sites) {
++            if (site.id() != null && site.id() == siteId) {
++                return site;
++            }
++        }
++        return null;
++    }
++
++    @Override
++    public void addSite(Site site) {
++        if (site == null) {
++            return;
++        }
++        Site existing = findByUrl(site.url());
++        if (existing != null) {
++            sites.set(sites.indexOf(existing), site);
++            return;
++        }
++        sites.add(site);
++    }
++
++    @Override
++    public void removeSite(long siteId) {
++        Site site = findById(siteId);
++        if (site != null) {
++            sites.remove(site);
++        }
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginEffect.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginEffect.java
+new file mode 100644
+index 0000000..7dc4453
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginEffect.java
+@@ -0,0 +1,72 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import java.util.LinkedHashMap;
++import java.util.Map;
++
++import org.json.JSONObject;
++
++/**
++ * An effect the login hands over to the surfaces around it.
++ *
++ * <p>An effect is emitted once, when the login reaches the state it describes. Effects carry the
++ * data the receiving surface needs, they never carry the state of the login itself.</p>
++ */
++public final class LoginEffect {
++    /** The name of the effect, it tells the receiving surface what has to happen. */
++    public static final String NAME = "name";
++    /** The state the login is in when the effect is emitted. */
++    public static final String STATE = "state";
++    /** The status of the login when the effect is emitted. */
++    public static final String STATUS = "status";
++    /** The error code, only set for effects that report a failure. */
++    public static final String ERROR_CODE = "errorCode";
++    /** The error message, only set for effects that report a failure. */
++    public static final String ERROR_MESSAGE = "errorMessage";
++    /** The url of the site the login is about. */
++    public static final String SITE_URL = "siteUrl";
++    /** The id of the site the login is about. */
++    public static final String SITE_ID = "siteId";
++    /** The name of the site the login is about. */
++    public static final String SITE_NAME = "siteName";
++    /** The user that is logged in. */
++    public static final String USERNAME = "username";
++    /** The sites that are offered to the user. */
++    public static final String SITES = "sites";
++
++    private final String name;
++    private final Map<String, Object> values = new LinkedHashMap<>();
++
++    private LoginEffect(String name) {
++        this.name = name;
++    }
++
++    public static LoginEffect of(String name) {
++        return new LoginEffect(name);
++    }
++
++    public LoginEffect with(String key, Object value) {
++        values.put(key, value == null ? JSONObject.NULL : value);
++        return this;
++    }
++
++    public String name() {
++        return name;
++    }
++
++    public Map<String, Object> values() {
++        return values;
++    }
++
++    public JSONObject toJson() {
++        JSONObject json = new JSONObject();
++        try {
++            json.put(NAME, name);
++            for (Map.Entry<String, Object> entry : values.entrySet()) {
++                json.put(entry.getKey(), entry.getValue());
++            }
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++        return json;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginEnvironment.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginEnvironment.java
+new file mode 100644
+index 0000000..4af53b4
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginEnvironment.java
+@@ -0,0 +1,15 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++/**
++ * The capabilities of the environment the login runs in.
++ *
++ * <p>The environment knows whether the account of the user already owns sites and whether the
++ * user has to confirm a new site before it is opened.</p>
++ */
++public interface LoginEnvironment {
++    /** Whether the account of the user already owns sites. */
++    boolean hasExistingSites();
++
++    /** Whether a new site has to be confirmed by the user before it is opened. */
++    boolean shouldShowInterstitial();
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginFixture.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginFixture.java
+new file mode 100644
+index 0000000..9df98b2
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginFixture.java
+@@ -0,0 +1,199 @@
++package org.wordpress.benchmark.wpab.applicationpassword;
++
++import org.json.JSONObject;
++
++/**
++ * The configuration the application was started with.
++ *
++ * <p>The configuration holds the callback that carries the application password, the values the
++ * common entry surface collected and the description of the account the user logs into. It is
++ * turned into the collaborators the login works with, the way the application wires them when it
++ * starts.</p>
++ */
++public final class LoginFixture {
++    private final JSONObject json;
++    private final String siteUrl;
++    private final String username;
++    private final String password;
++    private final String callbackData;
++    private final boolean callbackDataPresent;
++    private final boolean credentialsStored;
++    private final boolean hasExistingSite;
++    private final boolean showInterstitial;
++
++    private LoginFixture(JSONObject json,
++                         String siteUrl,
++                         String username,
++                         String password,
++                         String callbackData,
++                         boolean callbackDataPresent,
++                         boolean credentialsStored,
++                         boolean hasExistingSite,
++                         boolean showInterstitial) {
++        this.json = json;
++        this.siteUrl = siteUrl;
++        this.username = username;
++        this.password = password;
++        this.callbackData = callbackData;
++        this.callbackDataPresent = callbackDataPresent;
++        this.credentialsStored = credentialsStored;
++        this.hasExistingSite = hasExistingSite;
++        this.showInterstitial = showInterstitial;
++    }
++
++    public static LoginFixture fromJson(JSONObject source) {
++        JSONObject json = unwrap(source);
++        boolean callbackPresent = json.has("rawData") || json.has("callbackData") || json.has("raw_data");
++        return new LoginFixture(
++                json,
++                optString(json, "siteUrl", "site_url", "url"),
++                optString(json, "user", "username", "user_login"),
++                optString(json, "password", "appPassword", "app_password"),
++                optString(json, "rawData", "callbackData", "raw_data"),
++                callbackPresent,
++                optBoolean(json, "credentialsStored", "hasStoredCredentials"),
++                optBoolean(json, "hasExistingSite", "hasExistingSites"),
++                optBoolean(json, "shouldShowInterstitial", "showInterstitial"));
++    }
++
++    private static JSONObject unwrap(JSONObject json) {
++        if (json == null) {
++            return new JSONObject();
++        }
++        if (json.has("given") && json.optJSONObject("given") != null) {
++            return json.getJSONObject("given");
++        }
++        return json;
++    }
++
++    private static String optString(JSONObject json, String... keys) {
++        for (String key : keys) {
++            if (!json.has(key) || json.isNull(key)) {
++                continue;
++            }
++            String value = json.optString(key, null);
++            if (value == null) {
++                continue;
++            }
++            value = value.trim();
++            if (!value.isEmpty()) {
++                return value;
++            }
++        }
++        return null;
++    }
++
++    private static boolean optBoolean(JSONObject json, String... keys) {
++        for (String key : keys) {
++            if (json.has(key) && !json.isNull(key)) {
++                return json.optBoolean(key, false);
++            }
++        }
++        return false;
++    }
++
++    /** The raw configuration the application was started with. */
++    public JSONObject json() {
++        return json;
++    }
++
++    /** The url of the site the user is logging into. */
++    public String siteUrl() {
++        return siteUrl;
++    }
++
++    /** The name of the user that is logging in. */
++    public String username() {
++        return username;
++    }
++
++    /** The application password of the user. */
++    public String password() {
++        return password;
++    }
++
++    /** The callback that carries the application password. */
++    public String callbackData() {
++        return callbackData;
++    }
++
++    /** Whether the configuration carries a callback at all. */
++    public boolean hasCallbackData() {
++        return callbackDataPresent;
++    }
++
++    /** Whether the credentials of the site are already known to the application. */
++    public boolean credentialsStored() {
++        return credentialsStored;
++    }
++
++    /** Whether the account of the user already owns sites. */
++    public boolean hasExistingSite() {
++        return hasExistingSite;
++    }
++
++    /** Whether a new site has to be confirmed by the user before it is opened. */
++    public boolean showInterstitial() {
++        return showInterstitial;
++    }
++
++    /** The site service the login talks to. */
++    public SiteService siteService() {
++        return new ConfiguredSiteService(
++                optString(json, "xmlRpcEndpoint", "endpoint"),
++                optBoolean(json, "discoveryThrows", "discoveryFails"),
++                remoteSites());
++    }
++
++    /** The environment the login runs in. */
++    public LoginEnvironment environment() {
++        return new ConfiguredLoginEnvironment(hasExistingSite, showInterstitial);
++    }
++
++    /** The credential store of the application. */
++    public CredentialStore credentialStore() {
++        InMemoryCredentialStore store = new InMemoryCredentialStore();
++        if (credentialsStored) {
++            store.saveCredential(new org.wordpress.benchmark.wpab.applicationpassword.model.SiteCredential(
++                    null, siteUrl, username, password));
++        }
++        return store;
++    }
++
++    /** The sites the application already knows about. */
++    public SiteStore siteStore() {
++        InMemorySiteStore store = new InMemorySiteStore();
++        JSONArray oldSiteIds = json.optJSONArray("oldSiteIds");
++        if (oldSiteIds == null) {
++            oldSiteIds = json.optJSONArray("existingSiteIds");
++        }
++        if (oldSiteIds != null) {
++            for (int i = 0; i < oldSiteIds.length(); i++) {
++                store.addSite(new org.wordpress.benchmark.wpab.applicationpassword.model.Site(
++                        oldSiteIds.optLong(i), null, null));
++            }
++        }
++        return store;
++    }
++
++    private java.util.List<org.wordpress.benchmark.wpab.applicationpassword.model.Site> remoteSites() {
++        java.util.List<org.wordpress.benchmark.wpab.applicationpassword.model.Site> sites =
++                new java.util.ArrayList<>();
++        JSONArray array = json.optJSONArray("sites");
++        if (array == null) {
++            return sites;
++        }
++        for (int i = 0; i < array.length(); i++) {
++            JSONObject entry = array.optJSONObject(i);
++            if (entry == null) {
++                continue;
++            }
++            org.wordpress.benchmark.wpab.applicationpassword.model.Site site =
++                    org.wordpress.benchmark.wpab.applicationpassword.model.Site.fromJson(entry);
++            if (site != null) {
++                sites.add(site);
++            }
++        }
++        return sites;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginState.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginState.java
+new file mode 100644
+index 0000000..5a10a9b
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/LoginState.java
+@@ -0,0 +1,235 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++import org.wordpress.benchmark.wpap.applicationpassword.model.Site;
++import org.wordpress.benchmark.wpap.applicationpassword.model.UserProfile;
++
++/**
++ * The state of the application password login.
++ *
++ * <p>The state is the single source of truth the login surfaces render. It always carries the
++ * state the login is in, the site the login is about and the data that has been loaded so far.</p>
++ */
++public final class LoginState {
++    /** The login waits on the user, nothing has been started yet. */
++    public static final String STATE_COMMON_ENTRY = "common_entry";
++    /** The callback that carried the credentials did not contain any data. */
++    public static final String STATE_EMPTY_CALLBACK_ERROR = "empty_callback_error";
++    /** The callback that carried the credentials could not be understood. */
++    public static final String STATE_MALFORMED_CALLBACK_ERROR = "malformed_callback_error";
++    /** The credentials of the site were already known, no remote call was needed. */
++    public static final String STATE_EXISTING_CREDENTIALS_SUCCESS = "existing_credentials_success";
++    /** The endpoint was discovered and the sites of the account are being fetched. */
++    public static final String STATE_DISCOVER_AND_FETCH_SITES = "discover_and_fetch_sites";
++    /** The XML-RPC endpoint of the site could not be discovered. */
++    public static final String STATE_ENDPOINT_DISCOVERY_FAILURE = "endpoint_discovery_failure";
++    /** The sites were fetched but none of them is the site the user logged into. */
++    public static final String STATE_SITE_MISSING_AFTER_FETCH = "site_missing_after_fetch";
++    /** The site was found and the profile of the user is being fetched. */
++    public static final String STATE_SITE_MATCH_FETCH_PROFILE = "site_match_fetch_profile";
++    /** The account of the user already owns sites, the user has to pick one. */
++    public static final String STATE_PROFILE_EXISTING_SITES_SELECTOR = "profile_existing_sites_selector";
++    /** The site is new and the user has to confirm it before it is opened. */
++    public static final String STATE_PROFILE_NEW_SITE_INTERSTITIAL = "profile_new_site_interstitial";
++    /** The site is new and is opened right away. */
++    public static final String STATE_PROFILE_NEW_SITE_NO_INTERSTITIAL = "profile_new_site_no_interstitial";
++    /** The login was cancelled by the user. */
++    public static final String STATE_LOGIN_CANCELLED = "login_cancelled";
++
++    /** The login waits on the user. */
++    public static final String STATUS_IDLE = "idle";
++    /** The login is talking to the site. */
++    public static final String STATUS_LOADING = "loading";
++    /** The login succeeded. */
++    public static final String STATUS_SUCCESS = "success";
++    /** The login failed. */
++    public static final String STATUS_ERROR = "error";
++    /** The login was cancelled. */
++    public static final String STATUS_CANCELLED = "cancelled";
++
++    private String state = STATE_COMMON_ENTRY;
++    private String status = STATUS_IDLE;
++    private String siteUrl;
++    private String username;
++    private Long siteId;
++    private String siteName;
++    private UserProfile profile;
++    private List<Site> sites = new ArrayList<>();
++    private List<Site> existingSites = new ArrayList<>();
++    private Long selectedSiteId;
++    private String errorCode;
++    private String errorMessage;
++    private boolean loading;
++    private boolean interstitialVisible;
++    private boolean credentialsStored;
++
++    public String state() {
++        return state;
++    }
++
++    public void setState(String state) {
++        this.state = state;
++    }
++
++    public String status() {
++        return status;
++    }
++
++    public void setStatus(String status) {
++        this.status = status;
++    }
++
++    public String siteUrl() {
++        return siteUrl;
++    }
++
++    public void setSiteUrl(String siteUrl) {
++        this.siteUrl = siteUrl;
++    }
++
++    public String username() {
++        return username;
++    }
++
++    public void setUsername(String username) {
++        this.username = username;
++    }
++
++    public Long siteId() {
++        return siteId;
++    }
++
++    public void setSiteId(Long siteId) {
++        this.siteId = siteId;
++    }
++
++    public String siteName() {
++        return siteName;
++    }
++
++    public void setSiteName(String siteName) {
++        this.siteName = siteName;
++    }
++
++    public UserProfile profile() {
++        return profile;
++    }
++
++    public void setProfile(UserProfile profile) {
++        this.profile = profile;
++    }
++
++    public List<Site> sites() {
++        return new ArrayList<>(sites);
++    }
++
++    public void setSites(List<Site> sites) {
++        this.sites = sites == null ? new ArrayList<Site>() : new ArrayList<>(sites);
++    }
++
++    public List<Site> existingSites() {
++        return new ArrayList<>(existingSites);
++    }
++
++    public void setExistingSites(List<Site> existingSites) {
++        this.existingSites = existingSites == null ? new ArrayList<Site>() : new ArrayList<>(existingSites);
++    }
++
++    public Long selectedSiteId() {
++        return selectedSiteId;
++    }
++
++    public void setSelectedSiteId(Long selectedSiteId) {
++        this.selectedSiteId = selectedSiteId;
++    }
++
++    public String errorCode() {
++        return errorCode;
++    }
++
++    public String errorMessage() {
++        return errorMessage;
++    }
++
++    public void setError(String code, String message) {
++        this.errorCode = code;
++        this.errorMessage = message;
++    }
++
++    public void clearError() {
++        this.errorCode = null;
++        this.errorMessage = null;
++    }
++
++    public boolean loading() {
++        return loading;
++    }
++
++    public void setLoading(boolean loading) {
++        this.loading = loading;
++    }
++
++    public boolean interstitialVisible() {
++        return interstitialVisible;
++    }
++
++    public void setInterstitialVisible(boolean interstitialVisible) {
++        this.interstitialVisible = interstitialVisible;
++    }
++
++    public boolean credentialsStored() {
++        return credentialsStored;
++    }
++
++    public void setCredentialsStored(boolean credentialsStored) {
++        this.credentialsStored = credentialsStored;
++    }
++
++    /** The state as it is rendered by the login surfaces. */
++    public JSONObject toJson() {
++        JSONObject json = new JSONObject();
++        try {
++            json.put("screen", state);
++            json.put("state", state);
++            json.put("status", status);
++            json.put("featureAvailable", true);
++            json.put("loading", loading);
++            json.put("siteUrl", siteUrl == null ? JSONObject.NULL : siteUrl);
++            json.put("username", username == null ? JSONObject.NULL : username);
++            json.put("siteId", siteId == null ? JSONObject.NULL : siteId);
++            json.put("siteName", siteName == null ? JSONObject.NULL : siteName);
++            json.put("selectedSiteId", selectedSiteId == null ? JSONObject.NULL : selectedSiteId);
++            json.put("interstitialVisible", interstitialVisible);
++            json.put("credentialsStored", credentialsStored);
++            json.put("profile", profile == null ? JSONObject.NULL : profile.toJson());
++            json.put("error", errorJson());
++            json.put("sites", sitesJson(sites));
++            json.put("existingSites", sitesJson(existingSites));
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++        return json;
++    }
++
++    private JSONObject errorJson() throws Exception {
++        if (errorCode == null && errorMessage == null) {
++            return JSONObject.NULL;
++        }
++        JSONObject error = new JSONObject();
++        error.put("code", errorCode == null ? JSONObject.NULL : errorCode);
++        error.put("message", errorMessage == null ? JSONObject.NULL : errorMessage);
++        return error;
++    }
++
++    private static JSONArray sitesJson(List<Site> sites) throws Exception {
++        JSONArray array = new JSONArray();
++        for (Site site : sites) {
++            array.put(site.toJson());
++        }
++        return array;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/PendingLoginStore.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/PendingLoginStore.java
+new file mode 100644
+index 0000000..88cf29a
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/PendingLoginStore.java
+@@ -0,0 +1,20 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import org.wordpress.benchmark.wpap.applicationpassword.model.PendingLogin;
++
++/**
++ * The store that keeps the login that is currently in flight.
++ *
++ * <p>The pending login survives a configuration change or a process death so that the login can be
++ * resumed, and it is removed again when the login is completed or cancelled.</p>
++ */
++public interface PendingLoginStore {
++    /** The login that is currently in flight, or {@code null}. */
++    PendingLogin load();
++
++    /** Stores the login that is in flight. */
++    void save(PendingLogin pendingLogin);
++
++    /** Removes the login that is in flight. */
++    void clear();
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteService.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteService.java
+new file mode 100644
+index 0000000..4c52a3b
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteService.java
+@@ -0,0 +1,29 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import java.util.List;
++
++import org.wordpress.benchmark.wpap.applicationpassword.model.Site;
++import org.wordpress.benchmark.wpap.applicationpassword.model.UserProfile;
++
++/**
++ * The remote side of the application password login.
++ *
++ * <p>The implementation is responsible for discovering the XML-RPC endpoint of a self hosted
++ * WordPress install, for listing the sites the authenticated user owns and for loading the profile
++ * of that user.</p>
++ */
++public interface SiteService {
++    /**
++     * Discovers the XML-RPC endpoint of the given site.
++     *
++     * @throws SiteServiceException when the endpoint cannot be discovered.
++     */
++    String discoverEndpoint(String siteUrl) throws SiteServiceException;
++
++    /** Lists the sites that are owned by the authenticated user. */
++    List<Site> fetchSites(String endpoint, String username, String password) throws SiteServiceException;
++
++    /** Loads the profile of the authenticated user. */
++    UserProfile fetchProfile(String endpoint, Site site, String username, String password)
++            throws SiteServiceException;
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteServiceException.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteServiceException.java
+new file mode 100644
+index 0000000..8c6050f
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteServiceException.java
+@@ -0,0 +1,12 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++/** Raised when the remote site cannot be reached or answers with an error. */
++public class SiteServiceException extends Exception {
++    public SiteServiceException(String message) {
++        super(message);
++    }
++
++    public SiteServiceException(String message, Throwable cause) {
++        super(message, cause);
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteStore.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteStore.java
+new file mode 100644
+index 0000000..8413fe4
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteStore.java
+@@ -0,0 +1,35 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++import java.util.ArrayList;
++import java.util.List;
++
++import org.json.JSONArray;
++import org.json.JSONObject;
++import org.wordpress.benchmark.wpap.applicationpassword.model.Site;
++
++/**
++ * The store that keeps the sites the user has added to the application.
++ *
++ * <p>The store is the persistence boundary of the login: a site is only added once the login has
++ * been completed, and the ids of the sites that were already known are kept so that the login can
++ * tell an existing site apart from a newly added one.</p>
++ */
++public interface SiteStore {
++    /** The sites that are currently stored, in the order they were added. */
++    List<Site> sites();
++
++    /** The ids of the sites that are currently stored. */
++    List<Long> siteIds();
++
++    /** The stored site that serves the given url, or {@code null}. */
++    Site findByUrl(String siteUrl);
++
++    /** The stored site with the given id, or {@code null}. */
++    Site findById(long siteId);
++
++    /** Adds the site, replacing an already stored site that serves the same url. */
++    void addSite(Site site);
++
++    /** Removes the site with the given id. */
++    void removeSite(long siteId);
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteUrlNormalizer.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteUrlNormalizer.java
+new file mode 100644
+index 0000000..e5a5639
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/SiteUrlNormalizer.java
+@@ -0,0 +1,64 @@
++package org.wordpress.benchmark.wpap.applicationpassword;
++
++/** Helpers that normalise the site urls the application works with. */
++public final class SiteUrlNormalizer {
++    private SiteUrlNormalizer() {
++    }
++
++    /**
++     * Brings a site url into the shape the application stores it: a scheme is added when it is
++     * missing, the host is lower cased and a trailing slash is removed.
++     */
++    public static String normalize(String siteUrl) {
++        if (siteUrl == null) {
++            return null;
++        }
++        String value = siteUrl.trim();
++        if (value.isEmpty()) {
++            return null;
++        }
++        int schemeIndex = value.indexOf("://");
++        String scheme = "https";
++        if (schemeIndex >= 0) {
++            scheme = value.substring(0, schemeIndex).toLowerCase();
++            value = value.substring(schemeIndex + 3);
++        } else {
++            value = "https://" + value;
++        }
++        int slash = value.indexOf('/');
++        String host = slash >= 0 ? value.substring(0, slash) : value;
++        String path = slash >= 0 ? value.substring(slash) : "";
++        host = host.toLowerCase();
++        while (path.endsWith("/")) {
++            path = path.substring(0, path.length() - 1);
++        }
++        return scheme + "://" + host + path;
++    }
++
++    /** The host of a site url, or {@code null} when the url cannot be parsed. */
++    public static String host(String siteUrl) {
++        String normalized = normalize(siteUrl);
++        if (normalized == null) {
++            return null;
++        }
++        int schemeIndex = normalized.indexOf("://");
++        String remainder = normalized.substring(schemeIndex + 3);
++        int slash = remainder.indexOf('/');
++        return slash >= 0 ? remainder.substring(0, slash) : remainder;
++    }
++
++    /** Whether two site urls point at the same site. */
++    public static boolean matches(String first, String second) {
++        String a = normalize(first);
++        String b = normalize(second);
++        if (a == null || b == null) {
++            return false;
++        }
++        if (a.equals(b)) {
++            return true;
++        }
++        String hostA = host(a);
++        String hostB = host(b);
++        return hostA != null && hostA.equals(hostB);
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/PendingLogin.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/PendingLogin.java
+new file mode 100644
+index 0000000..e4812b4
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/PendingLogin.java
+@@ -0,0 +1,42 @@
++package org.wordpress.benchmark.wpab.applicationpassword.model;
++
++/**
++ * The login that is currently being established for a site.
++ *
++ * <p>It is persisted while the login is in flight so that it survives a configuration change or a
++ * process death, and it is removed again when the login is completed or cancelled.</p>
++ */
++public final class PendingLogin {
++    private final String siteUrl;
++    private final String username;
++    private final Long siteId;
++    private final long createdAt;
++
++    public PendingLogin(String siteUrl, String username, Long siteId, long createdAt) {
++        this.siteUrl = siteUrl;
++        this.username = username;
++        this.siteId = siteId;
++        this.createdAt = createdAt;
++    }
++
++    public String siteUrl() {
++        return siteUrl;
++    }
++
++    public String username() {
++        return username;
++    }
++
++    public Long siteId() {
++        return siteId;
++    }
++
++    public long createdAt() {
++        return createdAt;
++    }
++
++    @Override
++    public String toString() {
++        return "PendingLogin{siteUrl=" + siteUrl + ", username=" + username + ", siteId=" + siteId + "}";
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/Site.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/Site.java
+new file mode 100644
+index 0000000..628b7ae
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/Site.java
+@@ -0,0 +1,77 @@
++package org.wordpress.benchmark.wpab.applicationpassword.model;
++
++import org.json.JSONObject;
++
++/**
++ * A WordPress site as it is known to the application.
++ *
++ * <p>The id is the id the WordPress install assigned to the site. It is {@code null} for sites
++ * that are only known locally, before the remote site list has been loaded.</p>
++ */
++public final class Site {
++    private final Long id;
++    private final String url;
++    private final String name;
++
++    public Site(Long id, String url, String name) {
++        this.id = id;
++        this.url = url;
++        this.name = name;
++    }
++
++    public Long id() {
++        return id;
++    }
++
++    public String url() {
++        return url;
++    }
++
++    public String name() {
++        return name;
++    }
++
++    public Site withName(String newName) {
++        return new Site(id, url, newName);
++    }
++
++    public JSONObject toJson() {
++        JSONObject json = new JSONObject();
++        try {
++            json.put("id", id == null ? JSONObject.NULL : id);
++            json.put("url", url == null ? JSONObject.NULL : url);
++            json.put("name", name == null ? JSONObject.NULL : name);
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++        return json;
++    }
++
++    public static Site fromJson(JSONObject json) {
++        if (json == null) {
++            return null;
++        }
++        Long id = null;
++        if (json.has("id") && !json.isNull("id")) {
++            id = json.optLong("id");
++        }
++        return new Site(id, optString(json, "url"), optString(json, "name"));
++    }
++
++    static String optString(JSONObject json, String key) {
++        if (json == null || !json.has(key) || json.isNull(key)) {
++            return null;
++        }
++        String value = json.optString(key, null);
++        if (value == null) {
++            return null;
++        }
++        value = value.trim();
++        return value.isEmpty() ? null : value;
++    }
++
++    @Override
++    public String toString() {
++        return "Site{id=" + id + ", url=" + url + ", name=" + name + "}";
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/SiteCredential.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/SiteCredential.java
+new file mode 100644
+index 0000000..d06b24e
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/SiteCredential.java
+@@ -0,0 +1,42 @@
++package org.wordpress.benchmark.wpab.applicationpassword.model;
++
++/**
++ * The credentials that are stored for a site once an application password has been accepted.
++ *
++ * <p>The password is the application password of the WordPress user, the username is the user the
++ * application password belongs to.</p>
++ */
++public final class SiteCredential {
++    private final Long siteId;
++    private final String siteUrl;
++    private final String username;
++    private final String password;
++
++    public SiteCredential(Long siteId, String siteUrl, String username, String password) {
++        this.siteId = siteId;
++        this.siteUrl = siteUrl;
++        this.username = username;
++        this.password = password;
++    }
++
++    public Long siteId() {
++        return siteId;
++    }
++
++    public String siteUrl() {
++        return siteUrl;
++    }
++
++    public String username() {
++        return username;
++    }
++
++    public String password() {
++        return password;
++    }
++
++    @Override
++    public String toString() {
++        return "SiteCredential{siteId=" + siteId + ", siteUrl=" + siteUrl + ", username=" + username + "}";
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/UserProfile.java b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/UserProfile.java
+new file mode 100644
+index 0000000..d7f4c90
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpap/applicationpassword/model/UserProfile.java
+@@ -0,0 +1,64 @@
++package org.wordpress.benchmark.wpab.applicationpassword.model;
++
++import org.json.JSONObject;
++
++/** The profile of the user that is authenticated with an application password. */
++public final class UserProfile {
++    private final Long userId;
++    private final String username;
++    private final String displayName;
++    private final String email;
++
++    public UserProfile(Long userId, String username, String displayName, String email) {
++        this.userId = userId;
++        this.username = username;
++        this.displayName = displayName;
++        this.email = email;
++    }
++
++    public Long userId() {
++        return userId;
++    }
++
++    public String username() {
++        return username;
++    }
++
++    public String displayName() {
++        return displayName;
++    }
++
++    public String email() {
++        return email;
++    }
++
++    public JSONObject toJson() {
++        JSONObject json = new JSONObject();
++        try {
++            json.put("userId", userId == null ? JSONObject.NULL : userId);
++            json.put("username", username == null ? JSONObject.NULL : username);
++            json.put("displayName", displayName == null ? JSONObject.NULL : displayName);
++            json.put("email", email == null ? JSONObject.NULL : email);
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++        return json;
++    }
++
++    public static UserProfile fromJson(JSONObject json) {
++        if (json == null) {
++            return null;
++        }
++        Long userId = null;
++        if (json.has("userId") && !json.isNull("userId")) {
++            userId = json.optLong("userId");
++        }
++        String username = Site.optString(json, "username");
++        String displayName = Site.optString(json, "displayName");
++        String email = Site.optString(json, "email");
++        if (username == null && displayName == null && email == null) {
++            return null;
++        }
++        return new UserProfile(userId, username, displayName, email);
++    }
++}

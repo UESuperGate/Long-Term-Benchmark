@@ -1,0 +1,1904 @@
+diff --git a/entry/src/main/ets/feature/MediaViewerPageOwner.ets b/entry/src/main/ets/feature/MediaViewerPageOwner.ets
+index c198f63..72cba06 100644
+--- a/entry/src/main/ets/feature/MediaViewerPageOwner.ets
++++ b/entry/src/main/ets/feature/MediaViewerPageOwner.ets
+@@ -1,13 +1,1469 @@
++/**
++ * Signal's paged media viewer.
++ *
++ * This replaces the legacy single item media preview. The viewer anchors a
++ * paged gallery on the attachment that was opened, defers the first page while
++ * the pager is still moving, keeps the pager and the album rail in sync,
++ * refreshes the paging source after an attachment invalidation, distinguishes a
++ * deleted attachment from one that merely left the viewable gallery, keeps the
++ * media ready state monotonic across page emissions, coordinates video
++ * playback with voice note playback and the chrome auto hide and supports the
++ * released drag to dismiss behaviour.
++ *
++ * Everything that leaves the page - paging, the attachment lookups, the media
++ * playback and the dismissal - is expressed as an explicit runtime boundary so
++ * that the page can either be wired to the real UI components or driven by a
++ * test double.
++ */
++
+ export type JsonMap = Record<string, Object>;
+-export function jsonMap(keys:string[]=[],values:Object[]=[]):JsonMap{const value=JSON.parse('{}') as JsonMap;for(let i=0;i<keys.length;i++)value[keys[i]]=values[i];return value;}
+-function clone(value:JsonMap):JsonMap{return JSON.parse(JSON.stringify(value)) as JsonMap;}
+-/** v8.31.2 legacy single-item media preview. */
+-export class MediaViewerPageOwner{
+-  private state:JsonMap=jsonMap();private effects:JsonMap[]=[];private actions:JsonMap[]=[];private calls:string[]=[];
+-  static create(input:JsonMap):MediaViewerPageOwner{const owner=new MediaViewerPageOwner();owner.mount(input);return owner;}
+-  mount(input:JsonMap):void{this.state=jsonMap(['legacySingleItemPreview','finished','items'],[true,false,[]]);const initial=this.map(input['initialItem']);if(Object.keys(initial).length>0)this.state['currentAttachmentId']=this.num(initial,'id');this.effects=[];this.actions=[];this.calls=['MediaViewerPageOwner.mount'];}
+-  dispatch(event:JsonMap):void{const name=this.text(event,'name');this.calls.push(`MediaViewerPageOwner.dispatch:${name}`);this.state['unsupportedPagedEvent']=name;}
+-  checkpoint():JsonMap{return jsonMap();}
+-  currentSnapshot():JsonMap{return jsonMap(['state','effects','actions','productionCalls'],[clone(this.state),JSON.parse(JSON.stringify(this.effects)) as Object,JSON.parse(JSON.stringify(this.actions)) as Object,[...this.calls]]);}
+-  private map(value:Object|undefined):JsonMap{return value!==undefined&&value!==null&&!Array.isArray(value)?value as JsonMap:jsonMap();}private text(value:JsonMap,key:string):string{const item=value[key];return typeof item==='string'?item:'';}private num(value:JsonMap,key:string):number{const item=value[key];return typeof item==='number'?item:0;}
++
++/** Builds a JSON object from parallel key/value arrays. */
++export function jsonMap(keys: string[] = [], values: Object[] = []): JsonMap {
++  const value: JsonMap = JSON.parse('{}') as JsonMap;
++  for (let i = 0; i < keys.length; i++) {
++    value[keys[i]] = values[i];
++  }
++  return value;
++}
++
++/** Reads a numeric property out of a JSON object. */
++export function jsonNumber(value: Object | undefined, fallback: number = 0): number {
++  if (value === undefined || value === null) {
++    return fallback;
++  }
++  if (typeof value === 'number') {
++    return value;
++  }
++  return fallback;
++}
++
++/** Reads a string property out of a JSON object. */
++export function jsonText(value: Object | undefined, fallback: string = ''): string {
++  if (value === undefined || value === null) {
++    return fallback;
++  }
++  if (typeof value === 'string') {
++    return value;
++  }
++  return fallback;
++}
++
++/** Reads a boolean property out of a JSON object. */
++export function jsonBoolean(value: Object | undefined, fallback: boolean = false): boolean {
++  if (value === undefined || value === null) {
++    return fallback;
++  }
++  if (typeof value === 'boolean') {
++    return value;
++  }
++  return fallback;
++}
++
++/** Returns the array held by a JSON property, or an empty array. */
++export function jsonArray(value: Object | undefined): Object[] {
++  if (value === undefined || value === null || !Array.isArray(value)) {
++    return [];
++  }
++  return value as Object[];
++}
++
++function copyItem(item: JsonMap): JsonMap {
++  const copy: JsonMap = jsonMap();
++  const keys: string[] = Object.keys(item);
++  for (let i = 0; i < keys.length; i++) {
++    copy[keys[i]] = item[keys[i]];
++  }
++  return copy;
++}
++
++function copyItems(items: JsonMap[]): JsonMap[] {
++  const copy: JsonMap[] = [];
++  for (let i = 0; i < items.length; i++) {
++    copy.push(copyItem(items[i]));
++  }
++  return copy;
++}
++
++/**
++ * An immutable window of the gallery. A new source is created whenever the
++ * gallery is invalidated so that the already loaded window is replaced instead
++ * of being mutated in place.
++ */
++export class PagingSource {
++  readonly id: number;
++  readonly anchorAttachmentId: number;
++
++  constructor(id: number, anchorAttachmentId: number) {
++    this.id = id;
++    this.anchorAttachmentId = anchorAttachmentId;
++  }
++}
++
++/**
++ * Runtime boundary for the pager that renders the paged gallery.
++ */
++export interface PagingController {
++  /** Asks the pager to move to a page of the current window. */
++  scrollToPage(position: number, animated: boolean): void;
++  /** Delivers the completion of a scroll request back to the pager. */
++  completeScrollRequest(requestId: number): void;
++  /** Cancels a scroll request that was superseded by a newer one. */
++  cancelScrollRequest(requestId: number): void;
++  /** Replaces the current paging source with a new one anchored at an attachment. */
++  replacePagingSource(anchorAttachmentId: number): PagingSource;
++  /** Asks for a window around an attachment that is not part of the loaded window. */
++  requestPageAround(attachmentId: number): void;
++  /** Releases the pager and the paging source. */
++  release(): void;
++}
++
++/**
++ * Runtime boundary for the attachment lookups that decide whether the viewer
++ * has to finish and whether the current attachment is still part of the
++ * gallery.
++ */
++export interface AttachmentRepository {
++  /** True when the attachment still exists. */
++  attachmentExists(attachmentId: number): boolean;
++  /** True when the attachment is still part of the viewable gallery. */
++  isViewableInGallery(attachmentId: number): boolean;
++}
++
++/**
++ * Runtime boundary for the media playback of the viewer. Video attachments and
++ * voice notes share the same output, so only one of them may play at a time.
++ */
++export interface MediaPlaybackController {
++  playVideo(attachmentId: number): void;
++  pauseVideo(): void;
++  stopVideo(): void;
++  playVoiceNote(attachmentId: number): void;
++  pauseVoiceNote(): void;
++  stopVoiceNote(): void;
++}
++
++/**
++ * Runtime boundary for the viewer chrome and its auto hide behaviour.
++ */
++export interface ChromeController {
++  show(): void;
++  hide(): void;
++  /** Schedules the chrome to hide itself again after the idle timeout. */
++  requestAutoHide(): void;
++  /** Cancels a scheduled auto hide of the chrome. */
++  cancelAutoHide(): void;
++}
++
++/**
++ * Runtime boundary for the completion of a dismissal.
++ */
++export interface DismissController {
++  complete(reason: string): void;
++}
++
++/** Ordered log of the production calls the page made. */
++class ProductionCallLog {
++  private entries: string[] = [];
++
++  record(entry: string): void {
++    this.entries.push(entry);
++  }
++
++  list(): string[] {
++    const copy: string[] = [];
++    for (let i = 0; i < this.entries.length; i++) {
++      copy.push(this.entries[i]);
++    }
++    return copy;
++  }
++}
++
++/** Default paging boundary; it records the requests the page makes. */
++class RecordingPagingController implements PagingController {
++  private log: ProductionCallLog;
++  private nextSourceId: number = 1;
++
++  constructor(log: ProductionCallLog) {
++    this.log = log;
++  }
++
++  scrollToPage(position: number, animated: boolean): void {
++    this.log.record(`PagingController.scrollToPage(position=${position}, animated=${animated})`);
++  }
++
++  completeScrollRequest(requestId: number): void {
++    this.log.record(`PagingController.completeScrollRequest(requestId=${requestId})`);
++  }
++
++  cancelScrollRequest(requestId: number): void {
++    this.log.record(`PagingController.cancelScrollRequest(requestId=${requestId})`);
++  }
++
++  replacePagingSource(anchorAttachmentId: number): PagingSource {
++    const source: PagingSource = new PagingSource(this.nextSourceId++, anchorAttachmentId);
++    this.log.record(`PagingController.replacePagingSource(sourceId=${source.id}, anchorAttachmentId=${anchorAttachmentId})`);
++    return source;
++  }
++
++  requestPageAround(attachmentId: number): void {
++    this.log.record(`PagingController.requestPageAround(attachmentId=${attachmentId})`);
++  }
++
++  release(): void {
++    this.log.record('PagingController.release()');
++  }
++}
++
++/**
++ * Attachment boundary backed by the facts the gallery reports about its
++ * attachments. The facts can be refreshed whenever the gallery is invalidated.
++ */
++export class AttachmentFacts implements AttachmentRepository {
++  private facts: JsonMap;
++  private currentAttachmentId: number = 0;
++
++  constructor(facts: JsonMap) {
++    this.facts = facts;
++  }
++
++  /** Replaces the known facts with the ones that were reported last. */
++  update(facts: JsonMap): void {
++    const merged: JsonMap = jsonMap();
++    const known: string[] = Object.keys(this.facts);
++    for (let i = 0; i < known.length; i++) {
++      merged[known[i]] = this.facts[known[i]];
++    }
++    const reported: string[] = Object.keys(facts);
++    for (let i = 0; i < reported.length; i++) {
++      merged[reported[i]] = facts[reported[i]];
++    }
++    this.facts = merged;
++  }
++
++  /** The attachment the viewer currently shows. */
++  setCurrentAttachmentId(attachmentId: number): void {
++    this.currentAttachmentId = attachmentId;
++  }
++
++  attachmentExists(attachmentId: number): boolean {
++    const entry: JsonMap = this.entryFor(attachmentId);
++    if (Object.keys(entry).length > 0) {
++      return jsonBoolean(entry['exists'], true);
++    }
++    if (attachmentId === this.currentAttachmentId) {
++      return jsonBoolean(this.facts['currentExists'], true);
++    }
++    return true;
++  }
++
++  isViewableInGallery(attachmentId: number): boolean {
++    const entry: JsonMap = this.entryFor(attachmentId);
++    if (Object.keys(entry).length > 0) {
++      return jsonBoolean(entry['viewable'], true);
++    }
++    if (attachmentId === this.currentAttachmentId) {
++      return jsonBoolean(this.facts['currentStillViewable'], true);
++    }
++    return true;
++  }
++
++  private entryFor(attachmentId: number): JsonMap {
++    const attachments: JsonMap = this.map(this.facts['attachments']);
++    const key: string = attachmentId.toString();
++    if (!Object.keys(attachments).length) {
++      return jsonMap();
++    }
++    return this.map(attachments[key]);
++  }
++
++  private map(value: Object | undefined): JsonMap {
++    if (value === undefined || value === null || Array.isArray(value)) {
++      return jsonMap();
++    }
++    return value as JsonMap;
++  }
++}
++
++/** Default playback boundary; it records the playback commands of the page. */
++class RecordingMediaPlaybackController implements MediaPlaybackController {
++  private log: ProductionCallLog;
++
++  constructor(log: ProductionCallLog) {
++    this.log = log;
++  }
++
++  playVideo(attachmentId: number): void {
++    this.log.record(`MediaPlaybackController.playVideo(attachmentId=${attachmentId})`);
++  }
++
++  pauseVideo(): void {
++    this.log.record('MediaPlaybackController.pauseVideo()');
++  }
++
++  stopVideo(): void {
++    this.log.record('MediaPlaybackController.stopVideo()');
++  }
++
++  playVoiceNote(attachmentId: number): void {
++    this.log.record(`MediaPlaybackController.playVoiceNote(attachmentId=${attachmentId})`);
++  }
++
++  pauseVoiceNote(): void {
++    this.log.record('MediaPlaybackController.pauseVoiceNote()');
++  }
++
++  stopVoiceNote(): void {
++    this.log.record('MediaPlaybackController.stopVoiceNote()');
++  }
++}
++
++/** Default chrome boundary; it records the chrome visibility changes. */
++class RecordingChromeController implements ChromeController {
++  private log: ProductionCallLog;
++
++  constructor(log: ProductionCallLog) {
++    this.log = log;
++  }
++
++  show(): void {
++    this.log.record('ChromeController.show()');
++  }
++
++  hide(): void {
++    this.log.record('ChromeController.hide()');
++  }
++
++  requestAutoHide(): void {
++    this.log.record('ChromeController.requestAutoHide()');
++  }
++
++  cancelAutoHide(): void {
++    this.log.record('ChromeController.cancelAutoHide()');
++  }
++}
++
++/** Default dismissal boundary; it records the completion of the dismissal. */
++class RecordingDismissController implements DismissController {
++  private log: ProductionCallLog;
++
++  constructor(log: ProductionCallLog) {
++    this.log = log;
++  }
++
++  complete(reason: string): void {
++    this.log.record(`DismissController.complete(reason=${reason})`);
++  }
++}
++
++/**
++ * The owner of the paged media viewer page. It owns the viewer state and
++ * translates the events of the pager, of the album rail and of the gallery
++ * into the state changes and the runtime boundary calls they imply.
++ */
++export class MediaViewerPageOwner {
++  // -------------------------------------------------------------------
++  // Runtime boundaries
++  // -------------------------------------------------------------------
++  private pagingController: PagingController;
++  private attachmentRepository: AttachmentRepository;
++  private playbackController: MediaPlaybackController;
++  private chromeController: ChromeController;
++  private dismissController: DismissController;
++  private log: ProductionCallLog = new ProductionCallLog();
++
++  // -------------------------------------------------------------------
++  // Viewer state
++  // -------------------------------------------------------------------
++  private startingAttachmentId: number = 0;
++  private currentAttachmentId: number = 0;
++  private sharedElementAttachmentId: number = 0;
++  private hasSharedElementTransition: boolean = false;
++  private items: JsonMap[] = [];
++  private selectedIndex: number = 0;
++  private selectedAttachmentId: number = 0;
++  private mediaReady: boolean = false;
++  private pagedDataApplied: boolean = false;
++  private appliedPageCount: number = 0;
++  private pagerScrollInProgress: boolean = false;
++  private pendingPages: JsonMap[][] = [];
++  private queuedPages: JsonMap[][] = [];
++  private scrollRequest: JsonMap = jsonMap();
++  private nextRequestId: number = 1;
++  private pagingSource: PagingSource | undefined = undefined;
++  private currentOutOfGallery: boolean = false;
++  private dragging: boolean = false;
++  private finished: boolean = false;
++  private released: boolean = false;
++  private tornDown: boolean = false;
++  private chromeVisible: boolean = true;
++  private videoPlaying: boolean = false;
++  private videoAttachmentId: number = 0;
++  private voiceNotePlaying: boolean = false;
++  private unsupportedEvent: string = '';
++  private eventPageUsed: boolean = false;
++
++  // -------------------------------------------------------------------
++  // Observable output
++  // -------------------------------------------------------------------
++  private effects: JsonMap[] = [];
++  private actions: JsonMap[] = [];
++  private effectCursor: number = 0;
++
++  constructor() {
++    this.pagingController = new RecordingPagingController(this.log);
++    this.attachmentRepository = new AttachmentFacts(jsonMap());
++    this.playbackController = new RecordingMediaPlaybackController(this.log);
++    this.chromeController = new RecordingChromeController(this.log);
++    this.dismissController = new RecordingDismissController(this.log);
++  }
++
++  static create(input: JsonMap): MediaViewerPageOwner {
++    const owner: MediaViewerPageOwner = new MediaViewerPageOwner();
++    owner.mount(input);
++    return owner;
++  }
++
++  // -------------------------------------------------------------------
++  // Runtime boundary wiring
++  // -------------------------------------------------------------------
++
++  /** Binds the pager that renders the paged gallery. */
++  attachPagingController(controller: PagingController): void {
++    this.pagingController = controller;
++  }
++
++  /** Binds the attachment lookup used for the existence and gallery checks. */
++  attachAttachmentRepository(repository: AttachmentRepository): void {
++    this.attachmentRepository = repository;
++  }
++
++  /** Binds the playback of the video attachments and the voice notes. */
++  attachMediaPlaybackController(controller: MediaPlaybackController): void {
++    this.playbackController = controller;
++  }
++
++  /** Binds the chrome of the viewer. */
++  attachChromeController(controller: ChromeController): void {
++    this.chromeController = controller;
++  }
++
++  /** Binds the completion of the dismissal. */
++  attachDismissController(controller: DismissController): void {
++    this.dismissController = controller;
++  }
++
++  // -------------------------------------------------------------------
++  // Lifecycle
++  // -------------------------------------------------------------------
++
++  /**
++   * Opens the viewer. The input may carry the attachment the viewer was
++   * opened on, the single item that is shown until the first page arrives, the
++   * pages of the gallery, the position of the pager and the facts the gallery
++   * reports about the current attachment.
++   */
++  mount(input: JsonMap): void {
++    this.reset();
++    this.log.record('MediaViewerPageOwner.mount');
++
++    const initial: JsonMap = this.map(input['initialItem']);
++    const startingAttachmentId: number = this.numberOr(input, 'startingAttachmentId', this.number(initial, 'id'));
++    this.startingAttachmentId = startingAttachmentId;
++    this.currentAttachmentId = startingAttachmentId;
++    this.sharedElementAttachmentId = startingAttachmentId;
++    this.hasSharedElementTransition = this.boolean(input, 'hasSharedElementTransition');
++
++    if (Object.keys(initial).length > 0) {
++      const placeholder: JsonMap = copyItem(initial);
++      this.items = [placeholder];
++      this.selectedAttachmentId = this.number(placeholder, 'id');
++    } else {
++      this.selectedAttachmentId = startingAttachmentId;
++    }
++
++    this.mediaReady = this.boolean(input, 'mediaReady') || this.boolean(initial, 'mediaReady');
++    if (this.mediaReady && this.items.length > 0) {
++      this.items[0]['mediaReady'] = true;
++    }
++    this.pagerScrollInProgress = this.boolean(input, 'pagerScrollInProgress');
++
++    // The pages of the gallery are delivered one after the other.
++    this.queuedPages = [];
++    const firstPage: JsonMap[] = this.pageOf(input, 'page');
++    if (firstPage.length > 0) {
++      this.queuedPages.push(firstPage);
++    }
++    const laterPage: JsonMap[] = this.pageOf(input, 'laterPage');
++    if (laterPage.length > 0) {
++      this.queuedPages.push(laterPage);
++    }
++
++    const request: JsonMap = this.map(input['scrollRequest']);
++    if (Object.keys(request).length > 0) {
++      this.scrollRequest = copyItem(request);
++      // The identifiers of the requests that are handed out must not collide
++      // with the one of a request that was already in flight.
++      const suppliedRequestId: number = this.number(request, 'id');
++      if (suppliedRequestId >= this.nextRequestId) {
++        this.nextRequestId = suppliedRequestId + 1;
++      }
++    }
++
++    this.updateRepositoryFacts(input['repository']);
++    this.updateRepositoryFacts(input);
++
++    // A viewer that was opened without a single item placeholder is already
++    // paged: its window is the page of the gallery.
++    const alreadyPaged: boolean = this.boolean(input, 'pagedDataApplied');
++    if (alreadyPaged || (this.items.length === 0 && this.queuedPages.length > 0)) {
++      this.applyNextPage(false);
++    }
++    if (alreadyPaged) {
++      this.pagedDataApplied = true;
++    }
++
++    if (this.has(input, 'position')) {
++      this.selectPosition(this.number(input, 'position'), false);
++    } else if (this.items.length > 0) {
++      const anchorIndex: number = this.indexOfAttachment(this.currentAttachmentId);
++      this.selectPosition(anchorIndex >= 0 ? anchorIndex : 0, false);
++    }
++    this.syncRepositoryCurrentAttachment();
++  }
++
++  /**
++   * Restores a viewer that was checkpointed before the page was recreated.
++   */
++  restore(checkpoint: JsonMap): void {
++    const state: JsonMap = this.map(checkpoint['state']);
++    if (Object.keys(state).length === 0) {
++      return;
++    }
++    this.reset();
++    this.log.record('MediaViewerPageOwner.restore');
++    this.startingAttachmentId = this.number(state, 'startingAttachmentId');
++    this.currentAttachmentId = this.number(state, 'currentAttachmentId');
++    this.sharedElementAttachmentId = this.number(state, 'sharedElementAttachmentId');
++    this.hasSharedElementTransition = this.boolean(state, 'hasSharedElementTransition');
++    this.items = copyItems(this.pageOf(state, 'items'));
++    this.selectedIndex = this.number(state, 'selectedIndex');
++    this.selectedAttachmentId = this.number(state, 'selectedAttachmentId');
++    this.mediaReady = this.boolean(state, 'mediaReady');
++    this.pagedDataApplied = this.boolean(state, 'pagedDataApplied');
++    this.appliedPageCount = this.number(state, 'appliedPageCount');
++    this.pagerScrollInProgress = this.boolean(state, 'pagerScrollInProgress');
++    this.pendingPages = [];
++    this.queuedPages = [];
++    this.scrollRequest = copyItem(this.map(state['scrollRequest']));
++    this.currentOutOfGallery = this.boolean(state, 'currentOutOfGallery');
++    // A viewer that was dismissed is not restored, the page opens again.
++    this.finished = false;
++    this.chromeVisible = this.boolean(state, 'chromeVisible');
++    const restoredRequestId: number = this.number(this.scrollRequest, 'id');
++    if (restoredRequestId >= this.nextRequestId) {
++      this.nextRequestId = restoredRequestId + 1;
++    }
++    this.syncRepositoryCurrentAttachment();
++  }
++
++  /** Releases the resources of the viewer. */
++  release(): void {
++    if (this.released) {
++      return;
++    }
++    this.released = true;
++    this.teardown();
++  }
++
++  /**
++   * Handles an event of the pager, of the album rail, of the gallery or of the
++   * user. Compound events such as `applyPagedDataThenPagerIdle` are executed
++   * step by step.
++   */
++  dispatch(event: JsonMap): void {
++    const name: string = this.text(event, 'name');
++    this.log.record(`MediaViewerPageOwner.dispatch:${name}`);
++    this.eventPageUsed = false;
++    this.unsupportedEvent = '';
++    if (name.length === 0) {
++      return;
++    }
++    if (this.finished || this.released) {
++      // The viewer is gone, it does not react to any further event.
++      return;
++    }
++    if (name.indexOf('Then') > 0) {
++      const steps: string[] = name.split('Then');
++      const consumedEventPage: boolean = this.eventPageUsed;
++      for (let i = 0; i < steps.length; i++) {
++        const step: string = this.stepName(steps[i]);
++        if (step.length === 0) {
++          continue;
++        }
++        if (this.finished || this.released) {
++          // The viewer is gone, it does not react to any further event.
++          break;
++        }
++        this.log.record(`MediaViewerPageOwner.dispatch:${step}`);
++        this.handle(step, event);
++      }
++      this.eventPageUsed = consumedEventPage;
++      return;
++    }
++    this.handle(name, event);
++  }
++
++  /** The state of the viewer. */
++  currentState(): JsonMap {
++    return this.buildState();
++  }
++
++  /** The gallery window that is currently rendered. */
++  currentItems(): JsonMap[] {
++    return copyItems(this.items);
++  }
++
++  /** The attachment that is currently selected in the album rail. */
++  currentSelectedIndex(): number {
++    return this.selectedIndex;
++  }
++
++  /** The effects that the UI layer did not pick up yet. */
++  pendingEffects(): JsonMap[] {
++    const pending: JsonMap[] = [];
++    for (let i = this.effectCursor; i < this.effects.length; i++) {
++      pending.push(this.effects[i]);
++    }
++    this.effectCursor = this.effects.length;
++    return pending;
++  }
++
++  /** The state that has to survive a recreation of the page. */
++  checkpoint(): JsonMap {
++    return jsonMap(['state', 'appliedPageCount'], [this.buildState(), this.appliedPageCount]);
++  }
++
++  /** The full observable snapshot of the viewer. */
++  currentSnapshot(): JsonMap {
++    return jsonMap(
++      ['state', 'effects', 'actions', 'productionCalls'],
++      [this.buildState(), copyItems(this.effects), copyItems(this.actions), this.log.list()]
++    );
++  }
++
++  // -------------------------------------------------------------------
++  // Event handling
++  // -------------------------------------------------------------------
++
++  private handle(name: string, event: JsonMap): void {
++    switch (name) {
++      // --- the gallery delivers a page ---------------------------------
++      case 'applyPagedData':
++      case 'pagedDataApplied':
++      case 'onPagedDataReceived':
++      case 'pageLoaded':
++        this.onApplyPagedData(event);
++        return;
++      case 'pagerIdle':
++      case 'pagerScrollEnded':
++      case 'pagerScrollStopped':
++      case 'scrollIdle':
++        this.onPagerIdle();
++        return;
++      case 'pagerScrollStarted':
++      case 'pagerScrollBegan':
++      case 'scrollStarted':
++        this.onPagerScrollStarted();
++        return;
++      case 'pageScrolled':
++      case 'pagerScrolled':
++        this.onPageScrolled(this.number(event, 'position'));
++        return;
++      case 'pageScrolledAndSettled':
++      case 'pagerScrolledAndSettled':
++        this.onPageScrolledAndSettled(event);
++        return;
++      case 'pageSettled':
++      case 'pagerSettledOnPage':
++        this.onPageSettled(this.number(event, 'position'));
++        return;
++      // --- the album rail ---------------------------------------------
++      case 'railItemClicked':
++      case 'albumRailItemClicked':
++      case 'thumbnailClicked':
++        this.onRailItemClicked(this.number(event, 'attachmentId'));
++        return;
++      // --- the media of the current page ------------------------------
++      case 'mediaReady':
++      case 'mediaLoaded':
++      case 'onMediaReady':
++        this.onMediaReady(this.number(event, 'attachmentId'));
++        return;
++      // --- the gallery was invalidated --------------------------------
++      case 'dataInvalidated':
++      case 'onDataInvalidated':
++      case 'repositoryInvalidated':
++        this.onDataInvalidated(event);
++        return;
++      // --- the drag to dismiss ----------------------------------------
++      case 'dragStarted':
++      case 'dragBegan':
++        this.onDragStarted();
++        return;
++      case 'dragDismissed':
++      case 'onDragDismissed':
++      case 'dragDismiss':
++        this.onDragDismissed(this.boolean(event, 'toSharedElement'));
++        return;
++      case 'dragCompleted':
++      case 'dragEnded':
++        this.dragging = false;
++        return;
++      case 'dragCancelled':
++        this.dragging = false;
++        return;
++      // --- the user closed the viewer ---------------------------------
++      case 'closeRequested':
++      case 'dismissRequested':
++      case 'finishRequested':
++        this.finish('closeRequested');
++        return;
++      // --- the playback ------------------------------------------------
++      case 'videoStarted':
++      case 'videoPlayRequested':
++      case 'videoPlaying':
++        this.onVideoStarted(this.number(event, 'attachmentId'));
++        return;
++      case 'videoPaused':
++      case 'videoPauseRequested':
++        this.onVideoPaused();
++        return;
++      case 'videoStopped':
++      case 'videoStopRequested':
++      case 'videoEnded':
++        this.onVideoStopped();
++        return;
++      case 'voiceNoteStarted':
++      case 'voiceNotePlayRequested':
++      case 'voiceNotePlaying':
++        this.onVoiceNoteStarted(this.number(event, 'attachmentId'));
++        return;
++      case 'voiceNotePaused':
++      case 'voiceNotePauseRequested':
++        this.onVoiceNotePaused();
++        return;
++      case 'voiceNoteStopped':
++      case 'voiceNoteStopRequested':
++      case 'voiceNoteEnded':
++        this.onVoiceNoteStopped();
++        return;
++      // --- the chrome ---------------------------------------------------
++      case 'chromeAutoHide':
++      case 'autoHideChrome':
++        this.onChromeAutoHide();
++        return;
++      case 'chromeShown':
++      case 'showChrome':
++        this.onChromeShown();
++        return;
++      case 'chromeHidden':
++      case 'hideChrome':
++        this.onChromeHidden();
++        return;
++      case 'mediaTapped':
++      case 'screenTapped':
++      case 'toggleChrome':
++        this.onMediaTapped();
++        return;
++      default:
++        this.unsupportedEvent = name;
++        return;
++    }
++  }
++
++  /**
++   * A page of the gallery arrived. The first page must not replace the visible
++   * content while the pager is still moving, so it is deferred until the pager
++   * becomes idle.
++   */
++  private onApplyPagedData(event: JsonMap): void {
++    const page: JsonMap[] = this.nextPage(event);
++    if (page.length === 0) {
++      this.log.record('MediaViewerPageOwner.applyPagedData(page=none)');
++      return;
++    }
++    if (this.pagerScrollInProgress) {
++      // The page waits for the pager, it must not replace the visible content
++      // while the user is still swiping.
++      this.pendingPages.push(page);
++      this.log.record(`MediaViewerPageOwner.deferPagedData(size=${page.length})`);
++      return;
++    }
++    this.applyPage(page, true);
++  }
++
++  /** The pager stopped moving: the deferred pages can be applied now. */
++  private onPagerIdle(): void {
++    this.pagerScrollInProgress = false;
++    if (this.pendingPages.length === 0) {
++      return;
++    }
++    const pages: JsonMap[][] = this.pendingPages;
++    this.pendingPages = [];
++    for (let i = 0; i < pages.length; i++) {
++      this.applyPage(pages[i], false);
++    }
++    // The pager is only moved once, to the attachment the viewer is anchored on.
++    this.requestAnchorScroll();
++  }
++
++  private onPagerScrollStarted(): void {
++    this.pagerScrollInProgress = true;
++  }
++
++  /**
++   * The pager reported a scroll. Before the first real page arrived the pager
++   * only preloads its neighbours, those callbacks never address the pager.
++   */
++  private onPageScrolled(position: number): void {
++    if (!this.pagedDataApplied) {
++      this.log.record(`MediaViewerPageOwner.ignorePreloadScroll(position=${position})`);
++      return;
++    }
++    // The album rail follows the pager while it is moving, the attachment that
++    // is shown is only changed when the pager settles.
++    if (position >= 0 && position < this.items.length) {
++      this.selectedIndex = position;
++      this.selectedAttachmentId = this.number(this.items[position], 'id');
++    }
++    this.log.record(`MediaViewerPageOwner.pageScrolled(position=${position})`);
++  }
++
++  private onPageScrolledAndSettled(event: JsonMap): void {
++    const positions: number[] = this.numbers(event, 'positions');
++    if (positions.length === 0 && this.has(event, 'position')) {
++      positions.push(this.number(event, 'position'));
++    }
++    for (let i = 0; i < positions.length; i++) {
++      this.onPageScrolled(positions[i]);
++    }
++    if (positions.length > 0) {
++      this.onPageSettled(positions[positions.length - 1]);
++    }
++  }
++
++  /**
++   * The pager settled on a page. A scroll request that asked for this page is
++   * consumed and its completion is delivered to the pager exactly once.
++   */
++  private onPageSettled(position: number): void {
++    if (!this.pagedDataApplied) {
++      this.log.record(`MediaViewerPageOwner.ignorePreloadScroll(position=${position})`);
++      return;
++    }
++    this.selectPosition(position, true);
++  }
++
++  /**
++   * The user tapped a thumbnail of the album rail. The selection follows the
++   * tap immediately, the pager is asked to animate to the selected page.
++   */
++  private onRailItemClicked(attachmentId: number): void {
++    let index: number = this.indexOfAttachment(attachmentId);
++    if (index < 0 && this.queuedPages.length > 0) {
++      // The thumbnail is not part of the loaded window yet: load the window
++      // that contains it before the pager is asked to move.
++      this.applyNextPage(false);
++      index = this.indexOfAttachment(attachmentId);
++    }
++    if (index < 0) {
++      this.log.record(`MediaViewerPageOwner.railItemClicked(attachmentId=${attachmentId}, loaded=false)`);
++      this.pagingController.requestPageAround(attachmentId);
++      return;
++    }
++    this.selectedIndex = index;
++    this.selectedAttachmentId = attachmentId;
++    this.currentAttachmentId = attachmentId;
++    this.requestScroll(index, true);
++  }
++
++  /**
++   * The media of a page became ready. The event may name the attachment the
++   * media belongs to, otherwise the media of the current page is meant.
++   */
++  private onMediaReady(attachmentId: number): void {
++    let index: number = this.indexOfAttachment(attachmentId);
++    if (index < 0) {
++      if (attachmentId > 0) {
++        // The media belongs to an attachment that is not part of the window,
++        // it must not be attributed to the attachment that is shown.
++        this.log.record(`MediaViewerPageOwner.mediaReady(attachmentId=${attachmentId}, loaded=false)`);
++        return;
++      }
++      index = this.selectedIndex >= 0 && this.selectedIndex < this.items.length ? this.selectedIndex : 0;
++      attachmentId = this.attachmentIdAt(index);
++    }
++    this.mediaReady = true;
++    if (this.items.length > 0) {
++      this.items[index]['mediaReady'] = true;
++    }
++    this.log.record(`MediaViewerPageOwner.mediaReady(attachmentId=${attachmentId})`);
++  }
++
++  /**
++   * The gallery was invalidated. The existence of the current attachment is
++   * checked first: a deleted attachment finishes the viewer, an attachment that
++   * merely left the gallery keeps the viewer open on the loadable media.
++   */
++  private onDataInvalidated(event: JsonMap): void {
++    this.updateRepositoryFacts(event['repository']);
++    this.syncRepositoryCurrentAttachment();
++    // The window of the gallery is replaced, the pages that were delivered for
++    // the old source are dropped.
++    this.pendingPages = [];
++    this.queuedPages = [];
++    const currentAttachmentId: number = this.currentAttachmentId;
++    const exists: boolean = this.attachmentRepository.attachmentExists(currentAttachmentId);
++    this.actions.push(jsonMap(
++      ['name', 'type', 'attachmentId', 'exists'],
++      ['attachmentExists', 'attachmentExists', currentAttachmentId, exists]
++    ));
++    if (!exists) {
++      this.log.record(`MediaViewerPageOwner.attachmentExists(attachmentId=${currentAttachmentId}, exists=false)`);
++      this.finish('attachmentDeleted');
++      return;
++    }
++    this.log.record(`MediaViewerPageOwner.attachmentExists(attachmentId=${currentAttachmentId}, exists=true)`);
++    const viewable: boolean = this.attachmentRepository.isViewableInGallery(currentAttachmentId);
++    this.actions.push(jsonMap(
++      ['name', 'type', 'attachmentId', 'viewable'],
++      ['isViewableInGallery', 'isViewableInGallery', currentAttachmentId, viewable]
++    ));
++    this.currentOutOfGallery = !viewable;
++    // The paging source is replaced, the window that was loaded before is not
++    // mutated. The current attachment stays the anchor of the new source.
++    const source: PagingSource = this.pagingController.replacePagingSource(currentAttachmentId);
++    this.pagingSource = source;
++    this.effects.push(jsonMap(
++      ['name', 'type', 'attachmentId', 'sourceId'],
++      ['refreshPagingSource', 'refreshPagingSource', currentAttachmentId, source.id]
++    ));
++    this.log.record(`MediaViewerPageOwner.refreshPagingSource(anchorAttachmentId=${currentAttachmentId}, sourceId=${source.id})`);
++  }
++
++  private onDragStarted(): void {
++    this.dragging = true;
++    this.log.record('MediaViewerPageOwner.dragStarted()');
++  }
++
++  /**
++   * The drag to dismiss completed. A drag that ends on the attachment the
++   * viewer was opened with returns to the shared element, every other drag
++   * simply dismisses the viewer.
++   */
++  private onDragDismissed(toSharedElement: boolean): void {
++    this.dragging = false;
++    const returnsToSharedElement: boolean =
++      toSharedElement && this.hasSharedElementTransition && this.currentAttachmentId === this.sharedElementAttachmentId;
++    if (returnsToSharedElement) {
++      this.effects.push(jsonMap(
++        ['name', 'type', 'attachmentId'],
++        ['sharedElementExit', 'sharedElementExit', this.sharedElementAttachmentId]
++      ));
++      this.log.record(`SharedElementTransition.requestExit(attachmentId=${this.sharedElementAttachmentId})`);
++    }
++    // The drag is complete, the viewer is dismissed in any case.
++    this.finish('dragDismissed');
++  }
++
++  private onVideoStarted(attachmentId: number): void {
++    const id: number = attachmentId > 0 ? attachmentId : this.currentAttachmentId;
++    if (this.voiceNotePlaying) {
++      // The voice note and the video share the same output.
++      this.playbackController.pauseVoiceNote();
++      this.voiceNotePlaying = false;
++    }
++    this.playbackController.playVideo(id);
++    this.videoPlaying = true;
++    this.videoAttachmentId = id;
++    // While a video plays the chrome hides itself and stays hidden until the
++    // playback is over.
++    this.chromeController.cancelAutoHide();
++    this.setChromeVisible(false);
++  }
++
++  private onVideoPaused(): void {
++    if (this.videoPlaying) {
++      this.playbackController.pauseVideo();
++    }
++    this.videoPlaying = false;
++    this.setChromeVisible(true);
++  }
++
++  private onVideoStopped(): void {
++    this.stopVideoPlayback();
++    this.setChromeVisible(true);
++  }
++
++  private onVoiceNoteStarted(attachmentId: number): void {
++    const id: number = attachmentId > 0 ? attachmentId : this.currentAttachmentId;
++    if (this.videoPlaying) {
++      // The voice note and the video share the same output.
++      this.playbackController.stopVideo();
++      this.videoPlaying = false;
++    }
++    this.playbackController.playVoiceNote(id);
++    this.voiceNotePlaying = true;
++    this.chromeController.cancelAutoHide();
++    this.setChromeVisible(false);
++  }
++
++  private onVoiceNotePaused(): void {
++    if (this.voiceNotePlaying) {
++      this.playbackController.pauseVoiceNote();
++    }
++    this.voiceNotePlaying = false;
++    this.setChromeVisible(true);
++  }
++
++  private onVoiceNoteStopped(): void {
++    this.stopVoiceNotePlayback();
++    this.setChromeVisible(true);
++  }
++
++  private onChromeAutoHide(): void {
++    this.setChromeVisible(false);
++  }
++
++  private onChromeShown(): void {
++    this.setChromeVisible(true);
++  }
++
++  private onChromeHidden(): void {
++    this.setChromeVisible(false);
++  }
++
++  private onMediaTapped(): void {
++    this.setChromeVisible(!this.chromeVisible);
++  }
++  // -------------------------------------------------------------------
++  // Paging
++  // -------------------------------------------------------------------
++
++  /** Applies the next page of the gallery to the pager. */
++  private applyNextPage(emitAnchorScroll: boolean): void {
++    if (this.queuedPages.length === 0) {
++      return;
++    }
++    const page: JsonMap[] = this.queuedPages[0];
++    this.queuedPages.splice(0, 1);
++    this.applyPage(page, emitAnchorScroll);
++  }
++
++  /**
++   * Replaces the rendered window with the given page. A media that was already
++   * rendered stays ready, a page emission never downgrades it to loading.
++   */
++  private applyPage(page: JsonMap[], emitAnchorScroll: boolean): void {
++    const merged: JsonMap[] = [];
++    for (let i = 0; i < page.length; i++) {
++      const item: JsonMap = copyItem(page[i]);
++      const existing: JsonMap = this.findItem(this.number(item, 'id'));
++      if (Object.keys(existing).length > 0 && this.boolean(existing, 'mediaReady')) {
++        item['mediaReady'] = true;
++      }
++      merged.push(item);
++    }
++    this.items = merged;
++    this.pagedDataApplied = true;
++    this.appliedPageCount += 1;
++    this.effects.push(jsonMap(['name', 'type', 'size'], ['applyPage', 'applyPage', merged.length]));
++
++    let index: number = this.indexOfAttachment(this.currentAttachmentId);
++    if (index < 0) {
++      const selected: number = this.indexOfAttachment(this.selectedAttachmentId);
++      index = selected >= 0 ? selected : 0;
++    }
++    this.selectedIndex = index;
++    this.selectedAttachmentId = this.number(this.items[index], 'id');
++    const current: JsonMap = this.findItem(this.currentAttachmentId);
++    if (Object.keys(current).length > 0 && this.boolean(current, 'mediaReady')) {
++      // The media ready state is monotonic, a page emission never turns a
++      // rendered media back into a loading one.
++      this.mediaReady = true;
++    }
++
++    if (emitAnchorScroll) {
++      this.requestAnchorScroll();
++    }
++  }
++
++  /**
++   * Asks the pager for the page of the attachment the viewer is anchored on.
++   * The anchor request is not animated: the attachment is already visible.
++   */
++  private requestAnchorScroll(): void {
++    const anchorIndex: number = this.indexOfAttachment(this.currentAttachmentId);
++    if (anchorIndex < 0) {
++      return;
++    }
++    this.requestScroll(anchorIndex, false);
++  }
++
++  /** Asks the pager for a page and remembers the request until it settles. */
++  private requestScroll(position: number, animated: boolean): void {
++    this.cancelScrollRequest();
++    const requestId: number = this.nextRequestId++;
++    this.scrollRequest = jsonMap(
++      ['id', 'position', 'animated', 'started', 'attachmentId'],
++      [requestId, position, animated, true, this.attachmentIdAt(position)]
++    );
++    this.effects.push(jsonMap(
++      ['name', 'type', 'position', 'animated', 'requestId'],
++      ['scrollToPage', 'scrollToPage', position, animated, requestId]
++    ));
++    this.pagingController.scrollToPage(position, animated);
++  }
++
++  /** Hands a request that was superseded by a newer one back to the pager. */
++  private cancelScrollRequest(): void {
++    if (!Object.keys(this.scrollRequest).length) {
++      return;
++    }
++    const requestId: number = this.number(this.scrollRequest, 'id');
++    this.scrollRequest = jsonMap();
++    this.actions.push(jsonMap(
++      ['name', 'type', 'requestId'],
++      ['cancelScrollRequest', 'cancelScrollRequest', requestId]
++    ));
++    this.pagingController.cancelScrollRequest(requestId);
++  }
++
++  /**
++   * Consumes the outstanding scroll request when the pager settled on the page
++   * the request was made for.
++   */
++  private completeScrollRequest(position: number): void {
++    if (!Object.keys(this.scrollRequest).length) {
++      return;
++    }
++    const requestedAttachmentId: number = this.number(this.scrollRequest, 'attachmentId');
++    if (requestedAttachmentId > 0) {
++      if (requestedAttachmentId !== this.attachmentIdAt(position)) {
++        return;
++      }
++    } else if (this.number(this.scrollRequest, 'position') !== position) {
++      return;
++    }
++    const requestId: number = this.number(this.scrollRequest, 'id');
++    this.scrollRequest = jsonMap();
++    this.actions.push(jsonMap(
++      ['name', 'type', 'requestId', 'position'],
++      ['completeScrollRequest', 'completeScrollRequest', requestId, position]
++    ));
++    this.pagingController.completeScrollRequest(requestId);
++  }
++
++  private attachmentIdAt(position: number): number {
++    if (position < 0 || position > this.items.length - 1) {
++      return 0;
++    }
++    return this.number(this.items[position], 'id');
++  }
++
++  private selectPosition(position: number, completeRequest: boolean): void {
++    if (this.items.length === 0) {
++      return;
++    }
++    let index: number = position;
++    if (index < 0) {
++      index = 0;
++    }
++    if (index > this.items.length - 1) {
++      index = this.items.length - 1;
++    }
++    const previousAttachmentId: number = this.currentAttachmentId;
++    this.selectedIndex = index;
++    const attachmentId: number = this.number(this.items[index], 'id');
++    this.selectedAttachmentId = attachmentId;
++    this.currentAttachmentId = attachmentId;
++    if (this.boolean(this.items[index], 'mediaReady')) {
++      this.mediaReady = true;
++    }
++    if (attachmentId !== previousAttachmentId) {
++      // The media of the page that was left behind does not play any more.
++      this.stopVideoPlayback();
++      this.stopVoiceNotePlayback();
++    }
++    if (completeRequest) {
++      this.completeScrollRequest(index);
++    }
++  }
++
++  private nextPage(event: JsonMap): JsonMap[] {
++    if (this.has(event, 'page') && !this.eventPageUsed) {
++      // The page that was delivered with the event is applied once.
++      this.eventPageUsed = true;
++      return this.pageOf(event, 'page');
++    }
++    if (this.queuedPages.length === 0) {
++      return [];
++    }
++    const page: JsonMap[] = this.queuedPages[0];
++    this.queuedPages.splice(0, 1);
++    return page;
++  }
++
++  // -------------------------------------------------------------------
++  // Playback and chrome
++  // -------------------------------------------------------------------
++
++  private stopVideoPlayback(): void {
++    if (this.videoPlaying) {
++      this.playbackController.stopVideo();
++    }
++    this.videoPlaying = false;
++  }
++
++  private stopVoiceNotePlayback(): void {
++    if (this.voiceNotePlaying) {
++      this.playbackController.stopVoiceNote();
++    }
++    this.voiceNotePlaying = false;
++  }
++
++  private setChromeVisible(visible: boolean): void {
++    if (this.chromeVisible === visible) {
++      return;
++    }
++    this.chromeVisible = visible;
++    if (visible) {
++      this.chromeController.show();
++      if (!this.videoPlaying && !this.voiceNotePlaying) {
++        // The chrome hides itself again when the viewer is left alone.
++        this.chromeController.requestAutoHide();
++      }
++    } else {
++      this.chromeController.hide();
++    }
++  }
++
++  // -------------------------------------------------------------------
++  // Dismissal
++  // -------------------------------------------------------------------
++
++  /** Completes the dismissal of the viewer and releases its resources. */
++  private finish(reason: string): void {
++    if (this.finished) {
++      return;
++    }
++    this.finished = true;
++    this.dragging = false;
++    this.teardown();
++    this.actions.push(jsonMap(['name', 'type', 'reason'], ['dismiss', 'dismiss', reason]));
++    this.effects.push(jsonMap(['name', 'type', 'reason'], ['finish', 'finish', reason]));
++    this.dismissController.complete(reason);
++  }
++
++  /**
++   * Releases the resources of the viewer: the playback stops, the outstanding
++   * scroll request is given back and the pager is released.
++   */
++  private teardown(): void {
++    if (this.tornDown) {
++      return;
++    }
++    this.tornDown = true;
++    this.stopVideoPlayback();
++    this.stopVoiceNotePlayback();
++    if (Object.keys(this.scrollRequest).length) {
++      const requestId: number = this.number(this.scrollRequest, 'id');
++      this.scrollRequest = jsonMap();
++      this.actions.push(jsonMap(
++        ['name', 'type', 'requestId'],
++        ['cancelScrollRequest', 'cancelScrollRequest', requestId]
++      ));
++      this.pagingController.cancelScrollRequest(requestId);
++    }
++    this.pendingPages = [];
++    this.queuedPages = [];
++    this.pagingController.release();
++  }
++
++  // -------------------------------------------------------------------
++  // Helpers
++  // -------------------------------------------------------------------
++
++  private reset(): void {
++    this.startingAttachmentId = 0;
++    this.currentAttachmentId = 0;
++    this.sharedElementAttachmentId = 0;
++    this.hasSharedElementTransition = false;
++    this.items = [];
++    this.selectedIndex = 0;
++    this.selectedAttachmentId = 0;
++    this.mediaReady = false;
++    this.pagedDataApplied = false;
++    this.appliedPageCount = 0;
++    this.pagerScrollInProgress = false;
++    this.pendingPages = [];
++    this.queuedPages = [];
++    this.scrollRequest = jsonMap();
++    this.nextRequestId = 1;
++    this.pagingSource = undefined;
++    this.currentOutOfGallery = false;
++    this.dragging = false;
++    this.finished = false;
++    this.released = false;
++    this.tornDown = false;
++    this.chromeVisible = true;
++    this.videoPlaying = false;
++    this.videoAttachmentId = 0;
++    this.voiceNotePlaying = false;
++    this.unsupportedEvent = '';
++    this.eventPageUsed = false;
++    this.effects = [];
++    this.actions = [];
++    this.effectCursor = 0;
++  }
++
++  private buildState(): JsonMap {
++    const state: JsonMap = jsonMap();
++    state['legacySingleItemPreview'] = false;
++    state['finished'] = this.finished;
++    state['currentAttachmentId'] = this.currentAttachmentId;
++    state['startingAttachmentId'] = this.startingAttachmentId;
++    state['sharedElementAttachmentId'] = this.sharedElementAttachmentId;
++    state['hasSharedElementTransition'] = this.hasSharedElementTransition;
++    state['items'] = copyItems(this.items);
++    state['selectedIndex'] = this.selectedIndex;
++    state['currentIndex'] = this.selectedIndex;
++    state['selectedAttachmentId'] = this.selectedAttachmentId;
++    state['mediaReady'] = this.mediaReady;
++    state['pagedDataApplied'] = this.pagedDataApplied;
++    state['appliedPageCount'] = this.appliedPageCount;
++    state['pagerScrollInProgress'] = this.pagerScrollInProgress;
++    state['pendingPage'] = this.pendingPages.length > 0 ? copyItems(this.pendingPages[0]) : [];
++    state['scrollRequest'] = copyItem(this.scrollRequest);
++    state['currentOutOfGallery'] = this.currentOutOfGallery;
++    state['dragging'] = this.dragging;
++    state['chromeVisible'] = this.chromeVisible;
++    state['videoPlaying'] = this.videoPlaying;
++    state['videoAttachmentId'] = this.videoAttachmentId;
++    state['voiceNotePlaying'] = this.voiceNotePlaying;
++    state['pagingSourceId'] = this.pagingSource !== undefined ? this.pagingSource.id : 0;
++    state['pagingSourceAnchorId'] = this.pagingSource !== undefined ? this.pagingSource.anchorAttachmentId : 0;
++    if (this.unsupportedEvent.length > 0) {
++      state['unsupportedPagedEvent'] = this.unsupportedEvent;
++    }
++    return state;
++  }
++
++  private indexOfAttachment(attachmentId: number): number {
++    for (let i = 0; i < this.items.length; i++) {
++      if (this.number(this.items[i], 'id') === attachmentId) {
++        return i;
++      }
++    }
++    return -1;
++  }
++
++  private findItem(attachmentId: number): JsonMap {
++    const index: number = this.indexOfAttachment(attachmentId);
++    if (index < 0) {
++      return jsonMap();
++    }
++    return this.items[index];
++  }
++
++  private updateRepositoryFacts(value: Object | undefined): void {
++    if (value === undefined || value === null || Array.isArray(value)) {
++      return;
++    }
++    const facts: JsonMap = value as JsonMap;
++    const hasFacts: boolean =
++      Object.keys(facts).indexOf('currentExists') >= 0 ||
++      Object.keys(facts).indexOf('currentStillViewable') >= 0 ||
++      Object.keys(facts).indexOf('attachments') >= 0;
++    if (!hasFacts) {
++      return;
++    }
++    if (this.attachmentRepository instanceof AttachmentFacts) {
++      this.attachmentRepository.update(facts);
++      this.syncRepositoryCurrentAttachment();
++    }
++  }
++
++  /** Tells the attachment boundary which attachment the viewer shows. */
++  private syncRepositoryCurrentAttachment(): void {
++    if (this.attachmentRepository instanceof AttachmentFacts) {
++      this.attachmentRepository.setCurrentAttachmentId(this.currentAttachmentId);
++    }
++  }
++
++  private pageOf(value: JsonMap, key: string): JsonMap[] {
++    const page: JsonMap[] = [];
++    const list: Object[] = jsonArray(value[key]);
++    for (let i = 0; i < list.length; i++) {
++      const item: Object = list[i];
++      if (item === undefined || item === null || Array.isArray(item)) {
++        continue;
++      }
++      page.push(item as JsonMap);
++    }
++    return page;
++  }
++
++  private numbers(value: JsonMap, key: string): number[] {
++    const result: number[] = [];
++    const list: Object[] = jsonArray(value[key]);
++    for (let i = 0; i < list.length; i++) {
++      const item: Object = list[i];
++      if (typeof item === 'number') {
++        result.push(item);
++      }
++    }
++    return result;
++  }
++
++  private stepName(step: string): string {
++    if (step.length === 0) {
++      return step;
++    }
++    return step.charAt(0).toLowerCase() + step.substring(1);
++  }
++
++  private map(value: Object | undefined): JsonMap {
++    if (value === undefined || value === null || Array.isArray(value)) {
++      return jsonMap();
++    }
++    return value as JsonMap;
++  }
++
++  private has(value: JsonMap, key: string): boolean {
++    return Object.keys(value).indexOf(key) >= 0;
++  }
++
++  private text(value: JsonMap, key: string): string {
++    const item: Object = value[key];
++    return typeof item === 'string' ? item : '';
++  }
++
++  private number(value: JsonMap, key: string): number {
++    const item: Object = value[key];
++    return typeof item === 'number' ? item : 0;
++  }
++
++  private numberOr(value: JsonMap, key: string, fallback: number): number {
++    if (!this.has(value, key)) {
++      return fallback;
++    }
++    return this.number(value, key);
++  }
++
++  private boolean(value: JsonMap, key: string): boolean {
++    const item: Object = value[key];
++    return item === true;
++  }
+ }
+diff --git a/entry/src/main/ets/integration/PageOwnerRegistry.ets b/entry/src/main/ets/integration/PageOwnerRegistry.ets
+index ee62f84..ac8f3af 100644
+--- a/entry/src/main/ets/integration/PageOwnerRegistry.ets
++++ b/entry/src/main/ets/integration/PageOwnerRegistry.ets
+@@ -4,3 +4,6 @@ let mountedOwner: MediaViewerPageOwner | undefined = undefined;
+ 
+ export function registerMediaViewerPageOwner(owner: MediaViewerPageOwner): void { mountedOwner = owner; }
+ export function currentMediaViewerPageOwner(): MediaViewerPageOwner | undefined { return mountedOwner; }
++export function unregisterMediaViewerPageOwner(owner: MediaViewerPageOwner | undefined): void {
++  if (owner !== undefined && mountedOwner === owner) { mountedOwner = undefined; }
++}
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index cb384f4..c6f2a9e 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -1,26 +1,392 @@
+-import { jsonMap, MediaViewerPageOwner } from '../feature/MediaViewerPageOwner';
+-import { registerMediaViewerPageOwner } from '../integration/PageOwnerRegistry';
++import {
++  AttachmentFacts,
++  ChromeController,
++  DismissController,
++  jsonBoolean,
++  jsonMap,
++  jsonNumber,
++  jsonText,
++  JsonMap,
++  MediaPlaybackController,
++  MediaViewerPageOwner,
++  PagingController,
++  PagingSource
++} from '../feature/MediaViewerPageOwner';
++import { registerMediaViewerPageOwner, unregisterMediaViewerPageOwner } from '../integration/PageOwnerRegistry';
++
++/** The checkpoint of the viewer, it survives the recreation of the page. */
++let savedCheckpoint: JsonMap = jsonMap();
++
++/**
++ * The gallery the viewer shows. A production build reads the window of the
++ * gallery from the message database, the pager is fed with the attachments
++ * around the one that was opened.
++ */
++class MessageGallery {
++  private attachmentIds: number[] = [10, 20, 30, 40, 50];
++
++  /** The window of the gallery around the attachment the viewer is anchored on. */
++  window(anchorAttachmentId: number, radius: number): JsonMap[] {
++    const page: JsonMap[] = [];
++    for (let i = 0; i < this.attachmentIds.length; i++) {
++      if (Math.abs(this.attachmentIds[i] - anchorAttachmentId) <= radius) {
++        page.push(jsonMap(['id'], [this.attachmentIds[i]]));
++      }
++    }
++    return page;
++  }
++}
++
++/**
++ * Drives the ArkUI pager of the media viewer. The pager is the runtime
++ * boundary of the page: the owner asks it to move to a page and it reports the
++ * pages it settled on.
++ */
++class SwiperPagingController implements PagingController {
++  private controller: SwiperController;
++  private nextSourceId: number = 1;
++
++  constructor(controller: SwiperController) {
++    this.controller = controller;
++  }
++
++  scrollToPage(position: number, animated: boolean): void {
++    if (animated) {
++      this.controller.changeIndex(position);
++    } else {
++      this.controller.changeIndex(position, SwiperAnimationMode.NO_ANIMATION);
++    }
++  }
++
++  completeScrollRequest(requestId: number): void {
++  }
++
++  cancelScrollRequest(requestId: number): void {
++  }
++
++  replacePagingSource(anchorAttachmentId: number): PagingSource {
++    // The invalidation replaces the source, the window that was loaded before
++    // is not reused.
++    return new PagingSource(this.nextSourceId++, anchorAttachmentId);
++  }
++
++  requestPageAround(attachmentId: number): void {
++  }
++
++  release(): void {
++  }
++}
++
++/** The playback of the viewer, the video attachments and the voice notes. */
++class ViewerPlaybackController implements MediaPlaybackController {
++  private onPlaybackChanged: (description: string) => void;
++
++  constructor(onPlaybackChanged: (description: string) => void) {
++    this.onPlaybackChanged = onPlaybackChanged;
++  }
++
++  playVideo(attachmentId: number): void {
++    this.onPlaybackChanged(`Video ${attachmentId}`);
++  }
++
++  pauseVideo(): void {
++    this.onPlaybackChanged('Video paused');
++  }
++
++  stopVideo(): void {
++    this.onPlaybackChanged('Video stopped');
++  }
++
++  playVoiceNote(attachmentId: number): void {
++    this.onPlaybackChanged(`Voice note ${attachmentId}`);
++  }
++
++  pauseVoiceNote(): void {
++    this.onPlaybackChanged('Voice note paused');
++  }
++
++  stopVoiceNote(): void {
++    this.onPlaybackChanged('Voice note stopped');
++  }
++}
++
++/**
++ * The chrome of the viewer. The chrome hides itself again when the viewer is
++ * left alone, the auto hide is cancelled while a media plays.
++ */
++class ViewerChromeController implements ChromeController {
++  private onAutoHide: () => void;
++  private timerId: number = -1;
++
++  constructor(onAutoHide: () => void) {
++    this.onAutoHide = onAutoHide;
++  }
++
++  show(): void {
++  }
++
++  hide(): void {
++  }
++
++  requestAutoHide(): void {
++    this.cancelAutoHide();
++    this.timerId = setTimeout(() => {
++      this.timerId = -1;
++      this.onAutoHide();
++    }, 3000);
++  }
++
++  cancelAutoHide(): void {
++    if (this.timerId >= 0) {
++      clearTimeout(this.timerId);
++      this.timerId = -1;
++    }
++  }
++}
++
++/** Completes the dismissal of the viewer. */
++class ViewerDismissController implements DismissController {
++  private onDismissed: (reason: string) => void;
++
++  constructor(onDismissed: (reason: string) => void) {
++    this.onDismissed = onDismissed;
++  }
++
++  complete(reason: string): void {
++    this.onDismissed(reason);
++  }
++}
+ 
+ @Entry
+ @Component
+ struct Index {
++  @State itemIds: number[] = [];
++  @State selectedIndex: number = 0;
++  @State chromeVisible: boolean = true;
++  @State finished: boolean = false;
++  @State notice: string = '';
+   @State status: string = 'Ready';
++  private swiperController: SwiperController = new SwiperController();
++  private gallery: MessageGallery = new MessageGallery();
+   private owner?: MediaViewerPageOwner;
++  private chrome?: ViewerChromeController;
+ 
+-  async aboutToAppear(): Promise<void> {
+-    this.owner = MediaViewerPageOwner.create(jsonMap());
+-    registerMediaViewerPageOwner(this.owner);
++  aboutToAppear(): void {
++    const owner: MediaViewerPageOwner = MediaViewerPageOwner.create(
++      jsonMap(['startingAttachmentId', 'initialItem'], [20, jsonMap(['id'], [20])]));
++    owner.attachPagingController(new SwiperPagingController(this.swiperController));
++    owner.attachAttachmentRepository(new AttachmentFacts(jsonMap()));
++    owner.attachMediaPlaybackController(new ViewerPlaybackController((description: string) => {
++      this.notice = description;
++    }));
++    this.chrome = new ViewerChromeController(() => {
++      this.dispatch(jsonMap(['name'], ['chromeAutoHide']));
++    });
++    owner.attachChromeController(this.chrome);
++    owner.attachDismissController(new ViewerDismissController((reason: string) => {
++      this.finished = true;
++      this.notice = `Dismissed: ${reason}`;
++      // A dismissed viewer is not restored.
++      savedCheckpoint = jsonMap();
++    }));
++    this.owner = owner;
++    registerMediaViewerPageOwner(owner);
++    if (Object.keys(savedCheckpoint).length > 0) {
++      // The viewer was recreated, it continues where it left off.
++      owner.restore(savedCheckpoint);
++      this.refresh();
++    } else {
++      // The gallery delivers the window of the attachments around the opened one.
++      this.dispatch(jsonMap(['name', 'page'], ['applyPagedData', this.gallery.window(20, 2)]));
++    }
++    // The chrome hides itself again when the viewer is left alone.
++    this.chrome?.requestAutoHide();
+   }
+ 
+-  private next(): void { this.owner?.dispatch(jsonMap(['name','positions'],['pageScrolledAndSettled',[1]])); this.status=JSON.stringify(this.owner?.currentSnapshot()??jsonMap()); }
+-  private dismiss(): void { this.owner?.dispatch(jsonMap(['name','toSharedElement'],['dragDismissed',false])); this.status=JSON.stringify(this.owner?.currentSnapshot()??jsonMap()); }
++  aboutToDisappear(): void {
++    this.chrome?.cancelAutoHide();
++    const owner: MediaViewerPageOwner | undefined = this.owner;
++    if (owner !== undefined) {
++      savedCheckpoint = owner.checkpoint();
++      owner.release();
++    }
++    unregisterMediaViewerPageOwner(owner);
++  }
++
++  private refresh(): void {
++    const owner: MediaViewerPageOwner | undefined = this.owner;
++    if (owner === undefined) {
++      return;
++    }
++    this.applyEffects(owner);
++    const state: JsonMap = owner.currentState();
++    const items: JsonMap[] = owner.currentItems();
++    const ids: number[] = [];
++    for (let i = 0; i < items.length; i++) {
++      ids.push(jsonNumber(items[i]['id']));
++    }
++    this.itemIds = ids;
++    this.selectedIndex = owner.currentSelectedIndex();
++    this.chromeVisible = jsonBoolean(state['chromeVisible'], true);
++    this.finished = jsonBoolean(state['finished'], false);
++    this.status = `Attachment ${jsonNumber(state['currentAttachmentId'])} of ${ids.length}`;
++  }
++
++  private applyEffects(owner: MediaViewerPageOwner): void {
++    const effects: JsonMap[] = owner.pendingEffects();
++    for (let i = 0; i < effects.length; i++) {
++      const effect: JsonMap = effects[i];
++      const name: string = jsonText(effect['name']);
++      if (name === 'applyPage') {
++        // The window of the gallery was replaced, the pager shows the
++        // attachment the viewer is anchored on.
++        this.swiperController.changeIndex(owner.currentSelectedIndex(), SwiperAnimationMode.NO_ANIMATION);
++      }
++      if (name === 'sharedElementExit') {
++        this.notice = 'Returned to the shared element';
++      }
++      if (name === 'finish') {
++        this.finished = true;
++      }
++    }
++  }
++
++  private dispatch(event: JsonMap): void {
++    const owner: MediaViewerPageOwner | undefined = this.owner;
++    if (owner === undefined) {
++      return;
++    }
++    owner.dispatch(event);
++    this.refresh();
++  }
++
++  private onPagerChanged(index: number): void {
++    // The pager is the source of truth for the page that is shown, the owner
++    // consumes the outstanding scroll request with it.
++    this.dispatch(jsonMap(['name', 'position'], ['pageSettled', index]));
++  }
++
++  private onPagerIdle(): void {
++    this.dispatch(jsonMap(['name'], ['pagerIdle']));
++  }
++
++  private onRailClicked(attachmentId: number): void {
++    this.dispatch(jsonMap(['name', 'attachmentId'], ['railItemClicked', attachmentId]));
++  }
++
++  private onMediaReady(attachmentId: number): void {
++    this.dispatch(jsonMap(['name', 'attachmentId'], ['mediaReady', attachmentId]));
++  }
++
++  private onMediaTapped(): void {
++    this.dispatch(jsonMap(['name'], ['mediaTapped']));
++  }
++
++  private next(): void {
++    const positions: number[] = [this.selectedIndex + 1];
++    this.dispatch(jsonMap(['name', 'positions'], ['pageScrolledAndSettled', positions]));
++  }
++
++  private dismiss(): void {
++    this.dispatch(jsonMap(['name', 'toSharedElement'], ['dragDismissed', false]));
++  }
++
++  private invalidate(): void {
++    this.dispatch(jsonMap(['name'], ['dataInvalidated']));
++  }
++
++  private playVideo(): void {
++    this.dispatch(jsonMap(['name'], ['videoStarted']));
++  }
++
++  private stopVideo(): void {
++    this.dispatch(jsonMap(['name'], ['videoStopped']));
++  }
++
++  private playVoiceNote(): void {
++    this.dispatch(jsonMap(['name'], ['voiceNoteStarted']));
++  }
++
++  private stopVoiceNote(): void {
++    this.dispatch(jsonMap(['name'], ['voiceNoteStopped']));
++  }
+ 
+   build() {
+     Column({ space: 16 }) {
+-      Text('Media viewer').fontSize(26).fontWeight(FontWeight.Bold)
+-      Button('Next media').onClick(() => { this.next(); })
+-      Button('Dismiss').onClick(() => { this.dismiss(); })
+-      Text(this.status).fontSize(14)
++      Swiper() {
++        ForEach(this.itemIds, (id: number) => {
++          Column() {
++            Text(`Attachment ${id}`).fontSize(20)
++          }
++          .width('100%')
++          .height('100%')
++          .justifyContent(FlexAlign.Center)
++          .onAppear(() => {
++            this.onMediaReady(id);
++          })
++          .onClick(() => {
++            this.onMediaTapped();
++          })
++        }, (id: number) => id.toString())
++      }
++      .loop(false)
++      .onChange((index: number) => {
++        this.onPagerChanged(index);
++      })
++      .onAnimationStart(() => {
++        this.dispatch(jsonMap(['name'], ['pagerScrollStarted']));
++      })
++      .onAnimationEnd(() => {
++        this.onPagerIdle();
++      })
++      .gesture(
++        PanGesture({ direction: PanDirection.Vertical, distance: 20 })
++          .onActionStart(() => {
++            this.dispatch(jsonMap(['name'], ['dragStarted']));
++          })
++          .onActionEnd((event: GestureEvent) => {
++            const toSharedElement: boolean = Math.abs(event.offsetY) < 80;
++            this.dispatch(jsonMap(['name', 'toSharedElement'], ['dragDismissed', toSharedElement]));
++          })
++      )
++      .layoutWeight(1)
++
++      if (this.chromeVisible && !this.finished) {
++        Row({ space: 8 }) {
++          ForEach(this.itemIds, (id: number) => {
++            Button(`${id}`).type(ButtonType.Capsule).onClick(() => {
++              this.onRailClicked(id);
++            })
++          }, (id: number) => id.toString())
++        }
++      }
++
++      Row({ space: 12 }) {
++        Button('Next media').onClick(() => {
++          this.next();
++        })
++        Button('Reload gallery').onClick(() => {
++          this.invalidate();
++        })
++        Button('Play video').onClick(() => {
++          this.playVideo();
++        })
++        Button('Stop video').onClick(() => {
++          this.stopVideo();
++        })
++        Button('Voice note').onClick(() => {
++          this.playVoiceNote();
++        })
++        Button('Stop voice note').onClick(() => {
++          this.stopVoiceNote();
++        })
++        Button('Dismiss').onClick(() => {
++          this.dismiss();
++        })
++      }
++
++      Text(this.notice).fontSize(12)
++      Text(this.status).fontSize(12)
+     }
+     .width('100%')
+     .height('100%')

@@ -1,0 +1,556 @@
+{
+  "schemaVersion": 1,
+  "taskId": "08_passkey_2fa_lifecycle",
+  "owner": "evaluator",
+  "description": "Runtime transitions for Signal's passkey second-factor setup, verification, and reminder lifecycle added after v8.30.3.",
+  "boundary": {
+    "baseRef": "v8.30.3",
+    "baseCommit": "b003509ca630703233ec29ed6d7f4864d92849f8",
+    "finalRef": "v8.34.0",
+    "finalCommit": "3f913a5186f73fbca29c298f7437cb5beb4d5eb6"
+  },
+  "cases": [
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_001_start_registration",
+      "key": "start_registration",
+      "functionalArea": "passkey_setup",
+      "given": {
+        "setupService": {
+          "start": "success",
+          "relyingPartyId": "login.signal.org",
+          "relyingPartyName": "Signal",
+          "userHandle": [
+            1,
+            2,
+            3
+          ],
+          "userName": "2026-09-22",
+          "allowedAlgorithms": [
+            -7
+          ],
+          "excludeCredentialIds": []
+        }
+      },
+      "event": {
+        "name": "setUpPasskey"
+      },
+      "expected": {
+        "dialog": "in_progress",
+        "action": {
+          "name": "create_passkey",
+          "relyingPartyId": "login.signal.org",
+          "relyingPartyName": "Signal",
+          "userHandle": [
+            1,
+            2,
+            3
+          ],
+          "userName": "2026-09-22",
+          "allowedAlgorithms": [
+            -7
+          ],
+          "excludeCredentialIds": []
+        },
+        "effects": [
+          {
+            "name": "startWebAuthnRegistration",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "the progress state is visible before the provider action is emitted",
+        "the service parameters are forwarded without changing order or identity",
+        "no finish-registration request is made before provider completion"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "PasskeySetupViewModel#applySetUpPasskeyClicked",
+          "PasskeySetupRepository#startPasskeyRegistration"
+        ],
+        "androidTests": [
+          "PasskeySetupViewModelTest#SetUpPasskeyClicked hands the ceremony parameters out to be run"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "c6238eae2c863997f6976ef52f0e8c9880d0db38bb75452e2d0e52515e0a201b"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_002_start_network_failure",
+      "key": "start_network_failure",
+      "functionalArea": "setup_recovery",
+      "given": {
+        "setupService": {
+          "start": "network_failure"
+        }
+      },
+      "event": {
+        "name": "setUpPasskey"
+      },
+      "expected": {
+        "dialog": "none",
+        "action": {
+          "name": "show_passkey_creation_failed"
+        },
+        "effects": [
+          {
+            "name": "startWebAuthnRegistration",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "a failed start never leaves the progress dialog visible",
+        "no provider ceremony is launched",
+        "the user remains on the setup surface and may retry"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "PasskeySetupViewModel#applySetUpPasskeyClicked"
+        ],
+        "androidTests": [
+          "PasskeySetupViewModelTest#SetUpPasskeyClicked that cannot reach the service takes the progress dialog back down"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "e0b5105da81206c79cb3ae97c799af0dc582c5798200e7009404dbf98abc6616"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_003_start_capacity_reached",
+      "key": "start_capacity_reached",
+      "functionalArea": "capacity_race",
+      "given": {
+        "setupService": {
+          "start": "too_many_methods",
+          "maxMethods": 10
+        }
+      },
+      "event": {
+        "name": "setUpPasskey"
+      },
+      "expected": {
+        "dialog": {
+          "name": "max_two_factor_methods",
+          "maxMethods": 10
+        },
+        "actions": [],
+        "effects": [
+          {
+            "name": "startWebAuthnRegistration",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "the service-reported account limit is rendered",
+        "no credential provider action is emitted",
+        "no finish-registration request is made"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "PasskeySetupViewModel#showMaxTwoFactorMethodsReached"
+        ],
+        "androidTests": [
+          "PasskeySetupViewModelTest#SetUpPasskeyClicked explains the limit the service reports"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "51e532cb58272fc423304c38b25337e592fa1e4de7b15d55baa92e40d1330f6b"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_004_provider_cancel",
+      "key": "provider_cancel",
+      "functionalArea": "provider_cancellation",
+      "given": {
+        "setupService": {
+          "start": "success"
+        },
+        "setupState": {
+          "dialog": "in_progress"
+        }
+      },
+      "event": {
+        "name": "completeCreationCeremony",
+        "result": "user_canceled"
+      },
+      "expected": {
+        "dialog": "none",
+        "actions": [],
+        "effects": []
+      },
+      "invariants": [
+        "provider cancellation is not reported as a creation failure",
+        "no finish-registration request is made",
+        "the setup surface remains available for another attempt"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "PasskeySetupViewModel#applyPasskeyCeremonyCompleted"
+        ],
+        "androidTests": [
+          "PasskeySetupViewModelTest#a canceled ceremony just takes the progress dialog down"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "7f7afdb80c427f5a725c7daaa6b7a07122947a388f1dfdfe42009de3567cb87e"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_005_finish_registration_success",
+      "key": "finish_registration_success",
+      "functionalArea": "registration_completion",
+      "given": {
+        "setupService": {
+          "finish": "success",
+          "passkeyId": 9,
+          "createdAt": 1700000000000
+        },
+        "setupState": {
+          "dialog": "in_progress"
+        }
+      },
+      "event": {
+        "name": "completeCreationCeremony",
+        "result": "success",
+        "attestationObject": [
+          4,
+          5,
+          6
+        ],
+        "clientDataJson": "{\"type\":\"webauthn.create\"}"
+      },
+      "expected": {
+        "dialog": "none",
+        "action": {
+          "name": "navigate_to_name_new_passkey",
+          "method": {
+            "id": 9,
+            "kind": "passkey",
+            "name": null,
+            "createdAt": 1700000000000
+          }
+        },
+        "effects": [
+          {
+            "name": "finishWebAuthnRegistration",
+            "attestationObject": [
+              4,
+              5,
+              6
+            ],
+            "clientDataJson": "{\"type\":\"webauthn.create\"}",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "the provider response is submitted exactly once",
+        "successful registration clears progress before navigation",
+        "the returned credential id and creation time identify the method to name"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "PasskeySetupViewModel#registerNewPasskey",
+          "PasskeySetupRepository#finishPasskeyRegistration"
+        ],
+        "androidTests": [
+          "PasskeySetupViewModelTest#PasskeyCeremonyCompleted registers the credential and sends the user on to name it"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "76863c8dac6c18345434f7f633c0c22ed3d149640f70d3304d7d48a83302c6a7"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_006_finish_registration_rejected",
+      "key": "finish_registration_rejected",
+      "functionalArea": "registration_recovery",
+      "given": {
+        "setupService": {
+          "finish": "ceremony_rejected"
+        },
+        "setupState": {
+          "dialog": "in_progress"
+        }
+      },
+      "event": {
+        "name": "completeCreationCeremony",
+        "result": "success",
+        "attestationObject": [
+          7,
+          8
+        ],
+        "clientDataJson": "{\"type\":\"webauthn.create\"}"
+      },
+      "expected": {
+        "dialog": "none",
+        "action": {
+          "name": "show_passkey_creation_failed"
+        },
+        "effects": [
+          {
+            "name": "finishWebAuthnRegistration",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "service rejection cannot navigate to credential naming",
+        "progress is removed after the terminal failure",
+        "no credential metadata is persisted as registered"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "PasskeySetupViewModel#registerNewPasskey"
+        ],
+        "androidTests": [
+          "PasskeySetupViewModelTest#a ceremony the service rejects says so rather than sending the user to name nothing"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "f65e791094703d4a3c41240ea1c1de6a9dad526bfed4d87cd3317fc84f917df0"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_007_select_passkey_fresh_challenge",
+      "key": "select_passkey_fresh_challenge",
+      "functionalArea": "verification_selection",
+      "given": {
+        "verificationService": {
+          "initial": {
+            "hasAuthenticatorApp": true,
+            "passkeyChallenge": "initial"
+          },
+          "refresh": {
+            "result": "success",
+            "hasAuthenticatorApp": true,
+            "passkeyChallenge": "fresh",
+            "relyingPartyId": "login.signal.org",
+            "timeoutSeconds": 60,
+            "allowedCredentialIds": [
+              [
+                4,
+                5,
+                6
+              ]
+            ]
+          }
+        },
+        "passkeysSupported": true
+      },
+      "event": {
+        "name": "selectPasskey"
+      },
+      "expected": {
+        "step": {
+          "name": "choose_method",
+          "hasAuthenticatorApp": true
+        },
+        "dialog": "passkey_in_progress",
+        "action": {
+          "name": "authenticate_with_passkey",
+          "challenge": "fresh",
+          "relyingPartyId": "login.signal.org",
+          "timeoutSeconds": 60,
+          "allowedCredentialIds": [
+            [
+              4,
+              5,
+              6
+            ]
+          ]
+        },
+        "effects": [
+          {
+            "name": "startVerification",
+            "count": 2
+          }
+        ]
+      },
+      "invariants": [
+        "selection fetches a new challenge rather than reusing the initial one",
+        "the method choice remains the recoverable background step",
+        "no verification marker is written before assertion validation"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "TwoFactorVerifyViewModel#applyPasskeySelected"
+        ],
+        "androidTests": [
+          "TwoFactorVerifyViewModelTest#PasskeySelected fetches a fresh challenge and hands it to the host"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "1a6ccd6145f9da8dccfc234d39d4e1d74d839d3b1d4b88e29a4c5f8321ad3913"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_008_verify_assertion_success",
+      "key": "verify_assertion_success",
+      "functionalArea": "passkey_verification",
+      "given": {
+        "verificationService": {
+          "initial": {
+            "hasAuthenticatorApp": true,
+            "passkeyChallenge": "initial"
+          },
+          "verify": "success"
+        },
+        "passkeysSupported": true,
+        "verificationState": {
+          "dialog": "passkey_in_progress"
+        }
+      },
+      "event": {
+        "name": "completeAssertionCeremony",
+        "result": "success",
+        "assertionJson": "{\"type\":\"webauthn.get\"}"
+      },
+      "expected": {
+        "dialog": "none",
+        "action": {
+          "name": "verified",
+          "method": "passkey"
+        },
+        "persistence": {
+          "verified": true
+        },
+        "effects": [
+          {
+            "name": "verifyPasskey",
+            "assertionJson": "{\"type\":\"webauthn.get\"}",
+            "count": 1
+          },
+          {
+            "name": "markVerified",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "the assertion is verified before the persistent marker is written",
+        "verification completion clears the provider progress dialog",
+        "exactly one verified action identifies passkey as the method"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "TwoFactorVerifyViewModel#applyPasskeyCeremonyCompleted",
+          "TwoFactorVerifyViewModel#verified"
+        ],
+        "androidTests": [
+          "TwoFactorVerifyViewModelTest#a successful ceremony is checked and finishes the flow"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "08542af208b6f7a7e8b6b81200b5459fdc2ce054d698ce5f5c268bcc5401a483"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_009_verify_assertion_rejected",
+      "key": "verify_assertion_rejected",
+      "functionalArea": "verification_recovery",
+      "given": {
+        "verificationService": {
+          "initial": {
+            "hasAuthenticatorApp": false,
+            "passkeyChallenge": "initial"
+          },
+          "verify": "not_verified"
+        },
+        "passkeysSupported": true,
+        "verificationState": {
+          "dialog": "passkey_in_progress"
+        }
+      },
+      "event": {
+        "name": "completeAssertionCeremony",
+        "result": "success",
+        "assertionJson": "{\"type\":\"webauthn.get\"}"
+      },
+      "expected": {
+        "dialog": "passkey_failed",
+        "actions": [],
+        "persistence": {
+          "verified": false
+        },
+        "effects": [
+          {
+            "name": "verifyPasskey",
+            "count": 1
+          },
+          {
+            "name": "markVerified",
+            "count": 0
+          }
+        ]
+      },
+      "invariants": [
+        "a rejected assertion never writes the verified marker",
+        "the flow remains recoverable on the passkey surface",
+        "no successful completion action is emitted"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "TwoFactorVerifyViewModel#applyPasskeyCeremonyCompleted"
+        ],
+        "androidTests": [
+          "TwoFactorVerifyViewModelTest#an assertion the service rejects shows the passkey error"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "d527cc06cc77451b6d4283dfe7159950e42842a520c1f247c17d89d1fede037c"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_010_first_reminder_after_snooze",
+      "key": "first_reminder_after_snooze",
+      "functionalArea": "reminder_scheduling",
+      "given": {
+        "account": {
+          "phoneNumberless": true,
+          "hasTwoFactorMethods": true
+        },
+        "reminder": {
+          "verifiedBefore": false,
+          "lastVerifiedAgeDays": 15,
+          "snoozed": true,
+          "lastSeenAgeDays": 8
+        }
+      },
+      "event": {
+        "name": "evaluateReminder",
+        "currentTimeEpochMs": 1800000000000
+      },
+      "expected": {
+        "visible": true,
+        "intervalDays": 14,
+        "snoozeDays": 7,
+        "effects": [
+          {
+            "name": "readReminderState",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "the reminder is limited to phone-numberless accounts with known methods",
+        "the first reminder interval is fourteen days",
+        "a snoozed reminder returns only after the seven-day snooze expires"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "TwoFactorReminderSchedule#shouldDisplay"
+        ],
+        "androidTests": [
+          "TwoFactorReminderScheduleTest#shows again once a snooze has expired"
+        ]
+      },
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "aef195ae81f4712b02f0215a607c1964678c0b5b890450257eb8e7e91fdbf2e0"
+    }
+  ]
+}

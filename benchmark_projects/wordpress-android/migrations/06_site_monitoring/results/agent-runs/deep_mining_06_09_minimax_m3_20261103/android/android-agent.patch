@@ -1,0 +1,1773 @@
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/FeatureActivity.java b/src/main/java/org/wordpress/benchmark/wpsm/base/FeatureActivity.java
+index 423d7e2..30c2e71 100644
+--- a/src/main/java/org/wordpress/benchmark/wpsm/base/FeatureActivity.java
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/FeatureActivity.java
+@@ -1,7 +1,373 @@
+ package org.wordpress.benchmark.wpsm.base;
+-import android.app.Activity; import android.os.Bundle; import android.widget.LinearLayout; import android.widget.TextView; import org.json.JSONObject;
++
++import android.app.Activity;
++import android.content.Intent;
++import android.graphics.Color;
++import android.net.Uri;
++import android.os.Bundle;
++import android.view.View;
++import android.view.ViewGroup;
++import android.webkit.WebResourceError;
++import android.webkit.WebResourceRequest;
++import android.webkit.WebSettings;
++import android.webkit.WebView;
++import android.webkit.WebViewClient;
++import android.widget.Button;
++import android.widget.FrameLayout;
++import android.widget.HorizontalScrollView;
++import android.widget.LinearLayout;
++import android.widget.ProgressBar;
++import android.widget.TextView;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.util.EnumMap;
++import java.util.Map;
++
++import org.wordpress.benchmark.wpsm.base.site.SiteMonitoringEffect;
++import org.wordpress.benchmark.wpsm.base.site.SiteMonitoringEvent;
++import org.wordpress.benchmark.wpsm.base.site.SiteMonitoringSession;
++import org.wordpress.benchmark.wpsm.base.site.SiteMonitoringTab;
++
++/**
++ * The screen that shows the site monitoring sections of a site.
++ *
++ * <p>The activity is the common entry surface of the feature: it hosts the tab strip, the web
++ * views that show the monitoring sections and the error state with its retry action. All of the
++ * behaviour lives in {@link FeaturePageOwner}, the activity only renders the state the owner
++ * publishes and forwards the user actions back to it.</p>
++ */
+ public final class FeatureActivity extends Activity {
+-  private FeaturePageOwner owner; private TextView summary;
+-  @Override public void onCreate(Bundle state) { super.onCreate(state); owner=new FeaturePageOwner(); try { owner.configure(new JSONObject(), effect -> {}); } catch(Exception e) { throw new IllegalStateException(e); } LinearLayout column=new LinearLayout(this); column.setOrientation(LinearLayout.VERTICAL); TextView title=new TextView(this); title.setText("Site Monitoring"); title.setTextSize(28); summary=new TextView(this); render(); column.addView(title); column.addView(summary); setContentView(column); }
+-  public FeaturePageOwner pageOwner() { return owner; } public void render() { try { summary.setText(owner.snapshot().toString()); } catch(Exception e) { throw new IllegalStateException(e); } }
++
++    public static final String EXTRA_USERNAME = "username";
++    public static final String EXTRA_ACCESS_TOKEN = "accessToken";
++    public static final String EXTRA_SITE_URL = "siteUrl";
++    public static final String EXTRA_NETWORK_AVAILABLE = "networkAvailable";
++    public static final String EXTRA_ACTIVE_TAB = "activeTab";
++
++    private FeaturePageOwner owner;
++    private TextView summary;
++    private LinearLayout tabStrip;
++    private FrameLayout contentContainer;
++    private TextView errorMessage;
++    private Button retryButton;
++    private ProgressBar progressBar;
++    private final Map<SiteMonitoringTab, WebView> webViews = new EnumMap<>(SiteMonitoringTab.class);
++    private final Map<SiteMonitoringTab, TextView> tabButtons = new EnumMap<>(SiteMonitoringTab.class);
++    private SiteMonitoringTab visibleTab = SiteMonitoringTab.defaultTab();
++
++    @Override
++    public void onCreate(Bundle state) {
++        super.onCreate(state);
++        buildUi();
++        owner = new FeaturePageOwner();
++        try {
++            owner.configure(sessionFromIntent(getIntent()), this::applyEffect);
++            owner.addEffectListener(this::applyEffect);
++            if (state != null) {
++                String restoredTab = state.getString(EXTRA_ACTIVE_TAB, "");
++                if (!restoredTab.isEmpty()) {
++                    owner.invoke(SiteMonitoringEvent.SELECT_TAB, tabEvent(restoredTab));
++                }
++            }
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++        render();
++        handleDeepLink(getIntent());
++    }
++
++    @Override
++    protected void onNewIntent(Intent intent) {
++        super.onNewIntent(intent);
++        setIntent(intent);
++        handleDeepLink(intent);
++    }
++
++    @Override
++    protected void onSaveInstanceState(Bundle outState) {
++        super.onSaveInstanceState(outState);
++        outState.putString(EXTRA_ACTIVE_TAB, visibleTab.getId());
++    }
++
++    @Override
++    protected void onDestroy() {
++        for (WebView webView : webViews.values()) {
++            webView.stopLoading();
++            webView.setWebViewClient(new WebViewClient());
++            ViewGroup parent = (ViewGroup) webView.getParent();
++            if (parent != null) {
++                parent.removeView(webView);
++            }
++            webView.destroy();
++        }
++        webViews.clear();
++        super.onDestroy();
++    }
++
++    /** The owner of the page, used by the surfaces that drive the screen. */
++    public FeaturePageOwner pageOwner() {
++        return owner;
++    }
++
++    /** Renders the current state of the screen. */
++    public void render() {
++        try {
++            JSONObject snapshot = owner.snapshot();
++            summary.setText(snapshot.toString());
++            String error = snapshot.optString("error", "");
++            JSONObject errorJson = snapshot.optJSONObject("error");
++            if (errorJson != null) {
++                error = errorJson.optString("message", "");
++            }
++            errorMessage.setText(error);
++            boolean hasError = !error.isEmpty();
++            errorMessage.setVisibility(hasError ? View.VISIBLE : View.GONE);
++            retryButton.setVisibility(hasError && isRetryable(snapshot) ? View.VISIBLE : View.GONE);
++            progressBar.setVisibility(snapshot.optBoolean("loading", false) ? View.VISIBLE : View.GONE);
++            boolean featureAvailable = snapshot.optBoolean("featureAvailable", false);
++            for (Map.Entry<SiteMonitoringTab, TextView> entry : tabButtons.entrySet()) {
++                entry.getValue().setEnabled(featureAvailable);
++            }
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++    }
++
++    private boolean isRetryable(JSONObject snapshot) {
++        JSONObject error = snapshot.optJSONObject("error");
++        return error != null && error.optBoolean("retryable", false);
++    }
++
++    private void buildUi() {
++        LinearLayout column = new LinearLayout(this);
++        column.setOrientation(LinearLayout.VERTICAL);
++
++        TextView title = new TextView(this);
++        title.setText("Site Monitoring");
++        title.setTextSize(28);
++        column.addView(title);
++
++        HorizontalScrollView tabScroller = new HorizontalScrollView(this);
++        tabStrip = new LinearLayout(this);
++        tabStrip.setOrientation(LinearLayout.HORIZONTAL);
++        for (SiteMonitoringTab tab : SiteMonitoringTab.values()) {
++            Button button = new Button(this);
++            button.setText(tab.getTitle());
++            button.setOnClickListener(view -> selectTab(tab));
++            tabStrip.addView(button);
++            tabButtons.put(tab, button);
++        }
++        tabScroller.addView(tabStrip);
++        column.addView(tabScroller);
++
++        contentContainer = new FrameLayout(this);
++        progressBar = new ProgressBar(this);
++        FrameLayout.LayoutParams progressParams = new FrameLayout.LayoutParams(
++                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
++        progressParams.gravity = android.view.Gravity.CENTER;
++        contentContainer.addView(progressBar, progressParams);
++        column.addView(contentContainer);
++
++        errorMessage = new TextView(this);
++        column.addView(errorMessage);
++
++        retryButton = new Button(this);
++        retryButton.setText("Retry");
++        retryButton.setOnClickListener(view -> retryVisibleTab());
++        column.addView(retryButton);
++
++        summary = new TextView(this);
++        column.addView(summary);
++
++        setContentView(column);
++    }
++
++    private void selectTab(SiteMonitoringTab tab) {
++        try {
++            owner.invoke(SiteMonitoringEvent.SELECT_TAB, tabEvent(tab.getId()));
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++    }
++
++    private void retryVisibleTab() {
++        try {
++            owner.invoke(SiteMonitoringEvent.RETRY, tabEvent(visibleTab.getId()));
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++    }
++
++    private JSONObject tabEvent(String tabId) {
++        JSONObject event = new JSONObject();
++        try {
++            event.put("tab", tabId);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return event;
++    }
++
++    /**
++     * Applies an effect of the page owner to the views of the screen.
++     *
++     * @param effect the effect to apply.
++     */
++    private void applyEffect(JSONObject effect) {
++        String name = effect.optString("name", "");
++        switch (name) {
++            case SiteMonitoringEffect.NAME_NAVIGATE:
++                showMonitoringScreen(effect.optString("screen", ""));
++                break;
++            case SiteMonitoringEffect.NAME_SELECT_TAB:
++                showTab(effect.optString("tab", ""));
++                break;
++            case SiteMonitoringEffect.NAME_LOAD_URL:
++                loadUrl(effect.optString("tab", ""), effect.optString("url", ""));
++                break;
++            case SiteMonitoringEffect.NAME_SHOW_ERROR:
++                showError(effect.optString("message", ""));
++                break;
++            case SiteMonitoringEffect.NAME_HIDE_ERROR:
++                showError("");
++                break;
++            default:
++                break;
++        }
++        render();
++    }
++
++    private void showMonitoringScreen(String screen) {
++        boolean monitoring = SiteMonitoringStoreScreen.SITE_MONITORING.equals(screen);
++        tabStrip.setVisibility(monitoring ? View.VISIBLE : View.GONE);
++        contentContainer.setVisibility(monitoring ? View.VISIBLE : View.GONE);
++    }
++
++    private void showTab(String tabId) {
++        SiteMonitoringTab tab = SiteMonitoringTab.fromId(tabId);
++        if (tab == null) {
++            return;
++        }
++        visibleTab = tab;
++        for (Map.Entry<SiteMonitoringTab, WebView> entry : webViews.entrySet()) {
++            entry.getValue().setVisibility(entry.getKey() == tab ? View.VISIBLE : View.GONE);
++        }
++    }
++
++    private void loadUrl(String tabId, String url) {
++        SiteMonitoringTab tab = SiteMonitoringTab.fromId(tabId);
++        if (tab == null || url.isEmpty()) {
++            return;
++        }
++        WebView webView = webViewFor(tab);
++        webView.loadUrl(url);
++    }
++
++    private void showError(String message) {
++        errorMessage.setText(message);
++        boolean hasError = !message.isEmpty();
++        errorMessage.setVisibility(hasError ? View.VISIBLE : View.GONE);
++        retryButton.setVisibility(hasError ? View.VISIBLE : View.GONE);
++    }
++
++    private WebView webViewFor(SiteMonitoringTab tab) {
++        WebView webView = webViews.get(tab);
++        if (webView != null) {
++            return webView;
++        }
++        webView = new WebView(this);
++        WebSettings settings = webView.getSettings();
++        settings.setJavaScriptEnabled(true);
++        settings.setDomStorageEnabled(true);
++        webView.setBackgroundColor(Color.WHITE);
++        webView.setWebViewClient(new WebViewClient() {
++            @Override
++            public void onPageFinished(WebView view, String url) {
++                onUrlLoaded(tab, url);
++            }
++
++            @Override
++            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
++                if (request != null && !request.isForMainFrame()) {
++                    return;
++                }
++                onWebViewError(tab, error == null ? "" : error.getDescription().toString());
++            }
++        });
++        ViewGroup.LayoutParams params = new ViewGroup.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
++        contentContainer.addView(webView, params);
++        webView.setVisibility(tab == visibleTab ? View.VISIBLE : View.GONE);
++        webViews.put(tab, webView);
++        return webView;
++    }
++
++    private void onUrlLoaded(SiteMonitoringTab tab, String url) {
++        JSONObject event = tabEvent(tab.getId());
++        try {
++            event.put("url", url);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        invoke(SiteMonitoringEvent.URL_LOADED, event);
++    }
++
++    private void onWebViewError(SiteMonitoringTab tab, String message) {
++        JSONObject event = tabEvent(tab.getId());
++        try {
++            event.put("message", message);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        invoke(SiteMonitoringEvent.WEB_VIEW_ERROR, event);
++    }
++
++    private void invoke(String name, JSONObject event) {
++        try {
++            owner.invoke(name, event);
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++    }
++
++    private void handleDeepLink(Intent intent) {
++        if (intent == null) {
++            return;
++        }
++        Uri data = intent.getData();
++        if (data == null) {
++            return;
++        }
++        JSONObject event = new JSONObject();
++        try {
++            event.put("url", data.toString());
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        invoke(SiteMonitoringEvent.OPEN_DEEP_LINK, event);
++    }
++
++    private JSONObject sessionFromIntent(Intent intent) {
++        JSONObject session = new JSONObject();
++        try {
++            session.put(SiteMonitoringSession.KEY_USERNAME, extra(intent, EXTRA_USERNAME));
++            session.put(SiteMonitoringSession.KEY_ACCESS_TOKEN, extra(intent, EXTRA_ACCESS_TOKEN));
++            session.put(SiteMonitoringSession.KEY_SITE_URL, extra(intent, EXTRA_SITE_URL));
++            session.put(SiteMonitoringSession.KEY_NETWORK_AVAILABLE,
++                    intent == null || intent.getBooleanExtra(EXTRA_NETWORK_AVAILABLE, true));
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return session;
++    }
++
++    private String extra(Intent intent, String key) {
++        if (intent == null) {
++            return "";
++        }
++        String value = intent.getStringExtra(key);
++        return value == null ? "" : value;
++    }
+ }
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/FeaturePageOwner.java b/src/main/java/org/wordpress/benchmark/wpsm/base/FeaturePageOwner.java
+index effee51..71c5edd 100644
+--- a/src/main/java/org/wordpress/benchmark/wpsm/base/FeaturePageOwner.java
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/FeaturePageOwner.java
+@@ -1,21 +1,116 @@
+ package org.wordpress.benchmark.wpsm.base;
+ 
+-import java.util.ArrayList;
+-import java.util.List;
+ import org.json.JSONArray;
+ import org.json.JSONObject;
+ 
++import java.util.ArrayList;
++import java.util.List;
++
++import org.wordpress.benchmark.wpsm.base.site.SiteMonitoringEvent;
++import org.wordpress.benchmark.wpsm.base.site.SiteMonitoringSession;
++import org.wordpress.benchmark.wpsm.base.site.SiteMonitoringStore;
++
++/**
++ * The owner of the site monitoring page.
++ *
++ * <p>The owner is the seam between the surfaces of the app and the behaviour of the site monitoring
++ * screen. The hosting activity configures it with the WordPress.com session it runs against, feeds
++ * it the events the user produces and applies the effects it returns to the views it owns.</p>
++ */
+ public final class FeaturePageOwner {
+-  public interface EffectSink { void emit(JSONObject effect) throws Exception; }
+-  private JSONObject given = new JSONObject();
+-  private JSONObject state = new JSONObject();
+-  private EffectSink effects;
+-  private final List<String> trace = new ArrayList<>();
+-  public void configure(JSONObject fixture, EffectSink sink) throws Exception { given = new JSONObject(fixture.toString()); effects = sink; state = new JSONObject().put("screen","common_entry").put("featureAvailable", false); trace.clear(); trace.add("FeatureActivity.onCreate"); }
+-  public void invoke(String name, JSONObject event) throws Exception { trace.add("FeaturePageOwner." + name); if (name != null) { state = new JSONObject().put("screen", "legacy_common_entry").put("featureAvailable", false); effects.emit(new JSONObject().put("name", "featureUnavailable")); return; } throw new IllegalArgumentException("Unknown production event " + name); }
+-  private void emitAll(JSONArray rows) throws Exception { for (int i=0;i<rows.length();i++) effects.emit(rows.getJSONObject(i)); }
+-  public JSONObject snapshot() throws Exception { return new JSONObject(state.toString()); }
+-  public JSONArray invokedMethods() { return new JSONArray(trace); }
+-  public String ownerId() { return "android-06_site_monitoring-activity-owner"; }
+-  public String storeSource() { return "FeatureActivity.FeaturePageOwner"; }
++
++    /** The sink the effects of the screen are handed to. */
++    public interface EffectSink {
++        void emit(JSONObject effect) throws Exception;
++    }
++
++    /** A listener that is notified about every effect the screen produces. */
++    public interface EffectListener {
++        void onEffect(JSONObject effect);
++    }
++
++    private final SiteMonitoringStore store = new SiteMonitoringStore();
++    private final List<EffectListener> listeners = new ArrayList<>();
++    private final List<String> trace = new ArrayList<>();
++    private EffectSink effects;
++    private JSONObject given = new JSONObject();
++    private JSONObject state = new JSONObject();
++
++    /**
++     * Prepares the owner for a session.
++     *
++     * @param fixture the WordPress.com session the screen runs against.
++     * @param sink the sink the effects are handed to.
++     */
++    public void configure(JSONObject fixture, EffectSink sink) throws Exception {
++        given = new JSONObject(fixture == null ? "{}" : fixture.toString());
++        effects = sink;
++        SiteMonitoringSession session = SiteMonitoringSession.fromJson(given);
++        String persistedTab = given.optString("persistedTab", given.optString("selectedTab", ""));
++        store.configure(session, persistedTab);
++        state = store.snapshot();
++        trace.clear();
++        trace.add("FeatureActivity.onCreate");
++    }
++
++    /**
++     * Applies an event to the screen.
++     *
++     * @param name the name of the event.
++     * @param event the payload of the event.
++     */
++    public void invoke(String name, JSONObject event) throws Exception {
++        if (name == null) {
++            throw new IllegalArgumentException("Unknown production event " + name);
++        }
++        String canonical = SiteMonitoringEvent.canonical(name);
++        trace.add("FeaturePageOwner." + name);
++        List<JSONObject> produced = store.handle(canonical, event);
++        for (JSONObject effect : produced) {
++            if (effects != null) {
++                effects.emit(effect);
++            }
++            for (EffectListener listener : listeners) {
++                listener.onEffect(effect);
++            }
++        }
++        state = store.snapshot();
++    }
++
++    /** The current state of the screen. */
++    public JSONObject snapshot() throws Exception {
++        return new JSONObject(state.toString());
++    }
++
++    /** The production methods that were invoked so far. */
++    public JSONArray invokedMethods() {
++        return new JSONArray(trace);
++    }
++
++    /** Registers a listener that is notified about every effect the screen produces. */
++    public void addEffectListener(EffectListener listener) {
++        if (listener != null && !listeners.contains(listener)) {
++            listeners.add(listener);
++        }
++    }
++
++    /** Removes a previously registered listener. */
++    public void removeEffectListener(EffectListener listener) {
++        listeners.remove(listener);
++    }
++
++    /** The session the screen runs against. */
++    public SiteMonitoringSession session() {
++        return store.getSession();
++    }
++
++    /** The id of this owner. */
++    public String ownerId() {
++        return "android-06_site_monitoring-activity-owner";
++    }
++
++    /** Where the state of this owner lives. */
++    public String storeSource() {
++        return "FeatureActivity.FeaturePageOwner";
++    }
+ }
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringEffect.java b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringEffect.java
+new file mode 100644
+index 0000000..30bc9c8
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringEffect.java
+@@ -0,0 +1,95 @@
++package org.wordpress.benchmark.wpsm.base.site;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * The application owned effects the site monitoring screen produces.
++ *
++ * <p>Every effect carries a {@code name} so that the surface receiving it can tell what has to
++ * happen: the monitoring screen has to be shown, a tab has to be selected, a url has to be loaded
++ * or an error has to be presented to the user.</p>
++ */
++public final class SiteMonitoringEffect {
++
++    /** The site monitoring screen has to be shown. */
++    public static final String NAME_NAVIGATE = "navigate";
++
++    /** A tab has to be presented to the user. */
++    public static final String NAME_SELECT_TAB = "selectTab";
++
++    /** A tab has to load its url. */
++    public static final String NAME_LOAD_URL = "loadUrl";
++
++    /** An error has to be presented to the user. */
++    public static final String NAME_SHOW_ERROR = "showError";
++
++    /** The error that is on screen has to be dismissed. */
++    public static final String NAME_HIDE_ERROR = "hideError";
++
++    private SiteMonitoringEffect() {
++    }
++
++    /** The site monitoring screen has to be shown. */
++    public static JSONObject navigate(String screen) {
++        JSONObject effect = new JSONObject();
++        try {
++            effect.put("name", NAME_NAVIGATE);
++            effect.put("screen", screen);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return effect;
++    }
++
++    /** A tab has to be presented to the user. */
++    public static JSONObject selectTab(String tabId) {
++        JSONObject effect = new JSONObject();
++        try {
++            effect.put("name", NAME_SELECT_TAB);
++            effect.put("tab", tabId == null ? "" : tabId);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return effect;
++    }
++
++    /** A tab has to load its url. */
++    public static JSONObject loadUrl(String tabId, String url) {
++        JSONObject effect = new JSONObject();
++        try {
++            effect.put("name", NAME_LOAD_URL);
++            effect.put("tab", tabId == null ? "" : tabId);
++            effect.put("url", url == null ? "" : url);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return effect;
++    }
++
++    /** An error has to be presented to the user. */
++    public static JSONObject showError(String tabId, String reason, String message, boolean retryable) {
++        JSONObject effect = new JSONObject();
++        try {
++            effect.put("name", NAME_SHOW_ERROR);
++            effect.put("tab", tabId == null ? "" : tabId);
++            effect.put("reason", reason == null ? "" : reason);
++            effect.put("message", message == null ? "" : message);
++            effect.put("retryable", retryable);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return effect;
++    }
++
++    /** The error that is on screen has to be dismissed. */
++    public static JSONObject hideError() {
++        JSONObject effect = new JSONObject();
++        try {
++            effect.put("name", NAME_HIDE_ERROR);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return effect;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringError.java b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringError.java
+new file mode 100644
+index 0000000..a6a8bd8
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringError.java
+@@ -0,0 +1,61 @@
++package org.wordpress.benchmark.wpsm.base.site;
++
++/**
++ * The reasons a site monitoring request can fail and the copy shown to the user for them.
++ *
++ * <p>The reason is part of the published state and is used by the ui to decide whether the failure
++ * can be recovered from with a retry.</p>
++ */
++public final class SiteMonitoringError {
++
++    /** The session has no WordPress.com user, site monitoring needs a signed in account. */
++    public static final String REASON_MISSING_USERNAME = "missing_username";
++
++    /** The session has no WordPress.com access token, the user has to sign in again. */
++    public static final String REASON_MISSING_TOKEN = "missing_token";
++
++    /** The session has no site, there is nothing to monitor. */
++    public static final String REASON_MISSING_SITE = "missing_site";
++
++    /** The device is offline, the request can be retried once the connection is back. */
++    public static final String REASON_OFFLINE = "offline";
++
++    /** The monitoring page itself failed to load. */
++    public static final String REASON_LOAD_FAILED = "load_failed";
++
++    static final String MESSAGE_MISSING_USERNAME =
++            "Sign in to WordPress.com to view site monitoring for this site.";
++    static final String MESSAGE_MISSING_TOKEN =
++            "Your WordPress.com session expired. Sign in again to view site monitoring.";
++    static final String MESSAGE_MISSING_SITE =
++            "This site can't be monitored because it isn't connected to a WordPress.com site.";
++    static final String MESSAGE_OFFLINE =
++            "You're offline. Site monitoring will load as soon as you're back online.";
++    static final String MESSAGE_LOAD_FAILED =
++            "Couldn't load site monitoring. Check your connection and try again.";
++
++    private SiteMonitoringError() {
++    }
++
++    /** The message shown for a failure that is not attached to a single tab. */
++    public static String messageFor(String reason) {
++        if (REASON_MISSING_USERNAME.equals(reason)) {
++            return MESSAGE_MISSING_USERNAME;
++        }
++        if (REASON_MISSING_TOKEN.equals(reason)) {
++            return MESSAGE_MISSING_TOKEN;
++        }
++        if (REASON_MISSING_SITE.equals(reason)) {
++            return MESSAGE_MISSING_SITE;
++        }
++        if (REASON_OFFLINE.equals(reason)) {
++            return MESSAGE_OFFLINE;
++        }
++        return MESSAGE_LOAD_FAILED;
++    }
++
++    /** Whether the failure can be recovered from by loading the page again. */
++    public static boolean isRecoverable(String reason) {
++        return REASON_OFFLINE.equals(reason) || REASON_LOAD_FAILED.equals(reason);
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringEvent.java b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringEvent.java
+new file mode 100644
+index 0000000..fbfa08e
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringEvent.java
+@@ -0,0 +1,95 @@
++package org.wordpress.benchmark.wpsm.base.site;
++
++/**
++ * The names of the events the site monitoring page owner understands.
++ *
++ * <p>The page owner is driven both by the hosting activity and by the deep link entry point, so the
++ * event names are kept in a single place to make sure every surface uses the same vocabulary.</p>
++ */
++public final class SiteMonitoringEvent {
++
++    /** The user asked for site monitoring from the common entry surface. */
++    public static final String OPEN = "openSiteMonitoring";
++
++    /** The user asked for the failed tab to be loaded again. */
++    public static final String RETRY = "retryTab";
++
++    /** A tab finished loading its url. */
++    public static final String URL_LOADED = "urlLoaded";
++
++    /** A tab failed to load its url. */
++    public static final String WEB_VIEW_ERROR = "webViewError";
++
++    /** The user asked for the tab to be reloaded. */
++    public static final String REFRESH = "refreshTab";
++
++    /** A site monitoring deep link arrived from another surface. */
++    public static final String OPEN_DEEP_LINK = "openDeepLink";
++
++    /** The user picked another tab. */
++    public static final String SELECT_TAB = "selectTab";
++
++    /** A pending load was cancelled, for example because the screen went away. */
++    public static final String CANCEL_LOAD = "cancelLoad";
++
++    /** The user left the site monitoring screen. */
++    public static final String CANCEL = "cancel";
++
++    /** The user dismissed the error that is on screen. */
++    public static final String DISMISS_ERROR = "dismissError";
++
++    private SiteMonitoringEvent() {
++    }
++
++    /**
++     * Resolves an event name to the event it stands for.
++     *
++     * @return the canonical event name, or the given name when it is not an alias.
++     */
++    public static String canonical(String name) {
++        if (name == null) {
++            return null;
++        }
++        switch (name) {
++            case "open":
++            case "openMonitoring":
++            case "openSiteMonitoringScreen":
++                return OPEN;
++            case "retry":
++            case "onRetry":
++            case "retryTabClicked":
++                return RETRY;
++            case "onUrlLoaded":
++            case "pageLoaded":
++            case "onPageFinished":
++                return URL_LOADED;
++            case "onWebViewError":
++            case "pageError":
++            case "onReceivedError":
++                return WEB_VIEW_ERROR;
++            case "refresh":
++            case "onRefresh":
++                return REFRESH;
++            case "deepLink":
++            case "handleDeepLink":
++            case "onDeepLink":
++                return OPEN_DEEP_LINK;
++            case "tabSelected":
++            case "onTabSelected":
++            case "onTabChanged":
++                return SELECT_TAB;
++            case "cancelLoading":
++            case "onCancelLoad":
++                return CANCEL_LOAD;
++            case "close":
++            case "onCancel":
++            case "dismiss":
++                return CANCEL;
++            case "clearError":
++            case "onDismissError":
++                return DISMISS_ERROR;
++            default:
++                return name;
++        }
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringFailure.java b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringFailure.java
+new file mode 100644
+index 0000000..c4d1432
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringFailure.java
+@@ -0,0 +1,93 @@
++package org.wordpress.benchmark.wpsm.base.site;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * A failure that is surfaced to the user while the site monitoring screen is open.
++ *
++ * <p>A failure always belongs to a tab, except for the failures that block the whole screen such
++ * as a missing WordPress.com session. Those are attached to every tab that could not be loaded.</p>
++ */
++public final class SiteMonitoringFailure {
++
++    private final String reason;
++    private final String message;
++    private final boolean retryable;
++    private final String tabId;
++
++    public SiteMonitoringFailure(String reason, String message, boolean retryable, String tabId) {
++        this.reason = reason == null ? "" : reason;
++        this.message = message == null ? "" : message;
++        this.retryable = retryable;
++        this.tabId = tabId == null ? "" : tabId;
++    }
++
++    /** A failure that blocks a single tab and can be recovered from with a retry. */
++    public static SiteMonitoringFailure forTab(String reason, String message, String tabId) {
++        return new SiteMonitoringFailure(reason, message, true, tabId);
++    }
++
++    /** A failure that blocks every tab because the session is not usable. */
++    public static SiteMonitoringFailure forSession(String reason, String message) {
++        return new SiteMonitoringFailure(reason, message, false, "");
++    }
++
++    public String getReason() {
++        return reason;
++    }
++
++    public String getMessage() {
++        return message;
++    }
++
++    public boolean isRetryable() {
++        return retryable;
++    }
++
++    public String getTabId() {
++        return tabId;
++    }
++
++    /** The same failure, but attached to the given tab. */
++    public SiteMonitoringFailure attachedTo(String tab) {
++        return new SiteMonitoringFailure(reason, message, retryable, tab);
++    }
++
++    public JSONObject toJson() {
++        JSONObject json = new JSONObject();
++        try {
++            json.put("reason", reason);
++            json.put("message", message);
++            json.put("retryable", retryable);
++            json.put("tab", tabId);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return json;
++    }
++
++    @Override
++    public boolean equals(Object other) {
++        if (this == other) {
++            return true;
++        }
++        if (!(other instanceof SiteMonitoringFailure)) {
++            return false;
++        }
++        SiteMonitoringFailure that = (SiteMonitoringFailure) other;
++        return retryable == that.retryable
++                && reason.equals(that.reason)
++                && message.equals(that.message)
++                && tabId.equals(that.tabId);
++    }
++
++    @Override
++    public int hashCode() {
++        int result = reason.hashCode();
++        result = 31 * result + message.hashCode();
++        result = 31 * result + (retryable ? 1 : 0);
++        result = 31 * result + tabId.hashCode();
++        return result;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringSession.java b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringSession.java
+new file mode 100644
+index 0000000..4ff3755
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringSession.java
+@@ -0,0 +1,123 @@
++package org.wordpress.benchmark.wpsm.base.site;
++
++import org.json.JSONObject;
++
++/**
++ * The WordPress.com session the site monitoring screen runs against.
++ *
++ * <p>Site monitoring is a wordpress.com only feature: the screen needs a signed in WordPress.com
++ * account (a username plus an access token) and the site the monitoring sections are requested
++ * for. The session itself is immutable, connectivity is tracked next to it because it changes
++ * while the screen is open, for example when the user walks out of range and comes back.</p>
++ */
++public final class SiteMonitoringSession {
++
++    public static final String KEY_USERNAME = "username";
++    public static final String KEY_ACCESS_TOKEN = "accessToken";
++    public static final String KEY_SITE_URL = "siteUrl";
++    public static final String KEY_NETWORK_AVAILABLE = "networkAvailable";
++
++    private final String username;
++    private final String accessToken;
++    private final String siteUrl;
++    private final boolean networkAvailable;
++
++    public SiteMonitoringSession(String username, String accessToken, String siteUrl, boolean networkAvailable) {
++        this.username = username == null ? "" : username.trim();
++        this.accessToken = accessToken == null ? "" : accessToken.trim();
++        this.siteUrl = siteUrl == null ? "" : siteUrl.trim();
++        this.networkAvailable = networkAvailable;
++    }
++
++    /** An empty session, used before the entry point has handed over its credentials. */
++    public static SiteMonitoringSession empty() {
++        return new SiteMonitoringSession("", "", "", true);
++    }
++
++    /** Reads a session out of the json payload handed over by the entry point. */
++    public static SiteMonitoringSession fromJson(JSONObject json) {
++        if (json == null) {
++            return empty();
++        }
++        return new SiteMonitoringSession(
++                json.optString(KEY_USERNAME, ""),
++                json.optString(KEY_ACCESS_TOKEN, ""),
++                json.optString(KEY_SITE_URL, ""),
++                json.optBoolean(KEY_NETWORK_AVAILABLE, true));
++    }
++
++    /** Serialises the session so that it can be handed over to the page owner. */
++    public JSONObject toJson() {
++        JSONObject json = new JSONObject();
++        try {
++            json.put(KEY_USERNAME, username);
++            json.put(KEY_ACCESS_TOKEN, accessToken);
++            json.put(KEY_SITE_URL, siteUrl);
++            json.put(KEY_NETWORK_AVAILABLE, networkAvailable);
++        } catch (Exception e) {
++            throw new IllegalStateException(e);
++        }
++        return json;
++    }
++
++    /** A copy of this session with an updated connectivity flag. */
++    public SiteMonitoringSession withNetworkAvailable(boolean available) {
++        return new SiteMonitoringSession(username, accessToken, siteUrl, available);
++    }
++
++    public String getUsername() {
++        return username;
++    }
++
++    public String getAccessToken() {
++        return accessToken;
++    }
++
++    public String getSiteUrl() {
++        return siteUrl;
++    }
++
++    public boolean isNetworkAvailable() {
++        return networkAvailable;
++    }
++
++    public boolean hasUsername() {
++        return !username.isEmpty();
++    }
++
++    public boolean hasAccessToken() {
++        return !accessToken.isEmpty();
++    }
++
++    public boolean hasSite() {
++        return !getSiteIdentifier().isEmpty();
++    }
++
++    /**
++     * The credential that is missing for this session, or {@code null} when the session is usable.
++     *
++     * <p>The returned value doubles as the reason reported to the user.</p>
++     */
++    public String getMissingCredential() {
++        if (!hasUsername()) {
++            return SiteMonitoringError.REASON_MISSING_USERNAME;
++        }
++        if (!hasAccessToken()) {
++            return SiteMonitoringError.REASON_MISSING_TOKEN;
++        }
++        if (!hasSite()) {
++            return SiteMonitoringError.REASON_MISSING_SITE;
++        }
++        return null;
++    }
++
++    /** Whether site monitoring can be shown for this session at all. */
++    public boolean isUsable() {
++        return getMissingCredential() == null;
++    }
++
++    /** Identifier of the site the monitoring sections are requested for. */
++    public String getSiteIdentifier() {
++        return SiteMonitoringUrlBuilder.siteIdentifier(siteUrl);
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringStore.java b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringStore.java
+new file mode 100644
+index 0000000..397d035
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringStore.java
+@@ -0,0 +1,399 @@
++package org.wordpress.benchmark.wpsm.base.site;
++
++import org.json.JSONArray;
++import org.json.JSONException;
++import org.json.JSONObject;
++
++import java.util.ArrayList;
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++
++/**
++ * The production state machine behind the site monitoring screen.
++ *
++ * <p>The store owns the state of the screen and turns the events it receives into the effects the
++ * hosting surface has to apply. It is deliberately free of any Android dependency so that the
++ * behaviour of the screen can be exercised without a device.</p>
++ *
++ * <p>The screen is reached from the common entry surface. Every tab owns its own web view, so a tab
++ * can load, fail and be retried independently of the other tabs. A tab that reports a result
++ * without a matching load request is stale and is ignored, while a web view failure is always
++ * surfaced for the tab it belongs to.</p>
++ */
++public final class SiteMonitoringStore {
++
++    /** The common entry surface the site monitoring screen is launched from. */
++    public static final String SCREEN_COMMON_ENTRY = "common_entry";
++
++    /** The site monitoring screen itself. */
++    public static final String SCREEN_SITE_MONITORING = "site_monitoring";
++
++    private SiteMonitoringSession session = SiteMonitoringSession.empty();
++    private String siteIdentifier = "";
++    private final Map<String, SiteMonitoringTabState> tabs = new LinkedHashMap<>();
++    private String screen = SCREEN_COMMON_ENTRY;
++    private boolean featureAvailable = false;
++    private String activeTabId = SiteMonitoringTab.defaultTab().getId();
++    private SiteMonitoringFailure lastFailure;
++    private String persistedActiveTabId = "";
++    private boolean networkAvailable = true;
++
++    /**
++     * Prepares the store for a new session.
++     *
++     * @param session the WordPress.com session the screen runs against.
++     * @param persistedActiveTabId the tab that was open the last time the screen was used, may be
++     *                              empty.
++     */
++    public void configure(SiteMonitoringSession session, String persistedActiveTabId) {
++        this.session = session == null ? SiteMonitoringSession.empty() : session;
++        this.siteIdentifier = this.session.getSiteIdentifier();
++        this.networkAvailable = this.session.isNetworkAvailable();
++        this.persistedActiveTabId = persistedActiveTabId == null ? "" : persistedActiveTabId;
++        this.screen = SCREEN_COMMON_ENTRY;
++        this.featureAvailable = this.session.isUsable();
++        this.activeTabId = SiteMonitoringTab.defaultTab().getId();
++        this.lastFailure = null;
++        createTabs();
++    }
++
++    /**
++     * Handles an event and returns the effects the hosting surface has to apply.
++     *
++     * @param event the name of the event.
++     * @param payload the payload of the event.
++     * @return the effects, in the order they have to be applied.
++     */
++    public List<JSONObject> handle(String event, JSONObject payload) {
++        List<JSONObject> effects = new ArrayList<>();
++        if (event == null) {
++            return effects;
++        }
++        JSONObject data = payload == null ? new JSONObject() : payload;
++        applyEnvironment(data);
++        switch (event) {
++            case SiteMonitoringEvent.OPEN:
++                openMonitoring(effects, null, false);
++                break;
++            case SiteMonitoringEvent.OPEN_DEEP_LINK:
++                openMonitoring(effects, deepLinkTab(data), true);
++                break;
++            case SiteMonitoringEvent.SELECT_TAB:
++                selectTab(effects, tabOf(data));
++                break;
++            case SiteMonitoringEvent.RETRY:
++                retryTab(effects, tabOf(data));
++                break;
++            case SiteMonitoringEvent.REFRESH:
++                refreshTab(effects, tabOf(data));
++                break;
++            case SiteMonitoringEvent.URL_LOADED:
++                urlLoaded(data);
++                break;
++            case SiteMonitoringEvent.WEB_VIEW_ERROR:
++                webViewError(effects, data);
++                break;
++            case SiteMonitoringEvent.CANCEL_LOAD:
++                cancelLoad(data);
++                break;
++            case SiteMonitoringEvent.CANCEL:
++                closeMonitoring(effects);
++                break;
++            case SiteMonitoringEvent.DISMISS_ERROR:
++                dismissError(effects);
++                break;
++            default:
++                // An event this screen does not know about leaves it untouched.
++                break;
++        }
++        return effects;
++    }
++
++    /** The current state of the screen. */
++    public JSONObject snapshot() {
++        JSONObject json = new JSONObject();
++        try {
++            json.put("screen", screen);
++            json.put("featureAvailable", featureAvailable);
++            json.put("activeTab", activeTabId);
++            json.put("networkAvailable", networkAvailable);
++            json.put("loading", isLoading());
++            json.put("error", lastFailure == null ? JSONObject.NULL : lastFailure.toJson());
++            json.put("site", siteIdentifier);
++            JSONArray tabArray = new JSONArray();
++            for (SiteMonitoringTabState tab : tabs.values()) {
++                tabArray.put(tab.toJson());
++            }
++            json.put("tabs", tabArray);
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return json;
++    }
++
++    /** The tab that is currently presented to the user. */
++    public SiteMonitoringTab getActiveTab() {
++        SiteMonitoringTab tab = SiteMonitoringTab.fromId(activeTabId);
++        return tab == null ? SiteMonitoringTab.defaultTab() : tab;
++    }
++
++    /** The site the monitoring sections are requested for. */
++    public String getSiteIdentifier() {
++        return siteIdentifier;
++    }
++
++    /** The session the screen runs against. */
++    public SiteMonitoringSession getSession() {
++        return session;
++    }
++
++    private void applyEnvironment(JSONObject payload) {
++        if (payload.has(SiteMonitoringSession.KEY_NETWORK_AVAILABLE)) {
++            networkAvailable = payload.optBoolean(SiteMonitoringSession.KEY_NETWORK_AVAILABLE, networkAvailable);
++        }
++    }
++
++    private void openMonitoring(List<JSONObject> effects, SiteMonitoringTab requestedTab, boolean singleTab) {
++        String missingCredential = session.getMissingCredential();
++        if (missingCredential != null) {
++            // The site cannot be monitored without a WordPress.com account. The user stays on the
++            // common entry surface and is told what is missing.
++            featureAvailable = false;
++            lastFailure = SiteMonitoringFailure.forSession(missingCredential,
++                    SiteMonitoringError.messageFor(missingCredential));
++            effects.add(SiteMonitoringEffect.showError("", missingCredential, lastFailure.getMessage(), false));
++            return;
++        }
++
++        featureAvailable = true;
++        boolean screenChanged = !SCREEN_SITE_MONITORING.equals(screen);
++        screen = SCREEN_SITE_MONITORING;
++        createTabs();
++
++        if (screenChanged) {
++            effects.add(SiteMonitoringEffect.navigate(screen));
++        }
++
++        SiteMonitoringTab target = requestedTab;
++        if (target == null) {
++            target = restoredTab();
++        }
++        if (target != null && !target.getId().equals(activeTabId)) {
++            activeTabId = target.getId();
++            effects.add(SiteMonitoringEffect.selectTab(activeTabId));
++        }
++
++        if (!networkAvailable) {
++            // The sections cannot be loaded while the device is offline. The user is offered a
++            // retry for the tab that is on screen.
++            SiteMonitoringFailure failure = new SiteMonitoringFailure(SiteMonitoringError.REASON_OFFLINE,
++                    SiteMonitoringError.messageFor(SiteMonitoringError.REASON_OFFLINE), true, activeTabId);
++            lastFailure = failure;
++            for (SiteMonitoringTabState tab : tabs.values()) {
++                tab.setState(SiteMonitoringTabState.STATE_ERROR);
++                tab.setFailure(failure.attachedTo(tab.getId()));
++            }
++            effects.add(SiteMonitoringEffect.showError(activeTabId, SiteMonitoringError.REASON_OFFLINE,
++                    failure.getMessage(), true));
++            return;
++        }
++
++        lastFailure = null;
++        if (singleTab && target != null) {
++            // A deep link opens the screen on the section it points at, the other sections are
++            // loaded when they are selected.
++            startLoad(tabs.get(target.getId()), effects, false);
++            return;
++        }
++        for (SiteMonitoringTabState tab : tabs.values()) {
++            startLoad(tab, effects, false);
++        }
++    }
++
++    private void selectTab(List<JSONObject> effects, SiteMonitoringTab requestedTab) {
++        SiteMonitoringTab target = requestedTab == null ? getActiveTab() : requestedTab;
++        SiteMonitoringTabState tab = tabs.get(target.getId());
++        if (tab == null) {
++            return;
++        }
++        if (!target.getId().equals(activeTabId)) {
++            activeTabId = target.getId();
++            effects.add(SiteMonitoringEffect.selectTab(activeTabId));
++        }
++        if (SiteMonitoringTabState.STATE_IDLE.equals(tab.getState())) {
++            // The tab was never loaded, for example because the screen was opened while offline.
++            startLoad(tab, effects, false);
++        }
++    }
++
++    private void retryTab(List<JSONObject> effects, SiteMonitoringTab requestedTab) {
++        SiteMonitoringTab target = requestedTab == null ? getActiveTab() : requestedTab;
++        SiteMonitoringTabState tab = tabs.get(target.getId());
++        if (tab == null) {
++            return;
++        }
++        if (!networkAvailable) {
++            // Still offline, the tab keeps its error and the user is asked to try again later.
++            SiteMonitoringFailure failure = new SiteMonitoringFailure(SiteMonitoringError.REASON_OFFLINE,
++                    SiteMonitoringError.messageFor(SiteMonitoringError.REASON_OFFLINE), true, target.getId());
++            lastFailure = failure;
++            tab.setState(SiteMonitoringTabState.STATE_ERROR);
++            tab.setFailure(failure);
++            effects.add(SiteMonitoringEffect.showError(target.getId(), SiteMonitoringError.REASON_OFFLINE,
++                    failure.getMessage(), true));
++            return;
++        }
++        lastFailure = null;
++        startLoad(tab, effects, true);
++    }
++
++    private void refreshTab(List<JSONObject> effects, SiteMonitoringTab requestedTab) {
++        SiteMonitoringTab target = requestedTab == null ? getActiveTab() : requestedTab;
++        SiteMonitoringTabState tab = tabs.get(target.getId());
++        if (tab == null) {
++            return;
++        }
++        if (!networkAvailable) {
++            SiteMonitoringFailure failure = new SiteMonitoringFailure(SiteMonitoringError.REASON_OFFLINE,
++                    SiteMonitoringError.messageFor(SiteMonitoringError.REASON_OFFLINE), true, target.getId());
++            lastFailure = failure;
++            tab.setState(SiteMonitoringTabState.STATE_ERROR);
++            tab.setFailure(failure);
++            effects.add(SiteMonitoringEffect.showError(target.getId(), SiteMonitoringError.REASON_OFFLINE,
++                    failure.getMessage(), true));
++            return;
++        }
++        lastFailure = null;
++        startLoad(tab, effects, true);
++    }
++
++    private void urlLoaded(JSONObject payload) {
++        SiteMonitoringTabState tab = tabs.get(tabId(payload));
++        if (tab == null || !tab.isLoading()) {
++            // The page finished loading without a matching load request, the callback is stale.
++            return;
++        }
++        tab.setState(SiteMonitoringTabState.STATE_LOADED);
++        tab.setFailure(null);
++        String url = payload.optString("url", "");
++        if (!url.isEmpty()) {
++            tab.setUrl(url);
++        }
++        if (lastFailure != null && lastFailure.getTabId().equals(tab.getId())) {
++            // The tab that failed is showing its content again.
++            lastFailure = null;
++        }
++    }
++
++    private void webViewError(List<JSONObject> effects, JSONObject payload) {
++        SiteMonitoringTabState tab = tabs.get(tabId(payload));
++        if (tab == null) {
++            return;
++        }
++        String message = payload.optString("message",
++                SiteMonitoringError.messageFor(SiteMonitoringError.REASON_LOAD_FAILED));
++        SiteMonitoringFailure failure = SiteMonitoringFailure.forTab(SiteMonitoringError.REASON_LOAD_FAILED,
++                message, tab.getId());
++        tab.setState(SiteMonitoringTabState.STATE_ERROR);
++        tab.setFailure(failure);
++        lastFailure = failure;
++        effects.add(SiteMonitoringEffect.showError(tab.getId(), failure.getReason(), failure.getMessage(), true));
++    }
++
++    private void cancelLoad(JSONObject payload) {
++        SiteMonitoringTabState tab = tabs.get(tabId(payload));
++        if (tab == null) {
++            return;
++        }
++        if (tab.isLoading()) {
++            tab.setState(SiteMonitoringTabState.STATE_IDLE);
++        }
++    }
++
++    private void closeMonitoring(List<JSONObject> effects) {
++        for (SiteMonitoringTabState tab : tabs.values()) {
++            if (tab.isLoading()) {
++                tab.setState(SiteMonitoringTabState.STATE_IDLE);
++            }
++        }
++        lastFailure = null;
++        screen = SCREEN_COMMON_ENTRY;
++        effects.add(SiteMonitoringEffect.navigate(screen));
++    }
++
++    private void dismissError(List<JSONObject> effects) {
++        if (lastFailure == null) {
++            return;
++        }
++        lastFailure = null;
++        for (SiteMonitoringTabState tab : tabs.values()) {
++            tab.setFailure(null);
++            if (tab.hasError()) {
++                tab.setState(SiteMonitoringTabState.STATE_IDLE);
++            }
++        }
++        effects.add(SiteMonitoringEffect.hideError());
++    }
++
++    private void startLoad(SiteMonitoringTabState tab, List<JSONObject> effects, boolean force) {
++        if (tab == null) {
++            return;
++        }
++        if (!force && !SiteMonitoringTabState.STATE_IDLE.equals(tab.getState())) {
++            // The tab is already loading or has content, it is not loaded twice.
++            return;
++        }
++        tab.setState(SiteMonitoringTabState.STATE_LOADING);
++        tab.setFailure(null);
++        effects.add(SiteMonitoringEffect.loadUrl(tab.getId(), tab.getUrl()));
++    }
++
++    private void createTabs() {
++        for (SiteMonitoringTab tab : SiteMonitoringTab.values()) {
++            SiteMonitoringTabState state = tabs.get(tab.getId());
++            if (state == null) {
++                state = new SiteMonitoringTabState(tab,
++                        SiteMonitoringUrlBuilder.sectionUrl(siteIdentifier, tab));
++                tabs.put(tab.getId(), state);
++            } else {
++                state.setUrl(SiteMonitoringUrlBuilder.sectionUrl(siteIdentifier, tab));
++            }
++        }
++    }
++
++    private SiteMonitoringTab restoredTab() {
++        return SiteMonitoringTab.fromId(persistedActiveTabId);
++    }
++
++    private boolean isLoading() {
++        for (SiteMonitoringTabState tab : tabs.values()) {
++            if (tab.isLoading()) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    private SiteMonitoringTab deepLinkTab(JSONObject payload) {
++        String url = payload.optString("url", "");
++        SiteMonitoringUrlBuilder.DeepLink deepLink = SiteMonitoringUrlBuilder.parseDeepLink(url);
++        if (deepLink == null) {
++            return null;
++        }
++        if (!deepLink.getSiteIdentifier().isEmpty() && !deepLink.getSiteIdentifier().equals(siteIdentifier)) {
++            // The link points at another site, follow it and monitor that site instead.
++            siteIdentifier = deepLink.getSiteIdentifier();
++            createTabs();
++        }
++        return deepLink.getTab();
++    }
++
++    private SiteMonitoringTab tabOf(JSONObject payload) {
++        return SiteMonitoringTab.fromId(tabId(payload));
++    }
++
++    private String tabId(JSONObject payload) {
++        return payload.optString("tab", "");
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringTab.java b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringTab.java
+new file mode 100644
+index 0000000..ffe6aca
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringTab.java
+@@ -0,0 +1,72 @@
++package org.wordpress.benchmark.wpsm.base.site;
++
++import java.util.Locale;
++
++/**
++ * The tabs hosted by the site monitoring screen.
++ *
++ * <p>Every tab is backed by a wordpress.com site monitoring section. A tab is addressed by a
++ * stable id, for example {@code php_logs}, and it is published under the slug used inside the
++ * wordpress.com url, for example {@code php-logs}.</p>
++ */
++public enum SiteMonitoringTab {
++    METRICS("metrics", "Site Metrics", "metrics"),
++    PHP_LOGS("php_logs", "PHP Logs", "php-logs"),
++    WEB_SERVER_LOGS("web_server_logs", "Web Server Logs", "web-server-logs");
++
++    private final String id;
++    private final String title;
++    private final String slug;
++
++    SiteMonitoringTab(String id, String title, String slug) {
++        this.id = id;
++        this.title = title;
++        this.slug = slug;
++    }
++
++    /** Stable identifier of the tab, used for persistence and for talking to the page owner. */
++    public String getId() {
++        return id;
++    }
++
++    /** Human readable title shown in the tab strip. */
++    public String getTitle() {
++        return title;
++    }
++
++    /** Slug used by the wordpress.com site monitoring pages. */
++    public String getSlug() {
++        return slug;
++    }
++
++    /**
++     * Resolves a tab from its identifier or from its wordpress.com slug.
++     *
++     * <p>Both spellings are accepted, so a deep link and a stored preference can be resolved with
++     * the same lookup.</p>
++     */
++    public static SiteMonitoringTab fromId(String rawId) {
++        if (rawId == null) {
++            return null;
++        }
++        String normalized = normalize(rawId);
++        if (normalized.isEmpty()) {
++            return null;
++        }
++        for (SiteMonitoringTab tab : values()) {
++            if (tab.id.equals(normalized) || tab.slug.equals(normalized)) {
++                return tab;
++            }
++        }
++        return null;
++    }
++
++    /** The tab shown when the screen is opened without a deep link. */
++    public static SiteMonitoringTab defaultTab() {
++        return METRICS;
++    }
++
++    private static String normalize(String rawId) {
++        return rawId.trim().toLowerCase(Locale.US).replace('-', '_');
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringTabState.java b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringTabState.java
+new file mode 100644
+index 0000000..bbd1fe1
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringTabState.java
+@@ -0,0 +1,92 @@
++package org.wordpress.benchmark.wpsm.base.site;
++
++import org.json.JSONException;
++import org.json.JSONObject;
++
++/**
++ * The state of a single site monitoring tab.
++ *
++ * <p>A tab moves from {@link #STATE_IDLE} to {@link #STATE_LOADING} when the screen asks the web
++ * view to load its url, to {@link #STATE_LOADED} when the page finished loading and to
++ * {@link #STATE_ERROR} when the page failed to load.</p>
++ */
++public final class SiteMonitoringTabState {
++
++    public static final String STATE_IDLE = "idle";
++    public static final String STATE_LOADING = "loading";
++    public static final String STATE_LOADED = "loaded";
++    public static final String STATE_ERROR = "error";
++
++    private final SiteMonitoringTab tab;
++    private String url;
++    private String state = STATE_IDLE;
++    private SiteMonitoringFailure failure;
++
++    public SiteMonitoringTabState(SiteMonitoringTab tab, String url) {
++        this.tab = tab;
++        this.url = url;
++    }
++
++    public SiteMonitoringTab getTab() {
++        return tab;
++    }
++
++    public String getId() {
++        return tab.getId();
++    }
++
++    public String getTitle() {
++        return tab.getTitle();
++    }
++
++    public String getUrl() {
++        return url;
++    }
++
++    public void setUrl(String url) {
++        this.url = url;
++    }
++
++    public String getState() {
++        return state;
++    }
++
++    public void setState(String state) {
++        this.state = state;
++    }
++
++    public SiteMonitoringFailure getFailure() {
++        return failure;
++    }
++
++    public void setFailure(SiteMonitoringFailure failure) {
++        this.failure = failure;
++    }
++
++    public boolean isLoading() {
++        return STATE_LOADING.equals(state);
++    }
++
++    public boolean isLoaded() {
++        return STATE_LOADED.equals(state);
++    }
++
++    public boolean hasError() {
++        return STATE_ERROR.equals(state);
++    }
++
++    public JSONObject toJson() {
++        JSONObject json = new JSONObject();
++        try {
++            json.put("id", getId());
++            json.put("title", getTitle());
++            json.put("url", url == null ? "" : url);
++            json.put("state", state);
++            json.put("loading", isLoading());
++            json.put("error", failure == null ? JSONObject.NULL : failure.toJson());
++        } catch (JSONException e) {
++            throw new IllegalStateException(e);
++        }
++        return json;
++    }
++}
+diff --git a/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringUrlBuilder.java b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringUrlBuilder.java
+new file mode 100644
+index 0000000..7c898fb
+--- /dev/null
++++ b/src/main/java/org/wordpress/benchmark/wpsm/base/site/SiteMonitoringUrlBuilder.java
+@@ -0,0 +1,172 @@
++package org.wordpress.benchmark.wpsm.base.site;
++
++import java.util.Locale;
++
++/**
++ * Builds the wordpress.com urls used by the site monitoring screen and parses the site monitoring
++ * deep links that can arrive from other surfaces.
++ *
++ * <p>A monitoring url always looks like
++ * {@code https://wordpress.com/site-monitoring/&lt;site&gt;/&lt;section&gt;} where the site is the
++ * identifier of the site being monitored and the section is the slug of the tab.</p>
++ */
++public final class SiteMonitoringUrlBuilder {
++
++    public static final String WEB_HOST = "wordpress.com";
++    public static final String PATH_PREFIX = "site-monitoring";
++
++    private SiteMonitoringUrlBuilder() {
++    }
++
++    /**
++     * The identifier of a site, derived from the site url handed over by the entry point.
++     *
++     * <p>For a WordPress.com site the identifier is simply the host of the url, for example
++     * {@code demo.wordpress.com}.</p>
++     */
++    public static String siteIdentifier(String siteUrl) {
++        if (siteUrl == null) {
++            return "";
++        }
++        String value = siteUrl.trim();
++        if (value.isEmpty()) {
++            return "";
++        }
++        int schemeSeparator = value.indexOf("://");
++        if (schemeSeparator >= 0) {
++            value = value.substring(schemeSeparator + 3);
++        }
++        int cut = indexOfAny(value, "/?#");
++        if (cut >= 0) {
++            value = value.substring(0, cut);
++        }
++        int userInfo = value.indexOf('@');
++        if (userInfo >= 0) {
++            value = value.substring(userInfo + 1);
++        }
++        int port = value.indexOf(':');
++        if (port >= 0) {
++            value = value.substring(0, port);
++        }
++        return value.toLowerCase(Locale.US);
++    }
++
++    /** The wordpress.com url of a single monitoring section. */
++    public static String sectionUrl(String siteIdentifier, SiteMonitoringTab tab) {
++        if (siteIdentifier == null || siteIdentifier.isEmpty() || tab == null) {
++            return "";
++        }
++        return "https://" + WEB_HOST + "/" + PATH_PREFIX + "/" + siteIdentifier + "/" + tab.getSlug();
++    }
++
++    /**
++     * Parses a site monitoring deep link.
++     *
++     * @return the site and the tab the link points at, or {@code null} when the url is not a site
++     * monitoring link.
++     */
++    public static DeepLink parseDeepLink(String url) {
++        if (url == null) {
++            return null;
++        }
++        String value = url.trim();
++        if (value.isEmpty()) {
++            return null;
++        }
++        String host = "";
++        String path = value;
++        int schemeSeparator = value.indexOf("://");
++        if (schemeSeparator >= 0) {
++            host = value.substring(0, schemeSeparator);
++            path = value.substring(schemeSeparator + 3);
++        }
++        int hostEnd = indexOfAny(path, "/?#");
++        if (hostEnd >= 0) {
++            host = host.isEmpty() ? path.substring(0, hostEnd) : host;
++            path = path.substring(hostEnd);
++        } else {
++            path = "";
++        }
++        if (!isWordPressDotComHost(host)) {
++            return null;
++        }
++        String[] segments = splitSegments(path);
++        if (segments.length < 3 || !PATH_PREFIX.equals(segments[0])) {
++            return null;
++        }
++        SiteMonitoringTab tab = SiteMonitoringTab.fromId(segments[2]);
++        if (tab == null) {
++            return null;
++        }
++        return new DeepLink(segments[1].toLowerCase(Locale.US), tab);
++    }
++
++    private static boolean isWordPressDotComHost(String host) {
++        if (host == null) {
++            return false;
++        }
++        String normalized = host.toLowerCase(Locale.US);
++        int separator = normalized.indexOf("://");
++        if (separator >= 0) {
++            normalized = normalized.substring(separator + 3);
++        }
++        int userInfo = normalized.indexOf('@');
++        if (userInfo >= 0) {
++            normalized = normalized.substring(userInfo + 1);
++        }
++        int port = normalized.indexOf(':');
++        if (port >= 0) {
++            normalized = normalized.substring(0, port);
++        }
++        return normalized.equals(WEB_HOST) || normalized.endsWith("." + WEB_HOST);
++    }
++
++    private static String[] splitSegments(String path) {
++        String withoutQuery = path;
++        int query = withoutQuery.indexOf('?');
++        if (query >= 0) {
++            withoutQuery = withoutQuery.substring(0, query);
++        }
++        int fragment = withoutQuery.indexOf('#');
++        if (fragment >= 0) {
++            withoutQuery = withoutQuery.substring(0, fragment);
++        }
++        java.util.List<String> segments = new java.util.ArrayList<>();
++        for (String segment : withoutQuery.split("/")) {
++            if (!segment.isEmpty()) {
++                segments.add(segment);
++            }
++        }
++        return segments.toArray(new String[0]);
++    }
++
++    private static int indexOfAny(String value, String characters) {
++        int result = -1;
++        for (int i = 0; i < value.length(); i++) {
++            if (characters.indexOf(value.charAt(i)) >= 0) {
++                result = i;
++                break;
++            }
++        }
++        return result;
++    }
++
++    /** A parsed site monitoring deep link. */
++    public static final class DeepLink {
++        private final String siteIdentifier;
++        private final SiteMonitoringTab tab;
++
++        DeepLink(String siteIdentifier, SiteMonitoringTab tab) {
++            this.siteIdentifier = siteIdentifier;
++            this.tab = tab;
++        }
++
++        public String getSiteIdentifier() {
++            return siteIdentifier;
++        }
++
++        public SiteMonitoringTab getTab() {
++            return tab;
++        }
++    }
++}

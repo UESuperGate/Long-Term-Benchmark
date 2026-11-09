@@ -1,0 +1,656 @@
+{
+  "schemaVersion": 1,
+  "taskId": "09_paged_media_viewer",
+  "canonicalContract": "../canonical/transitions.json",
+  "platform": "arkts",
+  "observationMode": "runtime_state_transition",
+  "bindingVariant": "api23_entryability_arkui_page_owner_v1",
+  "runtime": "OpenHarmony API23 EntryAbility and mounted ArkUI Index MediaViewerPageOwner",
+  "commonEntry": "EntryAbility onCreate(caseKey) -> mounted Index MediaViewerPageOwner -> dispatch(event)",
+  "caseCount": 10,
+  "cases": [
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_001_anchor_first_page",
+      "key": "anchor_first_page",
+      "functionalArea": "initial_anchor",
+      "given": {
+        "startingAttachmentId": 20,
+        "initialItem": {
+          "id": 20,
+          "mediaReady": false
+        },
+        "page": [
+          {
+            "id": 10
+          },
+          {
+            "id": 20
+          },
+          {
+            "id": 30
+          }
+        ]
+      },
+      "event": {
+        "name": "applyPagedData"
+      },
+      "expected": {
+        "items": [
+          10,
+          20,
+          30
+        ],
+        "position": 1,
+        "currentAttachmentId": 20,
+        "scrollRequest": {
+          "position": 1,
+          "animated": false
+        },
+        "effects": [
+          {
+            "name": "findDisplayIndex",
+            "attachmentId": 20,
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "the opened attachment remains current when the paged snapshot arrives",
+        "the first anchor request is not animated",
+        "the paged snapshot replaces the initial one-item placeholder exactly once"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyPagedData"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#first paged emission anchors the pager on the starting attachment"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "58e4a1b920df3affa4ba4ab7d90c710b67c9552321f622be96c313ac2e24d0bc",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_002_defer_first_page_while_scrolling",
+      "key": "defer_first_page_while_scrolling",
+      "functionalArea": "pager_coordination",
+      "given": {
+        "startingAttachmentId": 20,
+        "initialItem": {
+          "id": 20
+        },
+        "pagerScrollInProgress": true,
+        "page": [
+          {
+            "id": 10
+          },
+          {
+            "id": 20
+          },
+          {
+            "id": 30
+          }
+        ]
+      },
+      "event": {
+        "name": "applyPagedDataThenPagerIdle"
+      },
+      "expected": {
+        "checkpoint": {
+          "items": [
+            20
+          ],
+          "pendingPage": [
+            10,
+            20,
+            30
+          ]
+        },
+        "after": {
+          "items": [
+            10,
+            20,
+            30
+          ],
+          "position": 1,
+          "pendingPage": []
+        },
+        "effects": [
+          {
+            "name": "applyPendingPagedData",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "the first page cannot replace visible content during an active pager gesture",
+        "the pending page is applied once when the pager becomes idle",
+        "the starting attachment remains selected across the deferred application"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyPagedData",
+          "MediaViewerViewModel#applyPagerScrollStateChanged"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#the first paged emission waits for the pager to go idle"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "b7c111a037c9a3ca94ca4ed8c639c5a3f023d71625994c9f139f0484fa46023c",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_003_ignore_preload_scrolls",
+      "key": "ignore_preload_scrolls",
+      "functionalArea": "preload_isolation",
+      "given": {
+        "startingAttachmentId": 20,
+        "initialItem": {
+          "id": 20
+        },
+        "pagedDataApplied": false
+      },
+      "event": {
+        "name": "pageScrolledAndSettled",
+        "positions": [
+          0,
+          1
+        ]
+      },
+      "expected": {
+        "position": 0,
+        "currentAttachmentId": 20,
+        "pagingControllerRequests": 0,
+        "effects": []
+      },
+      "invariants": [
+        "pager callbacks before the first real page do not address a paging controller",
+        "the initial attachment remains visible",
+        "no scroll request is synthesized from preload callbacks"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyPageScrolled",
+          "MediaViewerViewModel#applyPageSettled"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#page scrolls before the first paged emission do not drive the paging controller"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "cc5593eb9d7060d72c948af4f13842074bb38cc309c791ac93060677acd3f64d",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_004_rail_tap_scroll_request",
+      "key": "rail_tap_scroll_request",
+      "functionalArea": "rail_navigation",
+      "given": {
+        "startingAttachmentId": 10,
+        "page": [
+          {
+            "id": 10
+          },
+          {
+            "id": 20
+          },
+          {
+            "id": 30
+          }
+        ],
+        "position": 0
+      },
+      "event": {
+        "name": "railItemClicked",
+        "attachmentId": 30
+      },
+      "expected": {
+        "position": 2,
+        "currentAttachmentId": 30,
+        "scrollRequest": {
+          "position": 2,
+          "animated": true
+        },
+        "effects": [
+          {
+            "name": "railSelectionChanged",
+            "attachmentId": 30,
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "rail selection updates before pager animation completes",
+        "exactly one animated scroll request targets the selected attachment",
+        "the paged item order is unchanged"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyRailItemClicked"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#rail taps mint an animated scroll request",
+          "MediaViewerViewModelTest#rail taps move the position immediately"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "9e22e6f454d881ba303cb9d21392bc36a87210b40a8325a5ab35a6f26a7d7f20",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_005_settle_completes_scroll_request",
+      "key": "settle_completes_scroll_request",
+      "functionalArea": "scroll_request_lifecycle",
+      "given": {
+        "startingAttachmentId": 10,
+        "page": [
+          {
+            "id": 10
+          },
+          {
+            "id": 20
+          },
+          {
+            "id": 30
+          }
+        ],
+        "position": 2,
+        "scrollRequest": {
+          "id": 7,
+          "position": 2,
+          "animated": true,
+          "started": true
+        }
+      },
+      "event": {
+        "name": "pageSettled",
+        "position": 2
+      },
+      "expected": {
+        "position": 2,
+        "currentAttachmentId": 30,
+        "scrollRequest": null,
+        "pagingControllerPosition": 2,
+        "effects": [
+          {
+            "name": "pagingControllerOnSettled",
+            "position": 2,
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "settling on the requested page consumes the request",
+        "the selected media remains the request target",
+        "completion is delivered to the paging controller once"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyPageSettled"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#settling on a page clears its scroll request"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "19d223bf0ae0707b0813622629b2e8b875492501588f7cc39d1cc7c097ece0a9",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_006_refresh_when_current_survives",
+      "key": "refresh_when_current_survives",
+      "functionalArea": "invalidation_recovery",
+      "given": {
+        "startingAttachmentId": 10,
+        "page": [
+          {
+            "id": 10
+          },
+          {
+            "id": 20
+          }
+        ],
+        "position": 1,
+        "repository": {
+          "currentExists": true,
+          "currentStillViewable": true
+        }
+      },
+      "event": {
+        "name": "dataInvalidated"
+      },
+      "expected": {
+        "finished": false,
+        "currentAttachmentId": 20,
+        "dataSourceGeneration": 2,
+        "effects": [
+          {
+            "name": "attachmentExists",
+            "attachmentId": 20,
+            "count": 1
+          },
+          {
+            "name": "rebuildPagedData",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "a surviving current attachment does not close the viewer",
+        "invalidation replaces the paging source rather than mutating its old window",
+        "the current attachment remains the refresh anchor"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyDataInvalidated",
+          "MediaViewerViewModel#loadGallery"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#invalidation refreshes the gallery when the current item survives"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "71637dab5095cff4d1a050d603b194368b1e80e64ffbd23d65bc970e37d3934c",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_007_finish_when_current_deleted",
+      "key": "finish_when_current_deleted",
+      "functionalArea": "attachment_deletion",
+      "given": {
+        "startingAttachmentId": 10,
+        "page": [
+          {
+            "id": 10
+          },
+          {
+            "id": 20
+          }
+        ],
+        "position": 1,
+        "repository": {
+          "currentExists": false,
+          "currentStillViewable": false
+        }
+      },
+      "event": {
+        "name": "dataInvalidated"
+      },
+      "expected": {
+        "finished": true,
+        "action": {
+          "name": "finish"
+        },
+        "dataSourceGeneration": 1,
+        "effects": [
+          {
+            "name": "attachmentExists",
+            "attachmentId": 20,
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "the runtime existence check precedes finishing",
+        "a deleted current attachment does not trigger a replacement paging source",
+        "no stale item is promoted after deletion"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyDataInvalidated"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#the viewer closes when the current item is deleted"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "54418152261f3bed94b5e585d76d48e941124d5b882a106fe61f2d4d18e989a7",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_008_stay_open_when_out_of_gallery",
+      "key": "stay_open_when_out_of_gallery",
+      "functionalArea": "viewability_recovery",
+      "given": {
+        "startingAttachmentId": 20,
+        "page": [
+          {
+            "id": 10
+          },
+          {
+            "id": 20
+          }
+        ],
+        "position": 1,
+        "repository": {
+          "currentExists": true,
+          "currentStillViewable": false
+        }
+      },
+      "event": {
+        "name": "dataInvalidated"
+      },
+      "expected": {
+        "finished": false,
+        "currentAttachmentId": 20,
+        "dataSourceGeneration": 2,
+        "effects": [
+          {
+            "name": "attachmentExists",
+            "attachmentId": 20,
+            "count": 1
+          },
+          {
+            "name": "rebuildPagedData",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "gallery membership is not mistaken for physical attachment existence",
+        "the viewer stays on the loadable opened media",
+        "refresh still creates a new data source for later recovery"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyDataInvalidated"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#the viewer stays open when the current item drops out of the gallery but still exists"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "f0a712baa8851050e5fccdcfcbb79bdf980a9cf7660f543b5dbaaca580f5019a",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_009_media_ready_is_monotonic",
+      "key": "media_ready_is_monotonic",
+      "functionalArea": "media_lifecycle",
+      "given": {
+        "startingAttachmentId": 20,
+        "initialItem": {
+          "id": 20
+        },
+        "mediaReady": false,
+        "laterPage": [
+          {
+            "id": 10
+          },
+          {
+            "id": 20
+          }
+        ]
+      },
+      "event": {
+        "name": "mediaReadyThenApplyPagedData"
+      },
+      "expected": {
+        "mediaReady": true,
+        "items": [
+          10,
+          20
+        ],
+        "currentAttachmentId": 20,
+        "effects": [
+          {
+            "name": "applyPagedData",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "a later page emission cannot downgrade a rendered media item to loading",
+        "the current attachment remains anchored",
+        "the new page remains usable for adjacent navigation"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyMediaReady",
+          "MediaViewerViewModel#applyPagedData"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#MEDIA_READY is never downgraded by later paged emissions"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "ce9b2ac7f4e055112e18f7fbd1bf0b3577975deb92ce99af344b272f2d85a2c3",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mv_010_drag_dismiss_away",
+      "key": "drag_dismiss_away",
+      "functionalArea": "drag_dismiss",
+      "given": {
+        "startingAttachmentId": 10,
+        "page": [
+          {
+            "id": 10
+          },
+          {
+            "id": 20
+          }
+        ],
+        "position": 1,
+        "hasSharedElementTransition": true
+      },
+      "event": {
+        "name": "dragDismissed",
+        "toSharedElement": false
+      },
+      "expected": {
+        "finished": true,
+        "action": {
+          "name": "finish_after_drag_dismiss"
+        },
+        "isReturningToSharedElement": false,
+        "effects": [
+          {
+            "name": "completeDragDismiss",
+            "toSharedElement": false,
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "a drag away from the starting attachment does not request the shared-element exit",
+        "the viewer finishes only after the drag completion event",
+        "the current page and gallery order are not rewritten during dismissal"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "MediaViewerViewModel#applyDragDismissed",
+          "DragToDismissState#release"
+        ],
+        "androidTests": [
+          "MediaViewerViewModelTest#dragging to dismiss away from the shared element finishes after the drag"
+        ]
+      },
+      "taskId": "09_paged_media_viewer",
+      "traceDigest": "d342a449c6b430caed87539228b7a6d79db5f21e76b7ecec55d24d8cb868d805",
+      "fixture": "evaluator supplies canonical given to mounted ArkUI page owner",
+      "eventEntrypoint": "Index page owner dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "ArkData/owner persistence where applicable",
+        "production method invocation trace"
+      ]
+    }
+  ]
+}

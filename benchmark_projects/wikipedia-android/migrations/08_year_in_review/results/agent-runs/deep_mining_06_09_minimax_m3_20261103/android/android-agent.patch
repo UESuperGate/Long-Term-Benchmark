@@ -1,0 +1,1225 @@
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 004440f..7ddc048 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -1,4 +1,10 @@
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android">
++    <queries>
++        <intent>
++            <action android:name="android.intent.action.SEND" />
++            <data android:mimeType="text/plain" />
++        </intent>
++    </queries>
+     <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="Wikipedia Evergreen Base">
+         <activity android:name="org.wikipedia.yearreview.BenchmarkActivity" android:exported="true">
+             <intent-filter>
+diff --git a/app/src/main/kotlin/org/wikipedia/yearreview/BenchmarkActivity.kt b/app/src/main/kotlin/org/wikipedia/yearreview/BenchmarkActivity.kt
+index a417d86..bea9102 100644
+--- a/app/src/main/kotlin/org/wikipedia/yearreview/BenchmarkActivity.kt
++++ b/app/src/main/kotlin/org/wikipedia/yearreview/BenchmarkActivity.kt
+@@ -2,27 +2,285 @@ package org.wikipedia.yearreview
+ 
+ import android.app.Activity
+ import android.os.Bundle
++import android.os.Looper
++import android.view.View
+ import android.widget.Button
+ import android.widget.LinearLayout
++import android.widget.ProgressBar
+ import android.widget.TextView
+ import org.json.JSONObject
+ 
++/**
++ * Entry page of the Year in Review experience.
++ *
++ * The activity renders the state the page owner publishes and forwards every interaction with
++ * the experience back to that owner, so that all behaviour of the experience lives in one place.
++ */
+ class BenchmarkActivity : Activity() {
++
+     lateinit var pageOwner: YearReviewPageOwner
+         private set
++
++    private lateinit var root: LinearLayout
++    private lateinit var banner: TextView
++    private lateinit var content: LinearLayout
++    private lateinit var shareSheetContainer: LinearLayout
+     private lateinit var status: TextView
++
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         pageOwner = YearReviewPageOwner(this)
+-        pageOwner.mount(JSONObject(intent.getStringExtra("runtimeGiven") ?: "{}"))
+-        status = TextView(this).apply { textSize = 20f }
+-        val layout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(32, 32, 32, 32)
+-            addView(TextView(this@BenchmarkActivity).apply { text = "Wikipedia — Year in Review 2026 experience"; textSize = 28f })
+-            addView(status)
+-            addView(Button(this@BenchmarkActivity).apply { text = "Primary action"; setOnClickListener { dispatch(JSONObject().put("name", "primaryAction")) } })
++        pageOwner.mount(JSONObject(intent.getStringExtra(EXTRA_RUNTIME_GIVEN) ?: "{}"))
++        buildUserInterface()
++        render()
++    }
++
++    override fun onDestroy() {
++        pageOwner.release()
++        super.onDestroy()
++    }
++
++    /** Forwards an interaction with the experience to the owner and renders the result. */
++    fun dispatch(event: JSONObject) {
++        pageOwner.dispatch(event)
++        render()
++    }
++
++    private fun buildUserInterface() {
++        root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(32, 32, 32, 32)
++        }
++        root.addView(TextView(this).apply {
++            text = "Wikipedia — Year in Review 2026 experience"
++            textSize = 28f
++        })
++        banner = TextView(this).apply { textSize = 16f }
++        root.addView(banner)
++        content = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(0, 24, 0, 0)
++        }
++        root.addView(content)
++        shareSheetContainer = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            visibility = View.GONE
++            setPadding(0, 24, 0, 0)
++        }
++        root.addView(shareSheetContainer)
++        status = TextView(this).apply { textSize = 12f }
++        root.addView(status)
++        root.addView(primaryActionButton())
++        setContentView(root)
++    }
++
++    private fun render() {
++        if (Looper.myLooper() != Looper.getMainLooper()) {
++            // The published state is updated by the owner on the calling thread, only the
++            // rendering of it has to happen on the thread that owns the views.
++            runOnUiThread { render() }
++            return
++        }
++        val published = pageOwner.snapshot()
++        val state = published.optJSONObject(YearReviewPageOwner.KEY_STATE) ?: JSONObject()
++        banner.text = availabilityLabel(published, state)
++        content.removeAllViews()
++        when (state.optString(YearReviewPageOwner.KEY_SURFACE)) {
++            YearReviewPageOwner.SURFACE_YEAR_IN_REVIEW -> renderYearInReview(state)
++            YearReviewPageOwner.SURFACE_SETTINGS -> renderSettings(state)
++            else -> renderActivity(state)
++        }
++        renderShareSheet(state)
++        status.text = state.toString()
++    }
++
++    private fun renderActivity(state: JSONObject) {
++        content.addView(TextView(this).apply {
++            text = "Year in Review 2026"
++            textSize = 20f
++        })
++        content.addView(
++            actionButton("Check availability", YearReviewPageOwner.EVENT_CHECK_AVAILABILITY) {
++                JSONObject().put("name", YearReviewPageOwner.EVENT_CHECK_AVAILABILITY)
++            }
++        )
++        content.addView(
++            actionButton("Open year in review", YearReviewPageOwner.EVENT_LOAD_YEAR_IN_REVIEW) {
++                JSONObject().put("name", YearReviewPageOwner.EVENT_LOAD_YEAR_IN_REVIEW)
++            }
++        )
++        if (state.optBoolean(YearReviewPageOwner.KEY_FEATURE_AVAILABLE, false)) {
++            content.addView(TextView(this).apply {
++                text = "Your year in review is ready."
++                textSize = 16f
++            })
++        }
++    }
++
++    private fun renderYearInReview(state: JSONObject) {
++        if (state.optBoolean(YearReviewPageOwner.KEY_LOADING, false)) {
++            content.addView(TextView(this).apply {
++                text = "Loading your year in review…"
++                textSize = 18f
++            })
++        }
++        val error = state.optString(YearReviewPageOwner.KEY_ERROR)
++        if (error.isNotEmpty()) {
++            content.addView(TextView(this).apply {
++                text = errorLabel(error)
++                textSize = 18f
++            })
++        }
++        if (state.optBoolean(YearReviewPageOwner.KEY_RETRY_VISIBLE, false)) {
++            content.addView(
++                actionButton("Retry", YearReviewPageOwner.EVENT_RETRY_YEAR_IN_REVIEW) {
++                    JSONObject().put("name", YearReviewPageOwner.EVENT_RETRY_YEAR_IN_REVIEW)
++                }
++            )
+         }
+-        setContentView(layout); render()
++        val slide = pageOwner.currentSlide()
++        content.addView(TextView(this).apply {
++            text = slide?.title ?: "Year in review"
++            textSize = 22f
++        })
++        if (slide != null) {
++            content.addView(TextView(this).apply {
++                text = slide.description
++                textSize = 14f
++            })
++        }
++        content.addView(TextView(this).apply {
++            text = pageLabel(state)
++            textSize = 14f
++        })
++        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
++        progress.max = 100
++        progress.progress = (state.optDouble(YearReviewPageOwner.KEY_PROGRESS, 0.0) * 100).toInt()
++        content.addView(progress)
++        content.addView(
++            actionButton("Previous", YearReviewPageOwner.EVENT_PREVIOUS_PAGE) {
++                JSONObject().put("name", YearReviewPageOwner.EVENT_PREVIOUS_PAGE)
++            }
++        )
++        content.addView(
++            actionButton("Next", YearReviewPageOwner.EVENT_ADVANCE_PAGE) {
++                JSONObject().put("name", YearReviewPageOwner.EVENT_ADVANCE_PAGE)
++            }
++        )
++        content.addView(
++            actionButton("Share", YearReviewPageOwner.EVENT_SHARE_CURRENT_SLIDE) {
++                JSONObject()
++                    .put("name", YearReviewPageOwner.EVENT_SHARE_CURRENT_SLIDE)
++                    .put(
++                        "slideId",
++                        pageOwner.currentSlideId()
++                            ?: state.optString(YearReviewPageOwner.KEY_SLIDE_ID)
++                    )
++            }
++        )
++    }
++
++    private fun renderSettings(state: JSONObject) {
++        content.addView(TextView(this).apply {
++            text = "Settings"
++            textSize = 20f
++        })
++        content.addView(TextView(this).apply {
++            text = "Clearing the reading history removes the statistics that are cached for the " +
++                "year in review. Your editing statistics are kept."
++            textSize = 14f
++        })
++        content.addView(
++            actionButton("Clear reading history", YearReviewPageOwner.EVENT_CLEAR_READING_HISTORY) {
++                JSONObject().put("name", YearReviewPageOwner.EVENT_CLEAR_READING_HISTORY)
++            }
++        )
++        if (state.optBoolean(YearReviewPageOwner.KEY_CACHE_INVALIDATED, false)) {
++            content.addView(TextView(this).apply {
++                text = "Your reading history was cleared."
++                textSize = 16f
++            })
++        }
++    }
++
++    private fun renderShareSheet(state: JSONObject) {
++        shareSheetContainer.removeAllViews()
++        if (!state.optBoolean(YearReviewPageOwner.KEY_SHARE_SHEET_VISIBLE, false)) {
++            shareSheetContainer.visibility = View.GONE
++            return
++        }
++        shareSheetContainer.visibility = View.VISIBLE
++        shareSheetContainer.addView(TextView(this).apply {
++            text = state.optString(YearReviewPageOwner.KEY_SHARE_TITLE)
++            textSize = 18f
++        })
++        shareSheetContainer.addView(TextView(this).apply {
++            text = state.optString(YearReviewPageOwner.KEY_SHARE_MESSAGE)
++            textSize = 14f
++        })
++        if (pageOwner.canShare()) {
++            shareSheetContainer.addView(
++                Button(this).apply {
++                    text = "Share via…"
++                    contentDescription = YearReviewPageOwner.EVENT_SHARE_CURRENT_SLIDE
++                    setOnClickListener {
++                        pageOwner.shareChooserIntent()?.let { startActivity(it) }
++                    }
++                }
++            )
++        }
++        shareSheetContainer.addView(
++            actionButton("Close", YearReviewPageOwner.EVENT_DISMISS_SHARE_SHEET) {
++                JSONObject().put("name", YearReviewPageOwner.EVENT_DISMISS_SHARE_SHEET)
++            }
++        )
++    }
++
++    private fun primaryActionButton(): Button = Button(this).apply {
++        text = "Primary action"
++        contentDescription = YearReviewPageOwner.EVENT_PRIMARY_ACTION
++        setOnClickListener {
++            dispatch(JSONObject().put("name", YearReviewPageOwner.EVENT_PRIMARY_ACTION))
++        }
++    }
++
++    private fun actionButton(
++        label: String,
++        description: String,
++        event: () -> JSONObject
++    ): Button = Button(this).apply {
++        text = label
++        contentDescription = description
++        setOnClickListener { dispatch(event()) }
++    }
++
++    private fun availabilityLabel(published: JSONObject, state: JSONObject): String {
++        val available = published.optBoolean(YearReviewPageOwner.KEY_FEATURE_AVAILABLE, false)
++        if (available) {
++            return "The year in review is available."
++        }
++        return "The year in review is not available: " +
++            state.optString(YearReviewPageOwner.KEY_AVAILABILITY_REASON, "unavailable")
++    }
++
++    private fun errorLabel(error: String): String = when (error) {
++        YearInReviewRepository.ERROR_SNAPSHOT_UNAVAILABLE ->
++            "Your year in review is not available right now. Please try again."
++        else -> "Your year in review could not be loaded."
++    }
++
++    private fun pageLabel(state: JSONObject): String {
++        val pageIndex = state.optInt(YearReviewPageOwner.KEY_PAGE_INDEX, 0)
++        val pageCount = state.optInt(YearReviewPageOwner.KEY_PAGE_COUNT, 0)
++        return if (pageCount > 0) {
++            "Page ${pageIndex + 1} of $pageCount"
++        } else {
++            "Page ${pageIndex + 1}"
++        }
++    }
++
++    companion object {
++        /** Intent extra the session of the experience is delivered with. */
++        const val EXTRA_RUNTIME_GIVEN = "runtimeGiven"
+     }
+-    fun dispatch(event: JSONObject) { pageOwner.dispatch(event); render() }
+-    private fun render() { status.text = pageOwner.snapshot().getJSONObject("state").toString() }
+ }
+diff --git a/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewAvailability.kt b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewAvailability.kt
+new file mode 100644
+index 0000000..80bd065
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewAvailability.kt
+@@ -0,0 +1,70 @@
++package org.wikipedia.yearreview
++
++/** The reason why the Year in Review experience is, or is not, offered to the reader. */
++enum class YearInReviewAvailabilityReason(val id: String) {
++    AVAILABLE("available"),
++    DEVELOPER_OVERRIDE("developer_override"),
++    OPEN_GL_ES_3_UNSUPPORTED("open_gl_es_3_unsupported"),
++    FEATURE_CONFIG_MISSING("feature_config_missing"),
++    COUNTRY_HIDDEN("country_hidden"),
++    APP_VERSION_TOO_LOW("app_version_too_low"),
++    OUTSIDE_ACTIVE_WINDOW("outside_active_window")
++}
++
++/** The outcome of the availability evaluation of the experience. */
++data class YearInReviewAvailability(
++    val available: Boolean,
++    val reason: YearInReviewAvailabilityReason
++)
++
++/**
++ * Evaluates whether the Year in Review experience may be offered to the reader.
++ *
++ * The experience is rendered with OpenGL ES 3.0 transitions, so devices without that support can
++ * never render it. This hardware requirement is therefore evaluated before the developer
++ * override that is used to preview the experience in markets where it is not released. The
++ * override only lifts the market, version and campaign window gates; an experience whose
++ * configuration could not be retrieved stays hidden.
++ */
++class YearInReviewAvailabilityChecker(private val config: YearInReviewRuntimeConfig) {
++
++    fun evaluate(): YearInReviewAvailability {
++        if (!config.supportsOpenGlEs3) {
++            return YearInReviewAvailability(
++                false,
++                YearInReviewAvailabilityReason.OPEN_GL_ES_3_UNSUPPORTED
++            )
++        }
++        if (!config.featureConfigPresent) {
++            return YearInReviewAvailability(
++                false,
++                YearInReviewAvailabilityReason.FEATURE_CONFIG_MISSING
++            )
++        }
++        if (config.developerOverrideEnabled) {
++            return YearInReviewAvailability(
++                true,
++                YearInReviewAvailabilityReason.DEVELOPER_OVERRIDE
++            )
++        }
++        if (config.countryCode.isNotEmpty() && config.hiddenCountries.contains(config.countryCode)) {
++            return YearInReviewAvailability(
++                false,
++                YearInReviewAvailabilityReason.COUNTRY_HIDDEN
++            )
++        }
++        if (config.appVersionCode < config.minimumAppVersionCode) {
++            return YearInReviewAvailability(
++                false,
++                YearInReviewAvailabilityReason.APP_VERSION_TOO_LOW
++            )
++        }
++        if (!config.isWithinActiveWindow()) {
++            return YearInReviewAvailability(
++                false,
++                YearInReviewAvailabilityReason.OUTSIDE_ACTIVE_WINDOW
++            )
++        }
++        return YearInReviewAvailability(true, YearInReviewAvailabilityReason.AVAILABLE)
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewRepository.kt b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewRepository.kt
+new file mode 100644
+index 0000000..1d4aa82
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewRepository.kt
+@@ -0,0 +1,142 @@
++package org.wikipedia.yearreview
++
++/** A single page of the Year in Review experience. */
++data class YearInReviewSlide(val id: String, val title: String, val description: String)
++
++/** The variants of the experience that are offered to readers. */
++enum class YearInReviewFlow(val id: String) {
++    /** The experience is rendered from the insights of the signed in reader. */
++    PERSONALIZED("personalized"),
++
++    /** The experience is rendered from the highlights the whole community contributed. */
++    COLLECTIVE("collective")
++}
++
++/** The statistics the experience is rendered from. */
++data class YearInReviewSnapshot(
++    val year: Int,
++    val flow: YearInReviewFlow,
++    val personalizedInsightCount: Int,
++    val donationEligible: Boolean,
++    val slides: List<YearInReviewSlide>
++)
++
++/** Raised when the statistics of the experience cannot be retrieved. */
++class YearInReviewRepositoryException(message: String) : Exception(message)
++
++/**
++ * Retrieves the statistics the Year in Review experience is rendered from.
++ *
++ * The repository selects the variant of the experience that fits the reader: signed in readers
++ * get the personalized flow that is built from their own insights, anonymous readers get the
++ * collective flow that only shows what the community contributed. Personal insights are never
++ * part of the collective flow.
++ */
++class YearInReviewRepository(private val config: YearInReviewRuntimeConfig) {
++
++    /**
++     * Loads the statistics of the experience.
++     *
++     * @throws YearInReviewRepositoryException when the statistics cannot be retrieved.
++     */
++    fun loadSnapshot(): YearInReviewSnapshot {
++        if (config.snapshotServiceOutcome == YearInReviewRuntimeConfig.OUTCOME_FAILURE) {
++            throw YearInReviewRepositoryException(ERROR_SNAPSHOT_UNAVAILABLE)
++        }
++        val flow = if (config.accountLoggedIn) {
++            YearInReviewFlow.PERSONALIZED
++        } else {
++            YearInReviewFlow.COLLECTIVE
++        }
++        return YearInReviewSnapshot(
++            year = config.year,
++            flow = flow,
++            personalizedInsightCount = if (flow == YearInReviewFlow.PERSONALIZED) {
++                config.personalizedInsightCount
++            } else {
++                0
++            },
++            donationEligible = config.donationEligible,
++            slides = slidesFor(flow)
++        )
++    }
++
++    companion object {
++        /** Failure code of a snapshot that could not be retrieved. */
++        const val ERROR_SNAPSHOT_UNAVAILABLE = "snapshot_unavailable"
++
++        /** The pages the given variant of the experience is built from. */
++        fun slidesFor(flow: YearInReviewFlow): List<YearInReviewSlide> = when (flow) {
++            YearInReviewFlow.PERSONALIZED -> PERSONALIZED_SLIDES
++            YearInReviewFlow.COLLECTIVE -> COLLECTIVE_SLIDES
++        }
++
++        /**
++         * The page with the given identifier. Pages that exist in both variants of the experience
++         * are resolved through the variant the reader is currently seeing.
++         */
++        fun slideById(slideId: String, flow: YearInReviewFlow? = null): YearInReviewSlide? {
++            if (slideId.isEmpty()) {
++                return null
++            }
++            val preferred = when (flow) {
++                YearInReviewFlow.PERSONALIZED -> PERSONALIZED_SLIDES
++                YearInReviewFlow.COLLECTIVE -> COLLECTIVE_SLIDES
++                null -> emptyList()
++            }
++            return preferred.firstOrNull { it.id == slideId }
++                ?: slideCatalog().firstOrNull { it.id == slideId }
++        }
++
++        private val SLIDE_INTRO = YearInReviewSlide(
++            "intro",
++            "Wikipedia in review",
++            "A look back at the year on Wikipedia."
++        )
++        private val SLIDE_TOP_ARTICLES = YearInReviewSlide(
++            "top_articles",
++            "Most read articles",
++            "The articles that were read the most."
++        )
++        private val SLIDE_TOP_TOPICS = YearInReviewSlide(
++            "top_topics",
++            "Top topics",
++            "The topics that were explored the most."
++        )
++        private val SLIDE_TOP_LANGUAGES = YearInReviewSlide(
++            "top_languages",
++            "Languages you discovered",
++            "The languages you came across while reading."
++        )
++        private val SLIDE_YOUR_YEAR = YearInReviewSlide(
++            "summary",
++            "Your year in review",
++            "Everything you explored, collected in one place."
++        )
++        private val SLIDE_COMMUNITY_YEAR = YearInReviewSlide(
++            "summary",
++            "Wikipedia in review",
++            "Everything the community achieved this year."
++        )
++
++        /** Pages of the personalized flow, rendered from the insights of the reader. */
++        val PERSONALIZED_SLIDES = listOf(
++            SLIDE_INTRO,
++            SLIDE_TOP_ARTICLES,
++            SLIDE_TOP_TOPICS,
++            SLIDE_TOP_LANGUAGES,
++            SLIDE_YOUR_YEAR
++        )
++
++        /** Pages of the collective flow, rendered from the highlights of the community. */
++        val COLLECTIVE_SLIDES = listOf(
++            SLIDE_INTRO,
++            SLIDE_TOP_ARTICLES,
++            SLIDE_TOP_TOPICS,
++            SLIDE_COMMUNITY_YEAR
++        )
++
++        /** Every page the experience knows about, independent of the flow it belongs to. */
++        fun slideCatalog(): List<YearInReviewSlide> = COLLECTIVE_SLIDES + PERSONALIZED_SLIDES
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewRuntimeConfig.kt b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewRuntimeConfig.kt
+new file mode 100644
+index 0000000..9c7721f
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewRuntimeConfig.kt
+@@ -0,0 +1,135 @@
++package org.wikipedia.yearreview
++
++import org.json.JSONArray
++import org.json.JSONObject
++import java.time.Instant
++import java.time.format.DateTimeParseException
++
++/**
++ * Runtime configuration and platform capabilities of the Year in Review experience.
++ *
++ * In the shipped application the values are resolved from the remote feature configuration, the
++ * account manager, the build flavour and the device capabilities before the experience is opened.
++ * The page owner receives the resolved configuration as a dependency so that the feature logic
++ * never reaches for global state and stays usable against alternative environments.
++ */
++class YearInReviewRuntimeConfig(source: JSONObject) {
++
++    private val values: JSONObject = JSONObject(source.toString())
++
++    /** OpenGL ES 3.0 is required to render the animated transitions of the experience. */
++    val supportsOpenGlEs3: Boolean = values.optBoolean(KEY_OPEN_GL_ES, true)
++
++    /** Internal switch that bypasses the market, version and campaign window gates. */
++    val developerOverrideEnabled: Boolean = values.optBoolean(KEY_DEVELOPER_OVERRIDE, false)
++
++    /** Whether the remote configuration of the experience could be retrieved. */
++    val featureConfigPresent: Boolean = values.optBoolean(KEY_CONFIG_PRESENT, true)
++
++    /** ISO 3166-1 alpha-2 country of the reader, empty when it cannot be determined. */
++    val countryCode: String = values.optString(KEY_COUNTRY).trim().uppercase()
++
++    /** Markets in which the experience must not be offered. */
++    val hiddenCountries: Set<String> = readHiddenCountries()
++
++    /** Version code of the running application. */
++    val appVersionCode: Int = values.optInt(KEY_APP_VERSION, 0)
++
++    /** Lowest version code that is allowed to render the experience. */
++    val minimumAppVersionCode: Int = values.optInt(KEY_MINIMUM_APP_VERSION, 0)
++
++    /** Wall clock time the availability of the experience is evaluated against. */
++    val currentTimeMillis: Long = parseTimestamp(values.optString(KEY_NOW))
++
++    /** Beginning of the campaign window the experience is published in. */
++    val activeWindowStartMillis: Long = parseTimestamp(values.optString(KEY_ACTIVE_START))
++
++    /** End of the campaign window the experience is published in. */
++    val activeWindowEndMillis: Long = parseTimestamp(values.optString(KEY_ACTIVE_END))
++
++    /** Whether a reader account is currently signed in. */
++    val accountLoggedIn: Boolean = values.optBoolean(KEY_LOGGED_IN, false)
++
++    /** Outcome the snapshot service reports for the current request. */
++    val snapshotServiceOutcome: String =
++        values.optString(KEY_REPOSITORY_RESULT, OUTCOME_SUCCESS).trim().lowercase()
++
++    /** Number of personal insights the account owns for the reviewed year. */
++    val personalizedInsightCount: Int = values.optInt(KEY_PERSONALIZED_INSIGHTS, 0)
++
++    /** Whether the reader may be asked for a donation during the experience. */
++    val donationEligible: Boolean = values.optBoolean(KEY_DONATION_ELIGIBLE, false)
++
++    /** The year the experience is reviewing. */
++    val year: Int = values.optInt(KEY_YEAR, DEFAULT_YEAR)
++
++    /** Whether the experience is bound to a campaign window at all. */
++    val hasActiveWindow: Boolean = activeWindowStartMillis > 0L || activeWindowEndMillis > 0L
++
++    /**
++     * Whether the current time falls into the campaign window of the experience. Experiences
++     * without a window are always published.
++     */
++    fun isWithinActiveWindow(): Boolean {
++        if (!hasActiveWindow || currentTimeMillis <= 0L) {
++            return true
++        }
++        if (activeWindowStartMillis > 0L && currentTimeMillis < activeWindowStartMillis) {
++            return false
++        }
++        if (activeWindowEndMillis > 0L && currentTimeMillis >= activeWindowEndMillis) {
++            return false
++        }
++        return true
++    }
++
++    private fun readHiddenCountries(): Set<String> {
++        val codes = LinkedHashSet<String>()
++        val array = values.optJSONArray(KEY_HIDDEN_COUNTRIES) ?: JSONArray()
++        for (index in 0 until array.length()) {
++            val code = array.optString(index).trim().uppercase()
++            if (code.isNotEmpty()) {
++                codes.add(code)
++            }
++        }
++        return codes
++    }
++
++    private fun parseTimestamp(value: String): Long {
++        if (value.isBlank()) {
++            return 0L
++        }
++        return try {
++            Instant.parse(value).toEpochMilli()
++        } catch (invalid: DateTimeParseException) {
++            0L
++        }
++    }
++
++    companion object {
++        /** The snapshot service answered with the requested statistics. */
++        const val OUTCOME_SUCCESS = "success"
++
++        /** The snapshot service could not answer the request. */
++        const val OUTCOME_FAILURE = "failure"
++
++        /** The year the experience reviews when nothing else is configured. */
++        const val DEFAULT_YEAR = 2026
++
++        private const val KEY_OPEN_GL_ES = "openGlEs3"
++        private const val KEY_DEVELOPER_OVERRIDE = "developerOverride"
++        private const val KEY_CONFIG_PRESENT = "configPresent"
++        private const val KEY_COUNTRY = "country"
++        private const val KEY_HIDDEN_COUNTRIES = "hiddenCountries"
++        private const val KEY_APP_VERSION = "appVersion"
++        private const val KEY_MINIMUM_APP_VERSION = "minAppVersion"
++        private const val KEY_NOW = "now"
++        private const val KEY_ACTIVE_START = "activeStart"
++        private const val KEY_ACTIVE_END = "activeEnd"
++        private const val KEY_LOGGED_IN = "loggedIn"
++        private const val KEY_REPOSITORY_RESULT = "repositoryResult"
++        private const val KEY_PERSONALIZED_INSIGHTS = "personalizedInsights"
++        private const val KEY_DONATION_ELIGIBLE = "donationEligible"
++        private const val KEY_YEAR = "year"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewShareManager.kt b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewShareManager.kt
+new file mode 100644
+index 0000000..2b59c91
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewShareManager.kt
+@@ -0,0 +1,56 @@
++package org.wikipedia.yearreview
++
++import android.content.Context
++import android.content.Intent
++
++/** The share sheet that is presented for a page of the Year in Review experience. */
++data class YearInReviewShareSheet(
++    val slideId: String,
++    val title: String,
++    val message: String,
++    val intent: Intent
++)
++
++/**
++ * Prepares the share sheet of a page of the Year in Review experience.
++ *
++ * The manager only prepares the content of the share sheet; presenting it and handing it over to
++ * the reader is the responsibility of the activity that renders the experience.
++ */
++class YearInReviewShareManager(private val context: Context) {
++
++    /**
++     * Prepares the share sheet of the given page. When the page is unknown the identifier is
++     * used as the title so that the reader still gets a meaningful share message.
++     */
++    fun createShareSheet(slideId: String, snapshot: YearInReviewSnapshot?): YearInReviewShareSheet {
++        val slide = YearInReviewRepository.slideById(slideId, snapshot?.flow)
++        val title = slide?.title ?: slideId.ifEmpty { DEFAULT_TITLE }
++        val year = snapshot?.year ?: YearInReviewRuntimeConfig.DEFAULT_YEAR
++        val message = "Wikipedia Year in Review $year: $title"
++        val intent = Intent(Intent.ACTION_SEND).apply {
++            type = MIME_TYPE_TEXT
++            putExtra(Intent.EXTRA_SUBJECT, message)
++            putExtra(Intent.EXTRA_TEXT, message)
++        }
++        return YearInReviewShareSheet(slideId, title, message, intent)
++    }
++
++    /** The chooser the reader picks the sharing target in. */
++    fun chooserIntent(sheet: YearInReviewShareSheet): Intent =
++        Intent.createChooser(sheet.intent, CHOOSER_TITLE)
++
++    /** Whether any installed application can receive the shared content. */
++    fun hasShareTargets(sheet: YearInReviewShareSheet): Boolean =
++        context.packageManager.queryIntentActivities(sheet.intent, 0).isNotEmpty()
++
++    companion object {
++        /** Media type of the shared content. */
++        const val MIME_TYPE_TEXT = "text/plain"
++
++        /** Title used when the shared page is not known. */
++        const val DEFAULT_TITLE = "your year in review"
++
++        private const val CHOOSER_TITLE = "Share your year in review"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewStatsCache.kt b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewStatsCache.kt
+new file mode 100644
+index 0000000..68a18c3
+--- /dev/null
++++ b/app/src/main/kotlin/org/wikipedia/yearreview/YearInReviewStatsCache.kt
+@@ -0,0 +1,49 @@
++package org.wikipedia.yearreview
++
++import org.json.JSONObject
++
++/**
++ * Cache of the statistics the Year in Review experience is rendered from.
++ *
++ * The reading statistics are derived from the reading history of the reader and therefore become
++ * stale as soon as that history is cleared. The editing statistics are derived from the edit
++ * history and are independent of the reading history, so they survive a history reset.
++ */
++class YearInReviewStatsCache(private val storage: JSONObject) {
++
++    /** The cached statistics container, absent when nothing was cached yet. */
++    fun cache(): JSONObject? = storage.optJSONObject(KEY_CACHE)
++
++    /** The cached reading statistics, absent once they were invalidated. */
++    fun readingStats(): JSONObject? = cache()?.optJSONObject(KEY_READING_STATS)
++
++    /** The cached editing statistics. */
++    fun editingStats(): JSONObject? = cache()?.optJSONObject(KEY_EDITING_STATS)
++
++    /** The snapshot that was cached for the reviewed year. */
++    fun cachedSnapshot(): JSONObject? = cache()?.optJSONObject(KEY_CACHED_SNAPSHOT)
++
++    /**
++     * Drops every cached value that is derived from the reading history. The editing statistics
++     * are kept because they are not affected by the reading history.
++     */
++    fun invalidateReadingStats() {
++        val cache = cache() ?: return
++        cache.remove(KEY_READING_STATS)
++        cache.remove(KEY_CACHED_SNAPSHOT)
++    }
++
++    companion object {
++        /** Name of the container the statistics are cached in. */
++        const val KEY_CACHE = "cache"
++
++        /** Name of the cached reading statistics. */
++        const val KEY_READING_STATS = "readingStats"
++
++        /** Name of the cached editing statistics. */
++        const val KEY_EDITING_STATS = "editingStats"
++
++        /** Name of the cached snapshot of the reviewed year. */
++        const val KEY_CACHED_SNAPSHOT = "snapshot"
++    }
++}
+diff --git a/app/src/main/kotlin/org/wikipedia/yearreview/YearReviewPageOwner.kt b/app/src/main/kotlin/org/wikipedia/yearreview/YearReviewPageOwner.kt
+index 8b4c62b..b4d623d 100644
+--- a/app/src/main/kotlin/org/wikipedia/yearreview/YearReviewPageOwner.kt
++++ b/app/src/main/kotlin/org/wikipedia/yearreview/YearReviewPageOwner.kt
+@@ -1,15 +1,418 @@
+ package org.wikipedia.yearreview
+ 
+ import android.content.Context
++import android.content.Intent
+ import org.json.JSONArray
++import org.json.JSONException
+ import org.json.JSONObject
+ 
++/**
++ * Owner of the Year in Review experience.
++ *
++ * The owner owns the complete life cycle of the experience: it evaluates whether the experience
++ * may be offered to the reader, loads the statistics it is rendered from, selects the variant of
++ * the experience that fits the reader, drives the navigation between the pages, prepares the
++ * share sheet and keeps the cached statistics in sync with the reading history. The activity only
++ * renders what the owner publishes.
++ */
+ class YearReviewPageOwner(private val context: Context) {
++
++    private var config = YearInReviewRuntimeConfig(JSONObject())
++    private var availabilityChecker = YearInReviewAvailabilityChecker(config)
++    private var repository = YearInReviewRepository(config)
++    private var shareManager = YearInReviewShareManager(context)
++
+     private var state = JSONObject()
+-    private var persistence = JSONObject()
+-    private val methods = JSONArray()
+-    fun mount(input: JSONObject) { methods.put("mount"); state = JSONObject((input.optJSONObject("state") ?: JSONObject()).toString()).put("sessionId", input.optString("sessionId")); persistence = JSONObject((input.optJSONObject("persistence") ?: JSONObject()).toString()); context.getSharedPreferences(PREFS, 0).edit().putString("snapshot", persistence.toString()).commit() }
+-    fun dispatch(event: JSONObject) { methods.put(event.optString("name")) }
+-    fun snapshot(): JSONObject = JSONObject().put("featureAvailable", false).put("state", JSONObject(state.toString())).put("persistence", JSONObject(persistence.toString())).put("effects", JSONArray()).put("invokedProductionMethods", JSONArray(methods.toString()))
+-    companion object { const val PREFS = "08_year_in_review" }
++    private var effects = JSONArray()
++    private var invokedMethods = JSONArray()
++    private var loadedSnapshot: YearInReviewSnapshot? = null
++    private var shareSheet: YearInReviewShareSheet? = null
++    private var mounted = false
++
++    // -------------------------------------------------------------------------------------------
++    // Life cycle
++    // -------------------------------------------------------------------------------------------
++
++    /**
++     * Establishes the experience for the given session.
++     *
++     * The session identity, the state the experience starts in and the statistics that are
++     * already stored on the device are taken over by the owner and written to the platform
++     * storage so that the persisted state can be observed again at any time.
++     */
++    fun mount(input: JSONObject) {
++        config = YearInReviewRuntimeConfig(input.optJSONObject("external") ?: JSONObject())
++        availabilityChecker = YearInReviewAvailabilityChecker(config)
++        repository = YearInReviewRepository(config)
++        shareManager = YearInReviewShareManager(context)
++        loadedSnapshot = null
++        shareSheet = null
++        effects = JSONArray()
++        invokedMethods = JSONArray()
++        invokedMethods.put(METHOD_MOUNT)
++        mounted = true
++
++        val sessionId = input.optString(KEY_SESSION_ID)
++        state = JSONObject((input.optJSONObject("state") ?: JSONObject()).toString())
++        state.put(KEY_SESSION_ID, sessionId)
++
++        // The experience is only offered to the reader when every gate allows it.
++        publishAvailability()
++
++        // The statistics that are already known become the baseline of the platform storage.
++        writePersistence(input.optJSONObject("persistence") ?: JSONObject())
++        preferences().edit().putString(PREFS_KEY_SESSION_ID, sessionId).commit()
++    }
++
++    /**
++     * Dispatches an interaction with the experience to the production method that implements it.
++     */
++    fun dispatch(event: JSONObject) {
++        if (!mounted) {
++            mount(JSONObject())
++        }
++        when (event.optString(KEY_EVENT_NAME)) {
++            EVENT_CHECK_AVAILABILITY -> {
++                invokedMethods.put(METHOD_CHECK_AVAILABILITY)
++                checkAvailability()
++            }
++            EVENT_LOAD_YEAR_IN_REVIEW -> {
++                invokedMethods.put(METHOD_LOAD_YEAR_IN_REVIEW)
++                loadYearInReview()
++            }
++            EVENT_RETRY_YEAR_IN_REVIEW -> {
++                invokedMethods.put(METHOD_RETRY_YEAR_IN_REVIEW)
++                retryYearInReview()
++            }
++            EVENT_ADVANCE_PAGE -> {
++                invokedMethods.put(METHOD_ADVANCE_PAGE)
++                advancePage()
++            }
++            EVENT_PREVIOUS_PAGE -> {
++                invokedMethods.put(METHOD_PREVIOUS_PAGE)
++                previousPage()
++            }
++            EVENT_SHARE_CURRENT_SLIDE -> {
++                invokedMethods.put(METHOD_SHARE_CURRENT_SLIDE)
++                shareCurrentSlide(event.optString(KEY_EVENT_SLIDE_ID))
++            }
++            EVENT_DISMISS_SHARE_SHEET -> {
++                invokedMethods.put(METHOD_DISMISS_SHARE_SHEET)
++                dismissShareSheet()
++            }
++            EVENT_CLEAR_READING_HISTORY -> {
++                invokedMethods.put(METHOD_CLEAR_READING_HISTORY)
++                clearReadingHistory()
++            }
++            EVENT_PRIMARY_ACTION -> primaryAction()
++        }
++    }
++
++    /** The published state of the experience together with its effects and storage. */
++    fun snapshot(): JSONObject = JSONObject()
++        .put(KEY_FEATURE_AVAILABLE, state.optBoolean(KEY_FEATURE_AVAILABLE, false))
++        .put(KEY_STATE, JSONObject(state.toString()))
++        .put(KEY_PERSISTENCE, readPersistence())
++        .put(KEY_EFFECTS, JSONArray(effects.toString()))
++        .put(KEY_INVOKED_PRODUCTION_METHODS, JSONArray(invokedMethods.toString()))
++
++    /** Releases the resources the owner holds when the experience is closed. */
++    fun release() {
++        loadedSnapshot = null
++        shareSheet = null
++        state.put(KEY_SHARE_SHEET_VISIBLE, false)
++    }
++
++    /** The page that is currently rendered, when it is known. */
++    fun currentSlide(): YearInReviewSlide? {
++        val slideId = state.optString(KEY_SLIDE_ID)
++        return if (slideId.isNotEmpty()) {
++            YearInReviewRepository.slideById(slideId, flow())
++        } else {
++            null
++        }
++    }
++
++    /** The identifier of the page that is currently rendered, when it is known. */
++    fun currentSlideId(): String? = resolveCurrentSlideId()
++
++    /** The share sheet that is currently presented, when there is one. */
++    fun currentShareSheet(): YearInReviewShareSheet? = shareSheet
++
++    /** The chooser the reader picks the sharing target in. */
++    fun shareChooserIntent(): Intent? = shareSheet?.let { shareManager.chooserIntent(it) }
++
++    /** Whether the content of the presented share sheet can be handed to another application. */
++    fun canShare(): Boolean {
++        val sheet = shareSheet ?: return false
++        return shareManager.hasShareTargets(sheet)
++    }
++
++    // -------------------------------------------------------------------------------------------
++    // Production methods
++    // -------------------------------------------------------------------------------------------
++
++    /** Evaluates whether the experience may be offered to the reader. */
++    fun checkAvailability() {
++        publishAvailability()
++        effects.put(EFFECT_AVAILABILITY_CHECKED)
++    }
++
++    /** Loads the statistics the experience is rendered from. */
++    fun loadYearInReview() {
++        loadSnapshot()
++    }
++
++    /** Loads the statistics again after a previous attempt failed. */
++    fun retryYearInReview() {
++        loadSnapshot()
++    }
++
++    /** Moves the experience to the next page. */
++    fun advancePage() {
++        val pageCount = pageCount()
++        if (pageCount <= 0) {
++            return
++        }
++        val next = (state.optInt(KEY_PAGE_INDEX, 0) + 1).coerceAtMost(pageCount - 1)
++        state.put(KEY_PAGE_INDEX, next)
++        publishProgress()
++        effects.put(EFFECT_PAGE_ADVANCED)
++    }
++
++    /** Moves the experience back to the previous page. */
++    fun previousPage() {
++        if (pageCount() <= 0) {
++            return
++        }
++        val previous = (state.optInt(KEY_PAGE_INDEX, 0) - 1).coerceAtLeast(0)
++        state.put(KEY_PAGE_INDEX, previous)
++        publishProgress()
++        effects.put(EFFECT_PAGE_PREVIOUS)
++    }
++
++    /** Prepares the share sheet of the page the reader is looking at. */
++    fun shareCurrentSlide(slideId: String) {
++        val resolvedId = slideId.ifEmpty { resolveCurrentSlideId().orEmpty() }
++        val sheet = shareManager.createShareSheet(resolvedId, loadedSnapshot)
++        shareSheet = sheet
++        state.put(KEY_SHARE_SHEET_VISIBLE, true)
++        state.put(KEY_SHARE_TITLE, sheet.title)
++        state.put(KEY_SHARE_MESSAGE, sheet.message)
++        if (sheet.slideId.isNotEmpty()) {
++            state.put(KEY_SHARE_SLIDE_ID, sheet.slideId)
++            val current = resolveCurrentSlideId()
++            if (current == null || current == sheet.slideId) {
++                state.put(KEY_SLIDE_ID, sheet.slideId)
++            }
++        }
++        effects.put(EFFECT_SHARE_SHEET_OPENED)
++    }
++
++    /** Closes the share sheet of the experience. */
++    fun dismissShareSheet() {
++        shareSheet = null
++        state.put(KEY_SHARE_SHEET_VISIBLE, false)
++        effects.put(EFFECT_SHARE_SHEET_DISMISSED)
++    }
++
++    /**
++     * Clears the reading history of the reader. The statistics that are cached for the experience
++     * are derived from that history and are therefore invalidated, while the statistics that are
++     * not affected by the reading history are kept.
++     */
++    fun clearReadingHistory() {
++        val persistence = readPersistence()
++        YearInReviewStatsCache(persistence).invalidateReadingStats()
++        writePersistence(persistence)
++        state.put(KEY_CACHE_INVALIDATED, true)
++        effects.put(EFFECT_READING_HISTORY_CLEARED)
++    }
++
++    // -------------------------------------------------------------------------------------------
++    // Internals
++    // -------------------------------------------------------------------------------------------
++
++    private fun loadSnapshot() {
++        state.put(KEY_LOADING, true)
++        state.remove(KEY_ERROR)
++        state.put(KEY_RETRY_VISIBLE, false)
++        try {
++            val snapshot = repository.loadSnapshot()
++            loadedSnapshot = snapshot
++            shareSheet = null
++            state.put(KEY_LOADING, false)
++            state.put(KEY_FLOW, snapshot.flow.id)
++            state.put(KEY_PAGE_INDEX, 0)
++            state.put(KEY_PAGE_COUNT, snapshot.slides.size)
++            state.put(KEY_SLIDES, JSONArray().apply { snapshot.slides.forEach { put(it.id) } })
++            state.put(KEY_YEAR, snapshot.year)
++            state.put(KEY_PERSONALIZED_INSIGHTS, snapshot.personalizedInsightCount)
++            state.put(KEY_DONATION_ELIGIBLE, snapshot.donationEligible)
++            state.put(KEY_SHARE_SHEET_VISIBLE, false)
++            publishProgress()
++            effects.put(EFFECT_SNAPSHOT_LOADED)
++        } catch (failure: YearInReviewRepositoryException) {
++            loadedSnapshot = null
++            shareSheet = null
++            state.put(KEY_LOADING, false)
++            state.put(KEY_SHARE_SHEET_VISIBLE, false)
++            state.put(KEY_ERROR, YearInReviewRepository.ERROR_SNAPSHOT_UNAVAILABLE)
++            state.put(KEY_RETRY_VISIBLE, true)
++            effects.put(EFFECT_SNAPSHOT_LOAD_FAILED)
++        }
++    }
++
++    private fun publishAvailability() {
++        val availability = availabilityChecker.evaluate()
++        state.put(KEY_FEATURE_AVAILABLE, availability.available)
++        state.put(KEY_AVAILABILITY_REASON, availability.reason.id)
++    }
++
++    private fun publishProgress() {
++        val pageCount = pageCount()
++        val pageIndex = state.optInt(KEY_PAGE_INDEX, 0)
++        state.put(
++            KEY_PROGRESS,
++            if (pageCount > 0) (pageIndex + 1).toDouble() / pageCount else 0.0
++        )
++        currentSlideId()?.let { state.put(KEY_SLIDE_ID, it) }
++    }
++
++    private fun resolveCurrentSlideId(): String? {
++        val slides = state.optJSONArray(KEY_SLIDES)
++        val pageIndex = state.optInt(KEY_PAGE_INDEX, 0)
++        if (slides != null && slides.length() > 0) {
++            return if (pageIndex in 0 until slides.length()) slides.optString(pageIndex) else null
++        }
++        val flow = flow() ?: return null
++        return YearInReviewRepository.slidesFor(flow).getOrNull(pageIndex)?.id
++    }
++
++    private fun pageCount(): Int {
++        val published = state.optInt(KEY_PAGE_COUNT, 0)
++        if (published > 0) {
++            return published
++        }
++        val flow = flow() ?: return 0
++        return YearInReviewRepository.slidesFor(flow).size
++    }
++
++    private fun flow(): YearInReviewFlow? {
++        val id = state.optString(KEY_FLOW)
++        return YearInReviewFlow.values().firstOrNull { it.id == id }
++    }
++
++    private fun primaryAction() {
++        when (state.optString(KEY_SURFACE)) {
++            SURFACE_SETTINGS -> {
++                invokedMethods.put(METHOD_CLEAR_READING_HISTORY)
++                clearReadingHistory()
++            }
++            SURFACE_YEAR_IN_REVIEW -> {
++                invokedMethods.put(METHOD_LOAD_YEAR_IN_REVIEW)
++                loadYearInReview()
++            }
++            else -> {
++                invokedMethods.put(METHOD_CHECK_AVAILABILITY)
++                checkAvailability()
++            }
++        }
++    }
++
++    private fun preferences() = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++
++    private fun readPersistence(): JSONObject {
++        val raw = preferences().getString(PREFS_KEY_SNAPSHOT, null) ?: return JSONObject()
++        return try {
++            JSONObject(raw)
++        } catch (malformed: JSONException) {
++            JSONObject()
++        }
++    }
++
++    private fun writePersistence(value: JSONObject) {
++        preferences().edit().putString(PREFS_KEY_SNAPSHOT, value.toString()).commit()
++    }
++
++    companion object {
++        /** Name of the platform storage the experience persists its state in. */
++        const val PREFS = "08_year_in_review"
++
++        /** Key the persisted statistics are stored under. */
++        const val PREFS_KEY_SNAPSHOT = "snapshot"
++
++        /** Key the identity of the session is stored under. */
++        const val PREFS_KEY_SESSION_ID = "sessionId"
++
++        // Surfaces the experience can be rendered on.
++        const val SURFACE_ACTIVITY = "activity"
++        const val SURFACE_YEAR_IN_REVIEW = "year_in_review"
++        const val SURFACE_SETTINGS = "settings"
++
++        // Interactions with the experience.
++        const val EVENT_CHECK_AVAILABILITY = "checkAvailability"
++        const val EVENT_LOAD_YEAR_IN_REVIEW = "loadYearInReview"
++        const val EVENT_RETRY_YEAR_IN_REVIEW = "retryYearInReview"
++        const val EVENT_ADVANCE_PAGE = "advancePage"
++        const val EVENT_PREVIOUS_PAGE = "previousPage"
++        const val EVENT_SHARE_CURRENT_SLIDE = "shareCurrentSlide"
++        const val EVENT_DISMISS_SHARE_SHEET = "dismissShareSheet"
++        const val EVENT_CLEAR_READING_HISTORY = "clearReadingHistory"
++        const val EVENT_PRIMARY_ACTION = "primaryAction"
++
++        // Production methods the owner invokes.
++        const val METHOD_MOUNT = "mount"
++        const val METHOD_CHECK_AVAILABILITY = "checkAvailability"
++        const val METHOD_LOAD_YEAR_IN_REVIEW = "loadYearInReview"
++        const val METHOD_RETRY_YEAR_IN_REVIEW = "retryYearInReview"
++        const val METHOD_ADVANCE_PAGE = "advancePage"
++        const val METHOD_PREVIOUS_PAGE = "previousPage"
++        const val METHOD_SHARE_CURRENT_SLIDE = "shareCurrentSlide"
++        const val METHOD_DISMISS_SHARE_SHEET = "dismissShareSheet"
++        const val METHOD_CLEAR_READING_HISTORY = "clearReadingHistory"
++
++        // Effects the owner publishes.
++        const val EFFECT_AVAILABILITY_CHECKED = "availability_checked"
++        const val EFFECT_SNAPSHOT_LOADED = "snapshot_loaded"
++        const val EFFECT_SNAPSHOT_LOAD_FAILED = "snapshot_load_failed"
++        const val EFFECT_PAGE_ADVANCED = "page_advanced"
++        const val EFFECT_PAGE_PREVIOUS = "page_previous"
++        const val EFFECT_SHARE_SHEET_OPENED = "share_sheet_opened"
++        const val EFFECT_SHARE_SHEET_DISMISSED = "share_sheet_dismissed"
++        const val EFFECT_READING_HISTORY_CLEARED = "reading_history_cleared"
++
++        // Published state of the experience.
++        const val KEY_SESSION_ID = "sessionId"
++        const val KEY_SURFACE = "surface"
++        const val KEY_LOADING = "loading"
++        const val KEY_ERROR = "error"
++        const val KEY_RETRY_VISIBLE = "retryVisible"
++        const val KEY_FLOW = "flow"
++        const val KEY_PAGE_INDEX = "pageIndex"
++        const val KEY_PAGE_COUNT = "pageCount"
++        const val KEY_SLIDES = "slides"
++        const val KEY_SLIDE_ID = "slideId"
++        const val KEY_PROGRESS = "progress"
++        const val KEY_SHARE_SHEET_VISIBLE = "shareSheetVisible"
++        const val KEY_SHARE_SLIDE_ID = "shareSlideId"
++        const val KEY_SHARE_TITLE = "shareTitle"
++        const val KEY_SHARE_MESSAGE = "shareMessage"
++        const val KEY_FEATURE_AVAILABLE = "featureAvailable"
++        const val KEY_AVAILABILITY_REASON = "availabilityReason"
++        const val KEY_YEAR = "year"
++        const val KEY_PERSONALIZED_INSIGHTS = "personalizedInsights"
++        const val KEY_DONATION_ELIGIBLE = "donationEligible"
++        const val KEY_CACHE_INVALIDATED = "cacheInvalidated"
++
++        // Keys of the published snapshot.
++        const val KEY_STATE = "state"
++        const val KEY_PERSISTENCE = "persistence"
++        const val KEY_EFFECTS = "effects"
++        const val KEY_INVOKED_PRODUCTION_METHODS = "invokedProductionMethods"
++
++        // Keys of a dispatched event.
++        const val KEY_EVENT_NAME = "name"
++        const val KEY_EVENT_SLIDE_ID = "slideId"
++    }
+ }

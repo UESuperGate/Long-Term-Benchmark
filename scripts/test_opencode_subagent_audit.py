@@ -176,6 +176,32 @@ class SubagentAuditTests(unittest.TestCase):
         data['messages'].pop()
         self.assertFalse(self.run_audit({'ses_root': data})['complete'])
 
+    def test_explicitly_interrupted_child_is_terminal_when_tools_are_terminal(self):
+        child = session('ses_child', 'ses_root')
+        child['info']['outcome'] = None
+        child['info']['time'].pop('idle')
+        child['messages'][-1] = {
+            'id': 'msg_aborted', 'type': 'assistant', 'finish': 'error',
+            'error': {'type': 'aborted', 'message': 'Step interrupted'},
+            'time': {'created': 20, 'completed': 30}, 'content': [],
+        }
+        result = self.run_audit({'ses_root': session(tools=[delegate()]), 'ses_child': child})
+        self.assertTrue(result['complete'])
+        self.assertTrue(result['valid'])
+        self.assertEqual('interrupted_assistant', result['session_logs'][1]['terminalEvidence']['kind'])
+
+    def test_reused_child_reference_is_audited_once(self):
+        first = delegate()
+        second = delegate()
+        second['id'] = 'call_reuse'
+        result = self.run_audit({
+            'ses_root': session(tools=[first, second]),
+            'ses_child': session('ses_child', 'ses_root'),
+        })
+        self.assertTrue(result['complete'])
+        self.assertTrue(result['valid'])
+        self.assertEqual(1, len(result['reusedSessionReferences']))
+
     def test_wrong_parent_incomplete(self):
         result = self.run_audit({'ses_root': session(tools=[delegate()]),
                                 'ses_child': session('ses_child', 'ses_other')})
@@ -207,6 +233,19 @@ class SubagentAuditTests(unittest.TestCase):
         part = tool('grep')
         part['state']['content'][0]['text'] = '/outside/a.ets:\n Line 1: x'
         self.assertFalse(self.run_audit({'ses_root': session(tools=[part])})['valid'])
+
+    def test_glob_returned_java_inner_class_path_is_resolved_literally(self):
+        part = tool('glob', path='**/*')
+        part['state']['content'][0]['text'] = (
+            '/candidate/app/build/VoiceWaveformActivity$WaveformBarsView.class.uniqueId1\n'
+        )
+        result = self.run_audit({'ses_root': session(tools=[part])})
+        self.assertTrue(result['complete'])
+        self.assertTrue(result['valid'])
+        returned = [target for target in result['records'][0]['targets']
+                    if target['key'] == 'returnedPath']
+        self.assertEqual('app/build/VoiceWaveformActivity$WaveformBarsView.class.uniqueId1',
+                         returned[0]['candidateRelativePath'])
 
     def test_no_raw_prompt_content_or_credentials_in_returned_records(self):
         part = tool('write')

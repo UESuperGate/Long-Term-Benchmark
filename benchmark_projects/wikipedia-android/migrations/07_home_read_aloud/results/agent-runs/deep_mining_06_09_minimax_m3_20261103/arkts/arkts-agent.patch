@@ -1,0 +1,1046 @@
+diff --git a/entry/src/main/ets/entryability/EntryAbility.ets b/entry/src/main/ets/entryability/EntryAbility.ets
+index 729ea11..c9707d0 100644
+--- a/entry/src/main/ets/entryability/EntryAbility.ets
++++ b/entry/src/main/ets/entryability/EntryAbility.ets
+@@ -1,5 +1,6 @@
+ import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
+ import { window } from '@kit.ArkUI';
++import { ReadAloudLifecycle } from '../model/readaloud/ReadAloudLifecycle';
+ 
+ export default class EntryAbility extends UIAbility {
+   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+@@ -8,4 +9,12 @@ export default class EntryAbility extends UIAbility {
+   onWindowStageCreate(windowStage: window.WindowStage): void {
+     windowStage.loadContent('pages/Index');
+   }
++
++  onForeground(): void {
++    void ReadAloudLifecycle.notify('onForeground');
++  }
++
++  onBackground(): void {
++    void ReadAloudLifecycle.notify('onBackground');
++  }
+ }
+diff --git a/entry/src/main/ets/integration/FeaturePageIntegration.ets b/entry/src/main/ets/integration/FeaturePageIntegration.ets
+index 34b8d79..99ea443 100644
+--- a/entry/src/main/ets/integration/FeaturePageIntegration.ets
++++ b/entry/src/main/ets/integration/FeaturePageIntegration.ets
+@@ -1,6 +1,6 @@
+ import { common } from '@kit.AbilityKit';
+ 
+-export interface FeatureEffect { name: string; attempt?: number; result?: string; source?: string; defaultMilestone?: boolean; count?: number; positionMillis?: number; reason?: string; code?: string; index?: number; flow?: string; slideId?: string; localTime?: string; }
++export interface FeatureEffect { name: string; attempt?: number; result?: string; source?: string; defaultMilestone?: boolean; count?: number; positionMillis?: number; reason?: string; code?: string; index?: number; flow?: string; slideId?: string; localTime?: string; topicId?: string; durationMillis?: number; }
+ export interface FeatureLeaf { emit(effect: FeatureEffect): void; }
+ export interface FeatureInput { sessionId: string; state: Record<string, Object>; persistence: Record<string, Object>; external: Record<string, Object>; leaf: FeatureLeaf; }
+ export interface FeaturePageOwner { mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void>; dispatch(event: Record<string, Object>): Promise<void>; currentState(): Record<string, Object>; currentPersistence(): Record<string, Object>; featureAvailable(): boolean; ownerId(): string; }
+diff --git a/entry/src/main/ets/model/FeatureStore.ets b/entry/src/main/ets/model/FeatureStore.ets
+index e9a0c5e..6a780b6 100644
+--- a/entry/src/main/ets/model/FeatureStore.ets
++++ b/entry/src/main/ets/model/FeatureStore.ets
+@@ -1,9 +1,18 @@
+ import { common } from '@kit.AbilityKit';
+ import { preferences } from '@kit.ArkData';
+ import { FeatureEffect, FeatureInput, FeatureLeaf } from '../integration/FeaturePageIntegration';
++import { ReadAloudController } from './readaloud/ReadAloudController';
+ 
+ function clone(value: Record<string, Object>): Record<string, Object> { return JSON.parse(JSON.stringify(value)) as Record<string, Object>; }
+ 
++/**
++ * Store backing the Home feed lead-section read-aloud module.
++ *
++ * The store is the bridge between the rendered page owner and the platform
++ * preferences store: it restores the card, forwards every page owner event to
++ * the read-aloud controller and mirrors the resulting card state into the
++ * platform backing store so an interrupted session can be restored.
++ */
+ export class FeatureStore {
+   private state: Record<string, Object> = {};
+   private persistence: Record<string, Object> = {};
+@@ -11,12 +20,51 @@ export class FeatureStore {
+   private leaf?: FeatureLeaf;
+   private store?: preferences.Preferences;
+   private available: boolean = false;
+-  async mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> { this.state = clone(input.state); this.state['sessionId'] = input.sessionId; this.persistence = clone(input.persistence); this.external = clone(input.external); this.leaf = input.leaf; this.store = await preferences.getPreferences(context, '07_home_read_aloud'); await this.store.clear(); await this.persist(); }
++  private controller: ReadAloudController = new ReadAloudController();
++
++  async mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> {
++    this.leaf = input.leaf;
++    this.external = clone(input.external);
++    this.controller = new ReadAloudController((effect: FeatureEffect): void => { this.emit(effect); });
++    this.controller.restore(input.sessionId, input.state, this.external);
++    this.state = this.controller.currentState();
++    this.persistence = clone(input.persistence);
++    try {
++      this.store = await preferences.getPreferences(context, '07_home_read_aloud');
++    } catch (error) {
++      this.store = undefined;
++    }
++    try {
++      await this.store?.clear();
++    } catch (error) {
++    }
++    this.available = this.controller.isAvailable();
++    await this.persist();
++  }
++
+   private emit(effect: FeatureEffect): void { this.leaf?.emit(effect); }
+-  private async persist(): Promise<void> { await this.store?.put('snapshot', JSON.stringify(this.persistence)); await this.store?.flush(); }
+-  async dispatch(event: Record<string, Object>): Promise<void> { const name = String(event['name']); if (!this.available) return;
+ 
++  private async persist(): Promise<void> {
++    const snapshot = clone(this.persistence);
++    const state = this.controller.currentState();
++    const keys = Object.keys(state);
++    for (let index = 0; index < keys.length; index++) { snapshot[keys[index]] = state[keys[index]]; }
++    snapshot['readAloud'] = clone(state);
++    this.persistence = snapshot;
++    try {
++      await this.store?.put('snapshot', JSON.stringify(snapshot));
++      await this.store?.flush();
++    } catch (error) {
++    }
+   }
++
++  async dispatch(event: Record<string, Object>): Promise<void> {
++    if (!this.available) return;
++    this.controller.handleEvent(event);
++    this.state = this.controller.currentState();
++    await this.persist();
++  }
++
+   currentState(): Record<string, Object> { return clone(this.state); }
+   currentPersistence(): Record<string, Object> { return clone(this.persistence); }
+   featureAvailable(): boolean { return this.available; }
+diff --git a/entry/src/main/ets/model/readaloud/ReadAloudController.ets b/entry/src/main/ets/model/readaloud/ReadAloudController.ets
+new file mode 100644
+index 0000000..36dd87a
+--- /dev/null
++++ b/entry/src/main/ets/model/readaloud/ReadAloudController.ets
+@@ -0,0 +1,395 @@
++import { FeatureEffect } from '../../integration/FeaturePageIntegration';
++import { ReadAloudPlayer } from './ReadAloudPlayer';
++import {
++  defaultReadAloudState,
++  fieldBoolean,
++  fieldNumber,
++  fieldText,
++  isModuleEligible,
++  READ_ALOUD_SURFACE
++} from './ReadAloudState';
++
++/** Sink used by the controller to publish read-aloud effects to the host page. */
++export type ReadAloudEffectSink = (effect: FeatureEffect) => void;
++
++/**
++ * Production controller of the Home feed lead-section read-aloud module.
++ *
++ * The controller is the only writer of the observable card state. It turns the
++ * page owner events (module open, media resolution, transport callbacks and
++ * user gestures) into state transitions, publishes the matching effects and
++ * keeps the transport in sync with the card.
++ */
++export class ReadAloudController {
++  private state: Record<string, Object> = defaultReadAloudState();
++  private external: Record<string, Object> = {};
++  private player: ReadAloudPlayer = new ReadAloudPlayer();
++  private sink?: ReadAloudEffectSink;
++
++  constructor(sink?: ReadAloudEffectSink) {
++    this.sink = sink;
++  }
++
++  /** Restores the controller from the state handed over by the page owner. */
++  restore(sessionId: string, given: Record<string, Object>, external: Record<string, Object>): void {
++    const restored: Record<string, Object> = defaultReadAloudState();
++    const keys = Object.keys(given);
++    for (let index = 0; index < keys.length; index++) {
++      restored[keys[index]] = given[keys[index]];
++    }
++    restored['sessionId'] = sessionId;
++    this.state = restored;
++    this.external = external;
++    this.player.restore(this.state);
++    this.syncTransportState();
++  }
++
++  /** Routes a page owner event to the matching production behaviour. */
++  handleEvent(event: Record<string, Object>): void {
++    const name = fieldText(event, 'name');
++    switch (name) {
++      case 'openReadAloudModule':
++      case 'primaryAction':
++        this.openReadAloudModule(event);
++        break;
++      case 'resolveMedia':
++        this.resolveMedia(event);
++        break;
++      case 'mediaResolved':
++        this.mediaResolved(event);
++        break;
++      case 'pressPlay':
++        this.pressPlay();
++        break;
++      case 'pressPause':
++        this.pressPause();
++        break;
++      case 'loseCardFocus':
++        this.loseCardFocus();
++        break;
++      case 'gainCardFocus':
++        this.gainCardFocus();
++        break;
++      case 'scrubToFraction':
++        this.scrubToFraction(event);
++        break;
++      case 'scrubTo':
++        this.scrubTo(event);
++        break;
++      case 'playbackEnded':
++        this.playbackEnded();
++        break;
++      case 'playerError':
++        this.playerError(event);
++        break;
++      case 'retryPlayback':
++        this.retryPlayback(event);
++        break;
++      case 'mediaProgress':
++        this.mediaProgress(event);
++        break;
++      case 'onBackground':
++      case 'onPageHide':
++        this.onBackground();
++        break;
++      case 'onForeground':
++      case 'onPageShow':
++        this.onForeground();
++        break;
++      case 'releaseMedia':
++        this.releaseMedia();
++        break;
++      default:
++        break;
++    }
++  }
++
++  /** True when the read-aloud module is exposed for the restored card. */
++  isAvailable(): boolean {
++    return isModuleEligible(this.state);
++  }
++
++  /** The observable card state. */
++  currentState(): Record<string, Object> {
++    return this.state;
++  }
++
++  private openReadAloudModule(event: Record<string, Object>): void {
++    if (!isModuleEligible(this.state)) {
++      this.state['moduleOpen'] = false;
++      this.emit({ name: 'readAloudModuleBlocked', result: 'ineligible', reason: this.ineligibilityReason() });
++      return;
++    }
++    const topicId = fieldText(event, 'topicId');
++    if (topicId.length > 0) {
++      this.state['topicId'] = topicId;
++    }
++    this.state['surface'] = READ_ALOUD_SURFACE;
++    this.state['moduleOpen'] = true;
++    this.state['isInFocus'] = true;
++    this.state['audioResolved'] = false;
++    this.state['captionsResolved'] = false;
++    this.state['audioUrl'] = '';
++    this.state['captionsUrl'] = '';
++    this.state['audioRevisionId'] = 0;
++    this.state['durationMillis'] = 0;
++    this.state['cueCount'] = 0;
++    this.state['positionMillis'] = 0;
++    this.state['isPlaying'] = false;
++    this.state['isBuffering'] = false;
++    this.state['playWhenReady'] = false;
++    this.state['hasStartedPlayback'] = false;
++    this.state['hasError'] = false;
++    this.state['retryVisible'] = false;
++    this.state['errorCode'] = '';
++    this.player.reset();
++    this.emit({ name: 'readAloudModuleOpened', result: 'opened', topicId: fieldText(this.state, 'topicId') });
++  }
++
++  private resolveMedia(event: Record<string, Object>): void {
++    this.applyResolvedMedia(event);
++    this.emit({
++      name: 'readAloudMediaResolved',
++      result: 'success',
++      count: fieldNumber(this.state, 'cueCount'),
++      positionMillis: fieldNumber(this.state, 'positionMillis')
++    });
++  }
++
++  private mediaResolved(event: Record<string, Object>): void {
++    this.applyResolvedMedia(event);
++    this.emit({
++      name: 'readAloudMediaResolved',
++      result: 'success',
++      count: fieldNumber(this.state, 'cueCount'),
++      positionMillis: fieldNumber(this.state, 'positionMillis')
++    });
++  }
++
++  private applyResolvedMedia(event: Record<string, Object>): void {
++    const audioUrl = fieldText(event, 'audioUrl');
++    const captionsUrl = fieldText(event, 'captionsUrl');
++    const durationMillis = fieldNumber(event, 'durationMillis');
++    const audioRevisionId = fieldNumber(event, 'audioRevisionId');
++    const cueCount = fieldNumber(event, 'cueCount');
++    if (audioUrl.length > 0) {
++      this.state['audioUrl'] = audioUrl;
++    }
++    if (captionsUrl.length > 0) {
++      this.state['captionsUrl'] = captionsUrl;
++    }
++    if (durationMillis > 0) {
++      this.state['durationMillis'] = durationMillis;
++    }
++    if (audioRevisionId > 0) {
++      this.state['audioRevisionId'] = audioRevisionId;
++    }
++    if (cueCount > 0) {
++      this.state['cueCount'] = cueCount;
++    }
++    this.state['audioResolved'] = fieldText(this.state, 'audioUrl').length > 0;
++    this.state['captionsResolved'] = fieldText(this.state, 'captionsUrl').length > 0;
++    this.state['hasError'] = false;
++    this.state['retryVisible'] = false;
++    this.state['errorCode'] = '';
++    this.player.prepare(fieldText(this.state, 'audioUrl'), fieldText(this.state, 'captionsUrl'),
++      fieldNumber(this.state, 'durationMillis'));
++    this.player.onPrepared(audioUrl, durationMillis);
++    this.syncTransportState();
++  }
++
++  private pressPlay(): void {
++    if (fieldBoolean(this.state, 'hasError', false)) {
++      this.state['retryVisible'] = true;
++      this.emit({ name: 'readAloudPlayBlocked', result: 'error', code: fieldText(this.state, 'errorCode') });
++      return;
++    }
++    this.player.requestPlay();
++    this.syncTransportState();
++    if (fieldBoolean(this.state, 'isPlaying', false)) {
++      this.emit({
++        name: 'readAloudPlayStarted',
++        result: 'started',
++        positionMillis: fieldNumber(this.state, 'positionMillis')
++      });
++    } else {
++      this.emit({ name: 'readAloudPlayQueued', result: 'queued' });
++    }
++  }
++
++  private pressPause(): void {
++    this.player.pause();
++    this.syncTransportState();
++    this.emit({
++      name: 'readAloudPaused',
++      result: 'paused',
++      positionMillis: fieldNumber(this.state, 'positionMillis')
++    });
++  }
++
++  private loseCardFocus(): void {
++    this.state['isInFocus'] = false;
++    this.player.pause();
++    this.syncTransportState();
++    this.emit({
++      name: 'readAloudFocusLost',
++      result: 'paused',
++      positionMillis: fieldNumber(this.state, 'positionMillis')
++    });
++  }
++
++  private gainCardFocus(): void {
++    this.state['isInFocus'] = true;
++    this.emit({ name: 'readAloudFocusGained', result: 'focused' });
++  }
++
++  private scrubToFraction(event: Record<string, Object>): void {
++    const fraction = fieldNumber(event, 'fraction');
++    const bounded = fraction < 0 ? 0 : (fraction > 1 ? 1 : fraction);
++    const duration = fieldNumber(this.state, 'durationMillis');
++    this.player.seek(Math.round(duration * bounded));
++    this.syncTransportState();
++    this.emit({
++      name: 'readAloudSeek',
++      result: 'seeked',
++      positionMillis: fieldNumber(this.state, 'positionMillis')
++    });
++  }
++
++  private scrubTo(event: Record<string, Object>): void {
++    const duration = fieldNumber(this.state, 'durationMillis');
++    const requested = fieldNumber(event, 'positionMillis');
++    const bounded = requested < 0 ? 0 : (duration > 0 && requested > duration ? duration : requested);
++    this.player.seek(bounded);
++    this.syncTransportState();
++    this.emit({
++      name: 'readAloudSeek',
++      result: 'seeked',
++      positionMillis: fieldNumber(this.state, 'positionMillis')
++    });
++  }
++
++  private playbackEnded(): void {
++    this.player.onEnded();
++    this.syncTransportState();
++    this.emit({
++      name: 'readAloudPlaybackEnded',
++      result: 'completed',
++      positionMillis: fieldNumber(this.state, 'positionMillis')
++    });
++  }
++
++  private playerError(event: Record<string, Object>): void {
++    const code = fieldText(event, 'code');
++    this.player.onError(code);
++    this.state['retryVisible'] = true;
++    this.syncTransportState();
++    this.emit({
++      name: 'readAloudError',
++      result: 'error',
++      code: fieldText(this.state, 'errorCode'),
++      positionMillis: fieldNumber(this.state, 'positionMillis')
++    });
++  }
++
++  private retryPlayback(event: Record<string, Object>): void {
++    const attempt = fieldNumber(this.state, 'resolveAttempt') + 1;
++    this.state['resolveAttempt'] = attempt;
++    this.state['retryVisible'] = false;
++    const outcome = this.resolveOutcome(event);
++    if (outcome === 'success') {
++      const audioUrl = fieldText(event, 'audioUrl');
++      const durationMillis = fieldNumber(event, 'durationMillis');
++      if (audioUrl.length > 0) {
++        this.state['audioUrl'] = audioUrl;
++      }
++      this.state['audioResolved'] = fieldText(this.state, 'audioUrl').length > 0;
++      this.state['hasError'] = false;
++      this.state['errorCode'] = '';
++      this.player.prepare(fieldText(this.state, 'audioUrl'), fieldText(this.state, 'captionsUrl'),
++        fieldNumber(this.state, 'durationMillis'));
++      this.player.requestPlay();
++      this.player.onPrepared(audioUrl, durationMillis);
++      this.syncTransportState();
++      this.emit({ name: 'readAloudRetry', attempt: attempt, result: 'success' });
++      return;
++    }
++    this.state['hasError'] = true;
++    this.state['retryVisible'] = true;
++    if (fieldText(this.state, 'errorCode').length === 0) {
++      this.state['errorCode'] = 'network';
++    }
++    this.player.onError(fieldText(this.state, 'errorCode'));
++    this.syncTransportState();
++    this.emit({
++      name: 'readAloudRetry',
++      attempt: attempt,
++      result: 'failure',
++      code: fieldText(this.state, 'errorCode')
++    });
++  }
++
++  private mediaProgress(event: Record<string, Object>): void {
++    const position = fieldNumber(event, 'positionMillis');
++    this.player.seek(position);
++    this.syncTransportState();
++    this.emit({ name: 'readAloudProgress', positionMillis: fieldNumber(this.state, 'positionMillis') });
++  }
++
++  private onBackground(): void {
++    this.player.pause();
++    this.syncTransportState();
++    this.emit({
++      name: 'readAloudBackgrounded',
++      result: 'paused',
++      positionMillis: fieldNumber(this.state, 'positionMillis')
++    });
++  }
++
++  private onForeground(): void {
++    this.emit({ name: 'readAloudForegrounded', result: 'foreground' });
++  }
++
++  private releaseMedia(): void {
++    this.player.release();
++    this.syncTransportState();
++    this.emit({ name: 'readAloudReleased', result: 'released' });
++  }
++
++  private resolveOutcome(event: Record<string, Object>): string {
++    const external = fieldText(this.external, 'retryResult').toLowerCase();
++    if (external.length > 0) {
++      return external;
++    }
++    if (fieldText(event, 'audioUrl').length > 0) {
++      return 'success';
++    }
++    return 'failure';
++  }
++
++  private ineligibilityReason(): string {
++    if (!fieldBoolean(this.state, 'moduleEnabled', true)) {
++      return 'module_disabled';
++    }
++    return 'experiment';
++  }
++
++  private syncTransportState(): void {
++    this.state['isPlaying'] = this.player.isPlaying();
++    this.state['isBuffering'] = this.player.isBuffering();
++    this.state['playWhenReady'] = this.player.isPlayPending();
++    this.state['hasStartedPlayback'] = this.player.hasStartedPlayback();
++    this.state['positionMillis'] = this.player.getPositionMillis();
++    this.state['durationMillis'] = this.player.getDurationMillis();
++    this.state['audioResolved'] = this.player.hasSource();
++    this.state['hasError'] = this.player.hasError();
++    this.state['errorCode'] = this.player.getErrorCode();
++  }
++
++  private emit(effect: FeatureEffect): void {
++    if (this.sink === undefined) {
++      return;
++    }
++    this.sink(effect);
++  }
++}
+diff --git a/entry/src/main/ets/model/readaloud/ReadAloudLifecycle.ets b/entry/src/main/ets/model/readaloud/ReadAloudLifecycle.ets
+new file mode 100644
+index 0000000..7394c10
+--- /dev/null
++++ b/entry/src/main/ets/model/readaloud/ReadAloudLifecycle.ets
+@@ -0,0 +1,35 @@
++import { FeaturePageOwner } from '../../integration/FeaturePageIntegration';
++
++/**
++ * Bridges the application lifecycle to the rendered Home feed page.
++ *
++ * The UIAbility publishes foreground and background transitions here; the page
++ * owner registered by the Home feed turns them into read-aloud events so an
++ * audible lead section is suspended when the app leaves the foreground.
++ */
++export class ReadAloudLifecycle {
++  private static registered: boolean = false;
++  private static owner?: FeaturePageOwner;
++
++  /** Registers the rendered page owner as the read-aloud lifecycle target. */
++  static register(owner: FeaturePageOwner): void {
++    ReadAloudLifecycle.owner = owner;
++    ReadAloudLifecycle.registered = true;
++  }
++
++  /** Drops the registered page owner, for example when the feed is disposed. */
++  static unregister(): void {
++    ReadAloudLifecycle.registered = false;
++    ReadAloudLifecycle.owner = undefined;
++  }
++
++  /** Publishes a lifecycle event to the registered page owner. */
++  static async notify(name: string): Promise<void> {
++    if (!ReadAloudLifecycle.registered) {
++      return;
++    }
++    const event: Record<string, Object> = {};
++    event['name'] = name;
++    await ReadAloudLifecycle.owner?.dispatch(event);
++  }
++}
+diff --git a/entry/src/main/ets/model/readaloud/ReadAloudPlayer.ets b/entry/src/main/ets/model/readaloud/ReadAloudPlayer.ets
+new file mode 100644
+index 0000000..4243ae2
+--- /dev/null
++++ b/entry/src/main/ets/model/readaloud/ReadAloudPlayer.ets
+@@ -0,0 +1,209 @@
++import { fieldBoolean, fieldNumber, fieldText } from './ReadAloudState';
++
++/**
++ * Transport model of the lead-section reader.
++ *
++ * The Home feed card owns a single reader per card. The transport keeps the
++ * facts that only the media stack owns (source, buffering, position, failure)
++ * while the read-aloud controller mirrors them into the observable card state.
++ */
++
++export const TRANSPORT_IDLE: string = 'idle';
++export const TRANSPORT_LOADING: string = 'loading';
++export const TRANSPORT_READY: string = 'ready';
++export const TRANSPORT_PLAYING: string = 'playing';
++export const TRANSPORT_PAUSED: string = 'paused';
++export const TRANSPORT_ENDED: string = 'ended';
++export const TRANSPORT_ERROR: string = 'error';
++export const TRANSPORT_RELEASED: string = 'released';
++
++export class ReadAloudPlayer {
++  private transport: string = TRANSPORT_IDLE;
++  private audioUrl: string = '';
++  private captionsUrl: string = '';
++  private durationMillis: number = 0;
++  private positionMillis: number = 0;
++  private sourceResolved: boolean = false;
++  private playPending: boolean = false;
++  private startedPlayback: boolean = false;
++  private errorCode: string = '';
++
++  /** Rehydrates the transport from a persisted or restored card state. */
++  restore(state: Record<string, Object>): void {
++    this.audioUrl = fieldText(state, 'audioUrl');
++    this.captionsUrl = fieldText(state, 'captionsUrl');
++    this.durationMillis = fieldNumber(state, 'durationMillis');
++    this.positionMillis = fieldNumber(state, 'positionMillis');
++    this.playPending = fieldBoolean(state, 'playWhenReady', false);
++    this.startedPlayback = fieldBoolean(state, 'hasStartedPlayback', false) ||
++      fieldBoolean(state, 'isPlaying', false);
++    this.errorCode = fieldText(state, 'errorCode');
++    this.sourceResolved = fieldBoolean(state, 'audioResolved', false) || this.audioUrl.length > 0;
++    if (fieldBoolean(state, 'hasError', false)) {
++      this.transport = TRANSPORT_ERROR;
++    } else if (fieldBoolean(state, 'isPlaying', false)) {
++      this.transport = TRANSPORT_PLAYING;
++    } else if (fieldBoolean(state, 'isBuffering', false)) {
++      this.transport = TRANSPORT_LOADING;
++    } else if (this.playPending) {
++      this.transport = TRANSPORT_LOADING;
++    } else if (this.sourceResolved) {
++      this.transport = TRANSPORT_READY;
++    } else {
++      this.transport = TRANSPORT_IDLE;
++    }
++  }
++
++  /** Starts loading a resolved media source, together with its caption track. */
++  prepare(audioUrl: string, captionsUrl: string, durationMillis: number): void {
++    if (audioUrl.length > 0) {
++      this.audioUrl = audioUrl;
++    }
++    if (captionsUrl.length > 0) {
++      this.captionsUrl = captionsUrl;
++    }
++    if (durationMillis > 0) {
++      this.durationMillis = durationMillis;
++    }
++    this.sourceResolved = this.sourceResolved || audioUrl.length > 0;
++    this.transport = TRANSPORT_LOADING;
++    this.errorCode = '';
++  }
++
++  /** Reports that the media stack finished preparing the source. */
++  onPrepared(audioUrl: string, durationMillis: number): void {
++    if (audioUrl.length > 0) {
++      this.audioUrl = audioUrl;
++    }
++    if (durationMillis > 0) {
++      this.durationMillis = durationMillis;
++    }
++    this.sourceResolved = this.sourceResolved || this.audioUrl.length > 0;
++    this.transport = TRANSPORT_READY;
++    this.errorCode = '';
++    if (this.playPending) {
++      this.start();
++    }
++  }
++
++  /** Records the play intent; playback starts as soon as the source is ready. */
++  requestPlay(): void {
++    this.playPending = true;
++    if (this.transport === TRANSPORT_READY || this.transport === TRANSPORT_PAUSED ||
++      this.transport === TRANSPORT_PLAYING || this.transport === TRANSPORT_ENDED) {
++      this.start();
++    } else if (this.transport === TRANSPORT_IDLE) {
++      this.transport = TRANSPORT_LOADING;
++    }
++  }
++
++  /** Suspends playback and drops a pending play intent. */
++  pause(): void {
++    this.playPending = false;
++    if (this.transport === TRANSPORT_PLAYING || this.transport === TRANSPORT_LOADING) {
++      this.transport = TRANSPORT_PAUSED;
++    }
++  }
++
++  /** Moves the play head to the given position. */
++  seek(positionMillis: number): void {
++    this.positionMillis = positionMillis < 0 ? 0 : positionMillis;
++    if (this.transport === TRANSPORT_ENDED) {
++      this.transport = this.sourceResolved ? TRANSPORT_READY : TRANSPORT_IDLE;
++    }
++  }
++
++  /** Reports a media stack failure; the card offers a retry affordance. */
++  onError(code: string): void {
++    this.transport = TRANSPORT_ERROR;
++    this.errorCode = code.length > 0 ? code : 'unknown';
++    this.playPending = false;
++  }
++
++  /** Reports that the lead section was read to its end. */
++  onEnded(): void {
++    this.transport = TRANSPORT_ENDED;
++    this.positionMillis = 0;
++    this.playPending = false;
++  }
++
++  /** Releases the transport; the card must resolve the media again to play. */
++  release(): void {
++    this.transport = TRANSPORT_RELEASED;
++    this.sourceResolved = false;
++    this.playPending = false;
++    this.startedPlayback = false;
++    this.positionMillis = 0;
++    this.durationMillis = 0;
++    this.audioUrl = '';
++    this.captionsUrl = '';
++    this.errorCode = '';
++  }
++
++  /** Drops the current session without touching the resolved media. */
++  reset(): void {
++    this.transport = TRANSPORT_IDLE;
++    this.sourceResolved = false;
++    this.playPending = false;
++    this.startedPlayback = false;
++    this.positionMillis = 0;
++    this.durationMillis = 0;
++    this.audioUrl = '';
++    this.captionsUrl = '';
++    this.errorCode = '';
++  }
++
++  private start(): void {
++    this.transport = TRANSPORT_PLAYING;
++    this.startedPlayback = true;
++    this.playPending = false;
++  }
++
++  getTransport(): string {
++    return this.transport;
++  }
++
++  isPlaying(): boolean {
++    return this.transport === TRANSPORT_PLAYING;
++  }
++
++  isBuffering(): boolean {
++    return this.transport === TRANSPORT_LOADING;
++  }
++
++  isPlayPending(): boolean {
++    return this.playPending;
++  }
++
++  hasStartedPlayback(): boolean {
++    return this.startedPlayback;
++  }
++
++  hasError(): boolean {
++    return this.transport === TRANSPORT_ERROR;
++  }
++
++  hasSource(): boolean {
++    return this.sourceResolved;
++  }
++
++  getErrorCode(): string {
++    return this.errorCode;
++  }
++
++  getPositionMillis(): number {
++    return this.positionMillis;
++  }
++
++  getDurationMillis(): number {
++    return this.durationMillis;
++  }
++
++  getAudioUrl(): string {
++    return this.audioUrl;
++  }
++
++  getCaptionsUrl(): string {
++    return this.captionsUrl;
++  }
++}
+diff --git a/entry/src/main/ets/model/readaloud/ReadAloudState.ets b/entry/src/main/ets/model/readaloud/ReadAloudState.ets
+new file mode 100644
+index 0000000..14a78a1
+--- /dev/null
++++ b/entry/src/main/ets/model/readaloud/ReadAloudState.ets
+@@ -0,0 +1,119 @@
++/**
++ * Canonical vocabulary of the Home feed lead-section read-aloud module.
++ *
++ * The module is rendered by the Home feed page owner and owns exactly one audio
++ * player per eligible card. The fields declared here form the observable
++ * contract of that player: the page owner mirrors them into the platform
++ * preferences store so an interrupted card can be restored, and the read-aloud
++ * card UI renders straight from them.
++ */
++
++/** Surface rendered by the Home feed before a read-aloud card is opened. */
++export const HOME_SURFACE: string = 'home';
++
++/** Surface rendered while a read-aloud card owns the lead-section player. */
++export const READ_ALOUD_SURFACE: string = 'read_aloud_card';
++
++/** Experiment buckets that keep the read-aloud module switched off. */
++export const INELIGIBLE_EXPERIMENT_GROUPS: string[] = ['control', 'holdout', 'off', 'disabled', 'none'];
++
++/** Languages the lead-section reader is able to pronounce. */
++export const SUPPORTED_LANGUAGES: string[] = [
++  'ar', 'bg', 'bn', 'ca', 'cs', 'da', 'de', 'el', 'en', 'eo', 'es', 'et', 'eu', 'fa', 'fi', 'fr', 'gl',
++  'he', 'hi', 'hr', 'hu', 'hy', 'id', 'is', 'it', 'ja', 'ko', 'lt', 'lv', 'ms', 'nb', 'nl', 'no', 'pl',
++  'pt', 'ro', 'ru', 'simple', 'sk', 'sl', 'sr', 'sv', 'sw', 'ta', 'te', 'th', 'tr', 'uk', 'ur', 'vi', 'zh'
++];
++
++/** True when the record carries the given field. */
++export function hasField(source: Record<string, Object>, key: string): boolean {
++  return Object.keys(source).indexOf(key) >= 0;
++}
++
++/** Reads a field as text, tolerating absent fields and non string payloads. */
++export function fieldText(source: Record<string, Object>, key: string): string {
++  if (!hasField(source, key)) {
++    return '';
++  }
++  return String(source[key]);
++}
++
++/** Reads a field as a number, falling back to zero for absent or broken payloads. */
++export function fieldNumber(source: Record<string, Object>, key: string): number {
++  const parsed = Number(fieldText(source, key));
++  return isNaN(parsed) ? 0 : parsed;
++}
++
++/** Reads a field as a boolean, falling back to the supplied default. */
++export function fieldBoolean(source: Record<string, Object>, key: string, fallback: boolean): boolean {
++  const text = fieldText(source, key).toLowerCase();
++  if (text === 'true' || text === '1' || text === 'yes') {
++    return true;
++  }
++  if (text === 'false' || text === '0' || text === 'no') {
++    return false;
++  }
++  return fallback;
++}
++
++/**
++ * Builds the canonical read-aloud state with every observable field present.
++ *
++ * Keeping the defaults explicit means the card UI and the persisted snapshot
++ * always observe a value for every field, even before the first event arrives.
++ */
++export function defaultReadAloudState(): Record<string, Object> {
++  const defaults: Record<string, Object> = {};
++  defaults['surface'] = '';
++  defaults['language'] = '';
++  defaults['experimentGroup'] = '';
++  defaults['moduleEnabled'] = true;
++  defaults['moduleOpen'] = false;
++  defaults['topicId'] = '';
++  defaults['pageId'] = 0;
++  defaults['audioResolved'] = false;
++  defaults['captionsResolved'] = false;
++  defaults['audioUrl'] = '';
++  defaults['captionsUrl'] = '';
++  defaults['audioRevisionId'] = 0;
++  defaults['durationMillis'] = 0;
++  defaults['cueCount'] = 0;
++  defaults['positionMillis'] = 0;
++  defaults['isPlaying'] = false;
++  defaults['isBuffering'] = false;
++  defaults['playWhenReady'] = false;
++  defaults['hasStartedPlayback'] = false;
++  defaults['isInFocus'] = false;
++  defaults['hasError'] = false;
++  defaults['retryVisible'] = false;
++  defaults['resolveAttempt'] = 0;
++  defaults['errorCode'] = '';
++  return defaults;
++}
++
++/** True when the read-aloud module is enabled for the current account. */
++export function isModuleEnabled(state: Record<string, Object>): boolean {
++  return fieldBoolean(state, 'moduleEnabled', true);
++}
++
++/** True when the current experiment bucket exposes the read-aloud module. */
++export function isExperimentEnabled(state: Record<string, Object>): boolean {
++  const group = fieldText(state, 'experimentGroup').toLowerCase();
++  if (group.length === 0) {
++    return true;
++  }
++  return INELIGIBLE_EXPERIMENT_GROUPS.indexOf(group) < 0;
++}
++
++/** True when the lead-section reader supports the feed language. */
++export function isLanguageSupported(state: Record<string, Object>): boolean {
++  const language = fieldText(state, 'language').toLowerCase();
++  if (language.length === 0) {
++    return true;
++  }
++  return SUPPORTED_LANGUAGES.indexOf(language) >= 0;
++}
++
++/** True when a card of the current feed is eligible for the read-aloud module. */
++export function isModuleEligible(state: Record<string, Object>): boolean {
++  return isModuleEnabled(state) && isExperimentEnabled(state) && isLanguageSupported(state);
++}
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index 182f878..12d7eac 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -1,21 +1,140 @@
+ import { common } from '@kit.AbilityKit';
+ import { CallbackFeaturePageOwner, FeatureEffect, FeatureInput, FeatureLeaf, FeaturePageOwner } from '../integration/FeaturePageIntegration';
+ import { FeatureStore } from '../model/FeatureStore';
++import { ReadAloudLifecycle } from '../model/readaloud/ReadAloudLifecycle';
++import { fieldBoolean, fieldNumber, fieldText } from '../model/readaloud/ReadAloudState';
+ 
+ class LocalLeaf implements FeatureLeaf { emit(effect: FeatureEffect): void {} }
+ function record(value: string): Record<string, Object> { return JSON.parse(value) as Record<string, Object>; }
++function payload(name: string, extra: string): Record<string, Object> { return JSON.parse('{"name":"' + name + '"' + extra + '}') as Record<string, Object>; }
++function formatTime(millis: number): string {
++  const totalSeconds = Math.floor(millis / 1000);
++  const minutes = Math.floor(totalSeconds / 60);
++  const seconds = totalSeconds % 60;
++  const padded = seconds < 10 ? '0' + String(seconds) : String(seconds);
++  return String(minutes) + ':' + padded;
++}
+ 
+ @Entry
+ @Component
+ struct Index {
+   @State status: string = 'ready';
++  @State surface: string = 'home';
++  @State topicId: string = '';
++  @State feedTopic: string = 'history';
++  @State isPlaying: boolean = false;
++  @State isBuffering: boolean = false;
++  @State hasError: boolean = false;
++  @State retryVisible: boolean = false;
++  @State durationMillis: number = 0;
++  @State positionMillis: number = 0;
++  @State cueCount: number = 0;
++  @State progressFraction: number = 0;
+   private store: FeatureStore = new FeatureStore();
+   private runtimeOwnerId: string = 'ReadAloudIndex:' + String(Date.now());
++
+   async aboutToAppear(): Promise<void> {
+-    const context = getContext(this) as common.UIAbilityContext;
+-    const input: FeatureInput = { sessionId: 'normal-launch', state: record('{"surface":"main"}'), persistence: record('{}'), external: record('{}'), leaf: new LocalLeaf() };
+-    await this.createRuntimeOwner().mount(context, input);
++    try {
++      const context = getContext(this) as common.UIAbilityContext;
++      const input: FeatureInput = {
++        sessionId: 'normal-launch',
++        state: record('{"surface":"home","language":"en","experimentGroup":"treatment","moduleEnabled":true}'),
++        persistence: record('{}'),
++        external: record('{}'),
++        leaf: new LocalLeaf()
++      };
++      const owner = this.createRuntimeOwner();
++      ReadAloudLifecycle.register(owner);
++      await owner.mount(context, input);
++    } catch (error) {
++      this.status = 'read-aloud module unavailable';
++    }
++    this.syncUi();
++  }
++
++  aboutToDisappear(): void {
++    ReadAloudLifecycle.unregister();
++    void this.store.dispatch(payload('releaseMedia', ''));
++    this.syncUi();
++  }
++
++  createRuntimeOwner(): FeaturePageOwner {
++    const store = this.store;
++    const ownerId = this.runtimeOwnerId;
++    return new CallbackFeaturePageOwner(
++      async (context: common.UIAbilityContext, input: FeatureInput): Promise<void> => { await store.mount(context, input); },
++      async (event: Record<string, Object>): Promise<void> => { await store.dispatch(event); this.syncUi(); },
++      (): Record<string, Object> => store.currentState(),
++      (): Record<string, Object> => store.currentPersistence(),
++      (): boolean => store.featureAvailable(),
++      (): string => ownerId);
++  }
++
++  private syncUi(): void {
++    const state = this.store.currentState();
++    this.status = JSON.stringify(state);
++    this.surface = fieldText(state, 'surface');
++    this.topicId = fieldText(state, 'topicId');
++    this.isPlaying = fieldBoolean(state, 'isPlaying', false);
++    this.isBuffering = fieldBoolean(state, 'isBuffering', false);
++    this.hasError = fieldBoolean(state, 'hasError', false);
++    this.retryVisible = fieldBoolean(state, 'retryVisible', false);
++    this.durationMillis = fieldNumber(state, 'durationMillis');
++    this.positionMillis = fieldNumber(state, 'positionMillis');
++    this.cueCount = fieldNumber(state, 'cueCount');
++    this.progressFraction = this.durationMillis > 0 ? this.positionMillis / this.durationMillis : 0;
++  }
++
++  private async openModule(): Promise<void> {
++    await this.store.dispatch(payload('openReadAloudModule', ',"topicId":"' + this.feedTopic + '"'));
++    this.syncUi();
++  }
++
++  private async togglePlayback(): Promise<void> {
++    await this.store.dispatch(payload(this.isPlaying ? 'pressPause' : 'pressPlay', ''));
++    this.syncUi();
++  }
++
++  private async seekTo(fraction: number): Promise<void> {
++    await this.store.dispatch(payload('scrubToFraction', ',"fraction":' + String(fraction)));
++    this.syncUi();
++  }
++
++  private async retry(): Promise<void> {
++    await this.store.dispatch(payload('retryPlayback', ''));
++    this.syncUi();
++  }
++
++  build() {
++    Column({ space: 18 }) {
++      Text('Wikipedia — Home feed lead-section read aloud').fontSize(28).fontWeight(FontWeight.Bold);
++      Text(this.surface === 'read_aloud_card' ? 'Read-aloud card open for ' + this.topicId : 'Home feed').fontSize(16);
++      Column({ space: 12 }) {
++        Row({ space: 12 }) {
++          Text('Read aloud').fontSize(20).fontWeight(FontWeight.Medium);
++          Blank();
++          Text(this.cueCount > 0 ? String(this.cueCount) + ' captions' : 'No captions').fontSize(14).fontColor('#666666');
++        }.width('100%');
++        Slider({ value: this.progressFraction, min: 0, max: 1, step: 0.01 })
++          .onChange((value: number) => {
++            this.progressFraction = value;
++            void this.seekTo(value);
++          });
++        Row({ space: 12 }) {
++          Text(formatTime(this.positionMillis)).fontSize(12);
++          Blank();
++          Text(formatTime(this.durationMillis)).fontSize(12);
++        }.width('100%');
++        Row({ space: 12 }) {
++          Button(this.isPlaying ? 'Pause' : 'Play').onClick(() => { void this.togglePlayback(); });
++          if (this.hasError && this.retryVisible) {
++            Button('Retry').onClick(() => { void this.retry(); });
++          }
++          Button('Open read aloud').onClick(() => { void this.openModule(); });
++        }
++        Text(this.isBuffering ? 'Buffering…' : (this.isPlaying ? 'Playing' : (this.hasError ? 'Playback failed' : 'Idle'))).fontSize(14);
++      }.width('100%').padding(16).backgroundColor('#F2F2F7').borderRadius(12);
++      Text(this.status).fontSize(12);
++    }.width('100%').height('100%').padding(24)
+   }
+-  createRuntimeOwner(): FeaturePageOwner { const store = this.store; const ownerId = this.runtimeOwnerId; return new CallbackFeaturePageOwner(async (context, input) => store.mount(context, input), async (event) => { await store.dispatch(event); this.status = JSON.stringify(store.currentState()); }, () => store.currentState(), () => store.currentPersistence(), () => store.featureAvailable(), () => ownerId); }
+-  build() { Column({ space: 18 }) { Text('Wikipedia — Home feed lead-section read aloud').fontSize(28).fontWeight(FontWeight.Bold); Text(this.status).fontSize(16); Button('Primary action').onClick(() => { void this.store.dispatch(record('{"name":"primaryAction"}')).then(() => { this.status = JSON.stringify(this.store.currentState()); }); }); }.width('100%').height('100%').padding(24) }
+ }

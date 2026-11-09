@@ -188,6 +188,8 @@ def audit_sessions(root_id: str, candidate: Path, load_session: Callable[[str], 
     allowed = set(allowed_shell_commands)
     sessions, records, violations = [], [], []
     seen, visiting = set(), set()
+    expected_parents: dict[str, str | None] = {}
+    reused_references: list[dict] = []
     coverage = True
 
     def issue(code, sid, call=None, *, incomplete=False):
@@ -197,7 +199,11 @@ def audit_sessions(root_id: str, candidate: Path, load_session: Callable[[str], 
             coverage = False
 
     def target(value, sid, call, key):
-        if not value or value.startswith('~') or '$' in value or '\0' in value:
+        # Glob/list/grep outputs are concrete tool-resolved paths. A literal '$'
+        # in a returned filename (for example a Java inner-class artifact) is not
+        # a shell expansion and can be resolved normally.
+        unresolved_expansion = key != 'returnedPath' and (value.startswith('~') or '$' in value)
+        if not value or unresolved_expansion or '\0' in value:
             issue('unresolved_path', sid, call, incomplete=True)
             return {'key': key, 'valueSha256': sha(value.encode()), 'insideCandidate': False}
         expanded = Path(value)
@@ -216,12 +222,18 @@ def audit_sessions(root_id: str, candidate: Path, load_session: Callable[[str], 
             issue('session_cycle', sid, incomplete=True)
             return
         if sid in seen:
-            issue('reused_child_session', sid, incomplete=True)
+            if expected_parents.get(sid) != expected_parent:
+                issue('reused_child_parent_mismatch', sid, incomplete=True)
+            else:
+                # The export is taken after the root run, so one audited export
+                # covers every invocation of the same child session.
+                reused_references.append({'sessionID': sid, 'parentID': expected_parent})
             return
         if len(seen) >= max_sessions:
             issue('session_limit_exceeded', sid, incomplete=True)
             return
         seen.add(sid)
+        expected_parents[sid] = expected_parent
         visiting.add(sid)
         try:
             raw = load_session(sid)
@@ -247,10 +259,25 @@ def audit_sessions(root_id: str, candidate: Path, load_session: Callable[[str], 
             issue('missing_session_directory', sid, incomplete=True)
         else:
             session['directory'] = target(location, sid, None, 'sessionDirectory')
-        if (info.get('outcome') not in {'succeeded', 'failed', 'cancelled'} or
-                not messages or not isinstance(messages[-1], dict) or messages[-1].get('type') != 'idle' or
-                messages[-1].get('outcome') != info.get('outcome') or
-                not isinstance(info.get('time', {}).get('idle'), int)):
+        last = messages[-1] if messages and isinstance(messages[-1], dict) else {}
+        idle_terminal = (
+            info.get('outcome') in {'succeeded', 'failed', 'cancelled'} and
+            last.get('type') == 'idle' and last.get('outcome') == info.get('outcome') and
+            isinstance(info.get('time', {}).get('idle'), int)
+        )
+        error = last.get('error') if isinstance(last.get('error'), dict) else {}
+        interrupted_terminal = (
+            info.get('outcome') is None and last.get('type') == 'assistant' and
+            last.get('finish') == 'error' and error.get('type') == 'aborted' and
+            error.get('message') == 'Step interrupted' and
+            isinstance(last.get('time', {}).get('completed'), int)
+        )
+        session['terminalEvidence'] = (
+            {'kind': 'idle', 'outcome': info.get('outcome')} if idle_terminal else
+            {'kind': 'interrupted_assistant', 'outcome': 'cancelled'} if interrupted_terminal else
+            {'kind': 'unverified'}
+        )
+        if not (idle_terminal or interrupted_terminal):
             issue('session_not_terminal', sid, incomplete=True)
         ids = set()
         background_shells: dict[str, str] = {}
@@ -431,6 +458,7 @@ def audit_sessions(root_id: str, candidate: Path, load_session: Callable[[str], 
     visit(root_id)
     return {'schemaVersion': 1, 'rootSessionID': root_id, 'candidate': str(root),
             'session_logs': sessions, 'records': records, 'violations': violations,
+            'reusedSessionReferences': reused_references,
             'complete': coverage, 'valid': coverage and not violations,
             'independentChildInventoryChecked': discover_children is not None,
             'scope': 'Recorded CLI tool events and current path resolution, not OS syscall confinement. '

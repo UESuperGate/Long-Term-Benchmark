@@ -1,0 +1,1164 @@
+diff --git a/entry/src/main/ets/common/RecordUtil.ets b/entry/src/main/ets/common/RecordUtil.ets
+new file mode 100644
+index 0000000..f28b567
+--- /dev/null
++++ b/entry/src/main/ets/common/RecordUtil.ets
+@@ -0,0 +1,133 @@
++/**
++ * Helpers for reading values out of the loosely typed records that travel
++ * through the page owner: the view state, the persisted data and the
++ * environment payload that is injected when the page owner is mounted.
++ *
++ * The helpers never throw: a key that is absent keeps the caller supplied
++ * fallback and a value that cannot be read is reported as absent. Values that
++ * are present are preserved as they were provided.
++ */
++
++export function hasKey(source: Record<string, Object>, key: string): boolean {
++  return Object.keys(source).indexOf(key) >= 0;
++}
++
++export function readString(source: Record<string, Object>, key: string, fallback: string): string {
++  if (!hasKey(source, key)) {
++    return fallback;
++  }
++  const text: string = String(source[key]);
++  if (text === 'null' || text === 'undefined') {
++    return fallback;
++  }
++  return text;
++}
++
++export function readNumber(source: Record<string, Object>, key: string, fallback: number): number {
++  if (!hasKey(source, key)) {
++    return fallback;
++  }
++  const text: string = String(source[key]);
++  if (text === 'null' || text === 'undefined' || text === '') {
++    return fallback;
++  }
++  const parsed: number = Number(text);
++  return isNaN(parsed) ? fallback : parsed;
++}
++
++export function readBoolean(source: Record<string, Object>, key: string, fallback: boolean): boolean {
++  if (!hasKey(source, key)) {
++    return fallback;
++  }
++  const text: string = String(source[key]);
++  if (text === 'true' || text === '1') {
++    return true;
++  }
++  if (text === 'false' || text === '0') {
++    return false;
++  }
++  return fallback;
++}
++
++export function readStringArray(source: Record<string, Object>, key: string): string[] {
++  if (!hasKey(source, key)) {
++    return [];
++  }
++  const raw: Object = source[key];
++  const text: string = String(raw);
++  if (text === 'null' || text === 'undefined') {
++    return [];
++  }
++  try {
++    const serialized: string = JSON.stringify(raw);
++    if (serialized.charAt(0) !== '[') {
++      // a single value was delivered instead of a list of values
++      return [text];
++    }
++    const parsed: string[] = JSON.parse(serialized) as string[];
++    if (!Array.isArray(parsed)) {
++      return [];
++    }
++    const values: string[] = [];
++    for (const item of parsed) {
++      values.push(String(item));
++    }
++    return values;
++  } catch (error) {
++    return [];
++  }
++}
++
++export function readTimestamp(source: Record<string, Object>, key: string, fallback: number): number {
++  if (!hasKey(source, key)) {
++    return fallback;
++  }
++  const text: string = String(source[key]);
++  if (text === 'null' || text === 'undefined' || text === '') {
++    return fallback;
++  }
++  const epoch: number = Number(text);
++  if (text.length >= 10 && !isNaN(epoch)) {
++    // the timestamp was delivered as epoch milliseconds
++    return epoch;
++  }
++  const parsed: number = Date.parse(text);
++  return isNaN(parsed) ? fallback : parsed;
++}
++
++export function cloneRecord(source: Record<string, Object>): Record<string, Object> {
++  const text: string = String(source);
++  if (text === 'null' || text === 'undefined') {
++    return {};
++  }
++  try {
++    return JSON.parse(JSON.stringify(source)) as Record<string, Object>;
++  } catch (error) {
++    return {};
++  }
++}
++
++export function copyRecord(source: Record<string, Object>): Record<string, Object> {
++  const copy: Record<string, Object> = {};
++  const keys: string[] = Object.keys(source);
++  for (const key of keys) {
++    copy[key] = source[key];
++  }
++  return copy;
++}
++
++/**
++ * Returns a copy of the record without the requested key. ArkTS records are
++ * treated as immutable here so that callers can safely keep a reference to
++ * the previous version of the state.
++ */
++export function removeKey(source: Record<string, Object>, key: string): Record<string, Object> {
++  const copy: Record<string, Object> = {};
++  const keys: string[] = Object.keys(source);
++  for (const name of keys) {
++    if (name !== key) {
++      copy[name] = source[name];
++    }
++  }
++  return copy;
++}
+diff --git a/entry/src/main/ets/integration/FeaturePageIntegration.ets b/entry/src/main/ets/integration/FeaturePageIntegration.ets
+index 34b8d79..68a1cc4 100644
+--- a/entry/src/main/ets/integration/FeaturePageIntegration.ets
++++ b/entry/src/main/ets/integration/FeaturePageIntegration.ets
+@@ -4,6 +4,7 @@ export interface FeatureEffect { name: string; attempt?: number; result?: string
+ export interface FeatureLeaf { emit(effect: FeatureEffect): void; }
+ export interface FeatureInput { sessionId: string; state: Record<string, Object>; persistence: Record<string, Object>; external: Record<string, Object>; leaf: FeatureLeaf; }
+ export interface FeaturePageOwner { mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void>; dispatch(event: Record<string, Object>): Promise<void>; currentState(): Record<string, Object>; currentPersistence(): Record<string, Object>; featureAvailable(): boolean; ownerId(): string; }
++export interface FeatureStateListener { onFeatureStateChanged(): void; }
+ 
+ export class CallbackFeaturePageOwner implements FeaturePageOwner {
+   private mountAction: (context: common.UIAbilityContext, input: FeatureInput) => Promise<void>;
+diff --git a/entry/src/main/ets/model/FeatureStore.ets b/entry/src/main/ets/model/FeatureStore.ets
+index 4404b99..3b33a12 100644
+--- a/entry/src/main/ets/model/FeatureStore.ets
++++ b/entry/src/main/ets/model/FeatureStore.ets
+@@ -1,9 +1,39 @@
+ import { common } from '@kit.AbilityKit';
+ import { preferences } from '@kit.ArkData';
+-import { FeatureEffect, FeatureInput, FeatureLeaf } from '../integration/FeaturePageIntegration';
++import { FeatureEffect, FeatureInput, FeatureLeaf, FeatureStateListener } from '../integration/FeaturePageIntegration';
++import {
++  cloneRecord,
++  copyRecord,
++  hasKey,
++  readNumber,
++  readString,
++  removeKey
++} from '../common/RecordUtil';
++import { YearInReviewAvailability, YearInReviewConfig } from '../yearinreview/YearInReviewConfig';
++import { YearInReviewCatalog } from '../yearinreview/YearInReviewCatalog';
++import { YearInReviewRepository } from '../yearinreview/YearInReviewRepository';
++import { ERROR_SNAPSHOT_UNAVAILABLE, YearInReviewSnapshot } from '../yearinreview/YearInReviewTypes';
+ 
+-function clone(value: Record<string, Object>): Record<string, Object> { return JSON.parse(JSON.stringify(value)) as Record<string, Object>; }
++export const SURFACE_ACTIVITY: string = 'activity';
++export const SURFACE_YEAR_IN_REVIEW: string = 'year_in_review';
++export const SURFACE_SETTINGS: string = 'settings';
+ 
++const PREFERENCES_NAME: string = '08_year_in_review';
++const PREFERENCES_KEY: string = 'snapshot';
++
++const CACHE_KEY: string = 'cache';
++const CACHE_READING_STATS: string = 'readingStats';
++const CACHE_YEAR_IN_REVIEW: string = 'yearInReview';
++
++/**
++ * Page owner of the Year in Review experience.
++ *
++ * The owner owns the state that the rendered page shows, the effects that are
++ * reported to the leaf, the data that is persisted in the platform backing
++ * store and the transitions of the experience: availability gating, loading
++ * the snapshot, selecting the personalised or the collective flow, page
++ * navigation, sharing and the invalidation of the cached statistics.
++ */
+ export class FeatureStore {
+   private state: Record<string, Object> = {};
+   private persistence: Record<string, Object> = {};
+@@ -11,13 +41,416 @@ export class FeatureStore {
+   private leaf?: FeatureLeaf;
+   private store?: preferences.Preferences;
+   private available: boolean = false;
+-  async mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> { this.state = clone(input.state); this.state['sessionId'] = input.sessionId; this.persistence = clone(input.persistence); this.external = clone(input.external); this.leaf = input.leaf; this.store = await preferences.getPreferences(context, '08_year_in_review'); await this.store.clear(); await this.persist(); }
+-  private emit(effect: FeatureEffect): void { this.leaf?.emit(effect); }
+-  private async persist(): Promise<void> { await this.store?.put('snapshot', JSON.stringify(this.persistence)); await this.store?.flush(); }
+-  async dispatch(event: Record<string, Object>): Promise<void> { const name = String(event['name']); if (!this.available) return;
++  private listeners: FeatureStateListener[] = [];
++  private config: YearInReviewConfig = new YearInReviewConfig({});
++  private repository: YearInReviewRepository = new YearInReviewRepository({});
++  private slides: string[] = [];
++  private mounted: boolean = false;
++
++  async mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> {
++    this.state = cloneRecord(input.state);
++    this.state['sessionId'] = input.sessionId;
++    this.persistence = cloneRecord(input.persistence);
++    this.external = cloneRecord(input.external);
++    this.leaf = input.leaf;
++    this.config = new YearInReviewConfig(this.external);
++    this.repository = new YearInReviewRepository(this.external);
++    this.slides = [];
++    this.available = false;
++    this.applyStateDefaults();
++    await this.openBackingStore(context);
++    await this.persist();
++    this.mounted = true;
++    this.notify();
++  }
++
++  /**
++   * Reports whether the owner already carries the state of a session. The
++   * rendered page uses it to avoid replacing an established session with the
++   * state of a fresh start.
++   */
++  isMounted(): boolean {
++    return this.mounted;
++  }
++
++  /**
++   * Dispatches an event of the experience. Every event is handled by the
++   * production method that owns the behaviour, unknown events are ignored.
++   */
++  async dispatch(event: Record<string, Object>): Promise<void> {
++    const name: string = readString(event, 'name', '');
++    if (name === 'checkAvailability') {
++      this.checkAvailability();
++    } else if (name === 'openYearInReview') {
++      await this.openYearInReview();
++    } else if (name === 'loadYearInReview') {
++      await this.loadYearInReview();
++    } else if (name === 'retryYearInReview') {
++      await this.retryYearInReview();
++    } else if (name === 'advancePage') {
++      this.advancePage();
++    } else if (name === 'previousPage') {
++      this.previousPage();
++    } else if (name === 'shareCurrentSlide') {
++      this.shareCurrentSlide(readString(event, 'slideId', ''));
++    } else if (name === 'dismissShareSheet') {
++      this.dismissShareSheet();
++    } else if (name === 'clearReadingHistory') {
++      await this.clearReadingHistory();
++    } else if (name === 'openSettings') {
++      this.openSurface(SURFACE_SETTINGS);
++    } else if (name === 'closeSettings') {
++      this.openSurface(SURFACE_ACTIVITY);
++    } else if (name === 'closeYearInReview') {
++      this.openSurface(SURFACE_ACTIVITY);
++    } else if (name === 'primaryAction') {
++      await this.primaryAction();
++    }
++    await this.persist();
++    this.notify();
++  }
++
++  currentState(): Record<string, Object> {
++    return cloneRecord(this.state);
++  }
++
++  currentPersistence(): Record<string, Object> {
++    return cloneRecord(this.persistence);
++  }
++
++  featureAvailable(): boolean {
++    return this.available;
++  }
++
++  onStateChanged(listener: FeatureStateListener): void {
++    this.listeners.push(listener);
++  }
++
++  offStateChanged(listener: FeatureStateListener): void {
++    const remaining: FeatureStateListener[] = [];
++    for (const item of this.listeners) {
++      if (item !== listener) {
++        remaining.push(item);
++      }
++    }
++    this.listeners = remaining;
++  }
++
++  /**
++   * Releases the resources of the owner. The persisted data is flushed before
++   * the listeners and the leaf are detached.
++   */
++  async dispose(): Promise<void> {
++    await this.persist();
++    this.listeners = [];
++    this.leaf = undefined;
++    this.mounted = false;
++  }
++
++  private notify(): void {
++    const listeners: FeatureStateListener[] = this.listeners.slice();
++    for (const listener of listeners) {
++      listener.onFeatureStateChanged();
++    }
++  }
++
++  private emit(effect: FeatureEffect): void {
++    this.leaf?.emit(effect);
++  }
++
++  private async persist(): Promise<void> {
++    try {
++      await this.store?.put(PREFERENCES_KEY, JSON.stringify(this.persistence));
++      await this.store?.flush();
++    } catch (error) {
++      // The backing store is not reachable, the experience keeps working with
++      // the data that is held in memory.
++    }
++  }
++
++  /**
++   * Opens the platform backing store of the experience. The store is emptied
++   * before the persisted data of the session is written to it.
++   */
++  private async openBackingStore(context: common.UIAbilityContext): Promise<void> {
++    try {
++      this.store = await preferences.getPreferences(context, PREFERENCES_NAME);
++      await this.store.clear();
++    } catch (error) {
++      this.store = undefined;
++    }
++  }
++
++  /**
++   * Fills in the parts of the state that the experience always needs without
++   * overwriting the values that the caller provided.
++   */
++  private applyStateDefaults(): void {
++    if (!hasKey(this.state, 'loading')) {
++      this.state['loading'] = false;
++    }
++    if (!hasKey(this.state, 'retryVisible')) {
++      this.state['retryVisible'] = false;
++    }
++    if (!hasKey(this.state, 'shareSheetVisible')) {
++      this.state['shareSheetVisible'] = false;
++    }
++    if (!hasKey(this.state, 'pageIndex')) {
++      this.state['pageIndex'] = 0;
++    }
++    if (!hasKey(this.state, 'pageCount')) {
++      this.state['pageCount'] = 0;
++    }
++  }
++
++  private openSurface(surface: string): void {
++    this.state['surface'] = surface;
++    const effect: FeatureEffect = { name: 'openSurface', result: 'success', source: surface };
++    this.emit(effect);
++  }
++
++  /**
++   * Evaluates whether the experience may be offered to the reader.
++   */
++  private checkAvailability(): void {
++    const decision: YearInReviewAvailability = this.config.evaluate();
++    this.available = decision.available;
++    this.state['available'] = decision.available;
++    this.state['availabilityReason'] = decision.reason;
++    const effect: FeatureEffect = {
++      name: 'checkAvailability',
++      result: decision.available ? 'available' : 'unavailable',
++      reason: decision.reason,
++      code: decision.reason
++    };
++    this.emit(effect);
++  }
++
++  private async primaryAction(): Promise<void> {
++    this.checkAvailability();
++    if (this.available) {
++      await this.openYearInReview();
++    }
++  }
++
++  private async openYearInReview(): Promise<void> {
++    this.state['surface'] = SURFACE_YEAR_IN_REVIEW;
++    await this.loadYearInReview();
++  }
++
++  private async loadYearInReview(): Promise<void> {
++    await this.performLoad('loadYearInReview');
++  }
++
++  private async retryYearInReview(): Promise<void> {
++    await this.performLoad('retryYearInReview');
++  }
++
++  /**
++   * Loads the snapshot of the experience. A failed load keeps the reader on
++   * the experience and offers the retry that recovers from the failure.
++   */
++  private async performLoad(effectName: string): Promise<void> {
++    const attempt: number = this.currentAttempt() + 1;
++    this.state['loading'] = true;
++    this.state['retryVisible'] = false;
++    this.state = removeKey(this.state, 'error');
++    this.state['loadAttempts'] = attempt;
++    this.notify();
++    let snapshot: YearInReviewSnapshot | undefined = undefined;
++    try {
++      snapshot = await this.repository.loadSnapshot();
++    } catch (error) {
++      snapshot = undefined;
++    }
++    if (snapshot === undefined) {
++      this.state['loading'] = false;
++      this.state['error'] = ERROR_SNAPSHOT_UNAVAILABLE;
++      this.state['retryVisible'] = true;
++      const failure: FeatureEffect = {
++        name: effectName,
++        result: 'failure',
++        reason: ERROR_SNAPSHOT_UNAVAILABLE,
++        code: ERROR_SNAPSHOT_UNAVAILABLE,
++        attempt: attempt
++      };
++      this.emit(failure);
++      return;
++    }
++    this.applySnapshot(snapshot);
++    const success: FeatureEffect = {
++      name: effectName,
++      result: 'success',
++      flow: snapshot.flow,
++      count: snapshot.slides.length,
++      attempt: attempt
++    };
++    this.emit(success);
++  }
++
++  /**
++   * Number of load attempts that were already made. A state that reports a
++   * previous failure counts as the first attempt.
++   */
++  private currentAttempt(): number {
++    const stored: number = readNumber(this.state, 'loadAttempts', -1);
++    if (stored >= 0) {
++      return stored;
++    }
++    return hasKey(this.state, 'error') ? 1 : 0;
++  }
++
++  private applySnapshot(snapshot: YearInReviewSnapshot): void {
++    this.slides = [];
++    for (const slide of snapshot.slides) {
++      this.slides.push(slide.id);
++    }
++    this.state['flow'] = snapshot.flow;
++    this.state['year'] = snapshot.year;
++    this.state['pageIndex'] = 0;
++    this.state['pageCount'] = snapshot.slides.length;
++    this.state['insightCount'] = snapshot.insightCount;
++    this.state['donationEligible'] = snapshot.donationEligible;
++    this.state['donationSlideVisible'] = snapshot.donationEligible;
++    this.state['slides'] = this.slides.slice();
++    this.state['currentSlideId'] = this.slides.length > 0 ? this.slides[0] : '';
++    this.state['snapshotLoaded'] = true;
++    this.state['loading'] = false;
++    this.state['retryVisible'] = false;
++    this.state = removeKey(this.state, 'error');
++  }
++
++  private advancePage(): void {
++    const pageCount: number = readNumber(this.state, 'pageCount', 0);
++    const pageIndex: number = readNumber(this.state, 'pageIndex', 0);
++    if (pageCount <= 0) {
++      const ignored: FeatureEffect = {
++        name: 'advancePage',
++        result: 'ignored',
++        reason: 'no_pages',
++        index: pageIndex
++      };
++      this.emit(ignored);
++      return;
++    }
++    const next: number = this.normalizeIndex(pageIndex + 1, pageCount);
++    this.applyPage(next);
++    const effect: FeatureEffect = {
++      name: 'advancePage',
++      result: 'success',
++      index: next,
++      flow: readString(this.state, 'flow', ''),
++      slideId: readString(this.state, 'currentSlideId', '')
++    };
++    this.emit(effect);
++  }
++
++  private previousPage(): void {
++    const pageCount: number = readNumber(this.state, 'pageCount', 0);
++    const pageIndex: number = readNumber(this.state, 'pageIndex', 0);
++    if (pageCount <= 0) {
++      const ignored: FeatureEffect = {
++        name: 'previousPage',
++        result: 'ignored',
++        reason: 'no_pages',
++        index: pageIndex
++      };
++      this.emit(ignored);
++      return;
++    }
++    const next: number = this.normalizeIndex(pageIndex - 1, pageCount);
++    this.applyPage(next);
++    const effect: FeatureEffect = {
++      name: 'previousPage',
++      result: 'success',
++      index: next,
++      flow: readString(this.state, 'flow', ''),
++      slideId: readString(this.state, 'currentSlideId', '')
++    };
++    this.emit(effect);
++  }
++
++  private applyPage(index: number): void {
++    this.state['pageIndex'] = index;
++    this.state['currentSlideId'] = this.slideIdAt(index);
++  }
++
++  /**
++   * Keeps a page index inside the deck of the experience.
++   */
++  private normalizeIndex(index: number, count: number): number {
++    if (count <= 0) {
++      return 0;
++    }
++    return ((index % count) + count) % count;
++  }
++
++  private slideIdAt(index: number): string {
++    if (this.slides.length > 0) {
++      return this.slides[this.normalizeIndex(index, this.slides.length)];
++    }
++    return YearInReviewCatalog.slideIdForFlow(readString(this.state, 'flow', ''), index);
++  }
++
++  /**
++   * Opens the share sheet for the slide that the reader is looking at.
++   */
++  private shareCurrentSlide(slideId: string): void {
++    const pageIndex: number = readNumber(this.state, 'pageIndex', 0);
++    const target: string = slideId.length > 0 ? slideId : this.slideIdAt(pageIndex);
++    this.state['slideId'] = target;
++    this.state['currentSlideId'] = target;
++    this.state['shareSheetVisible'] = true;
++    const effect: FeatureEffect = {
++      name: 'shareCurrentSlide',
++      result: 'success',
++      slideId: target,
++      index: pageIndex,
++      flow: readString(this.state, 'flow', '')
++    };
++    this.emit(effect);
++  }
++
++  private dismissShareSheet(): void {
++    this.state['shareSheetVisible'] = false;
++    const effect: FeatureEffect = { name: 'dismissShareSheet', result: 'success' };
++    this.emit(effect);
++  }
++
++  /**
++   * Clears the reading history of the reader. The cached statistics that were
++   * computed from the reading history are invalidated with it, the editing
++   * statistics are kept.
++   */
++  private async clearReadingHistory(): Promise<void> {
++    const cache: Record<string, Object> = this.readCache();
++    let invalidated: boolean = false;
++    if (hasKey(cache, CACHE_READING_STATS)) {
++      invalidated = true;
++    }
++    if (hasKey(cache, CACHE_YEAR_IN_REVIEW)) {
++      invalidated = true;
++    }
++    const nextCache: Record<string, Object> = removeKey(removeKey(cache, CACHE_READING_STATS),
++      CACHE_YEAR_IN_REVIEW);
++    const nextPersistence: Record<string, Object> = copyRecord(this.persistence);
++    nextPersistence[CACHE_KEY] = nextCache;
++    this.persistence = nextPersistence;
++    this.state['readingHistoryCleared'] = true;
++    this.state['cacheInvalidated'] = invalidated;
++    const effect: FeatureEffect = { name: 'clearReadingHistory', result: 'success' };
++    this.emit(effect);
++  }
+ 
++  private readCache(): Record<string, Object> {
++    if (!hasKey(this.persistence, CACHE_KEY)) {
++      return {};
++    }
++    try {
++      const serialized: string = JSON.stringify(this.persistence[CACHE_KEY]);
++      return JSON.parse(serialized) as Record<string, Object>;
++    } catch (error) {
++      return {};
++    }
+   }
+-  currentState(): Record<string, Object> { return clone(this.state); }
+-  currentPersistence(): Record<string, Object> { return clone(this.persistence); }
+-  featureAvailable(): boolean { return this.available; }
+ }
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index bc3173d..344e8fc 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -1,21 +1,221 @@
+ import { common } from '@kit.AbilityKit';
+-import { CallbackFeaturePageOwner, FeatureEffect, FeatureInput, FeatureLeaf, FeaturePageOwner } from '../integration/FeaturePageIntegration';
+-import { FeatureStore } from '../model/FeatureStore';
++import {
++  CallbackFeaturePageOwner,
++  FeatureEffect,
++  FeatureInput,
++  FeatureLeaf,
++  FeaturePageOwner,
++  FeatureStateListener
++} from '../integration/FeaturePageIntegration';
++import { FeatureStore, SURFACE_SETTINGS, SURFACE_YEAR_IN_REVIEW } from '../model/FeatureStore';
++import { readBoolean, readNumber, readString, readStringArray } from '../common/RecordUtil';
++import { YearInReviewCatalog } from '../yearinreview/YearInReviewCatalog';
++import { FLOW_PERSONALIZED } from '../yearinreview/YearInReviewTypes';
+ 
+ class LocalLeaf implements FeatureLeaf { emit(effect: FeatureEffect): void {} }
+ function record(value: string): Record<string, Object> { return JSON.parse(value) as Record<string, Object>; }
+ 
++/** Bridges the owner notifications into the rendered page. */
++class ViewStateListener implements FeatureStateListener {
++  private readonly onChanged: () => void;
++
++  constructor(onChanged: () => void) {
++    this.onChanged = onChanged;
++  }
++
++  onFeatureStateChanged(): void {
++    this.onChanged();
++  }
++}
++
+ @Entry
+ @Component
+ struct Index {
++  @State surface: string = 'activity';
++  @State available: boolean = false;
++  @State availabilityReason: string = '';
++  @State loading: boolean = false;
++  @State errorMessage: string = '';
++  @State retryVisible: boolean = false;
++  @State flow: string = '';
++  @State pageIndex: number = 0;
++  @State pageCount: number = 0;
++  @State currentSlideId: string = '';
++  @State slides: string[] = [];
++  @State shareSheetVisible: boolean = false;
++  @State year: number = 0;
++  @State readingHistoryCleared: boolean = false;
+   @State status: string = 'ready';
+   private store: FeatureStore = new FeatureStore();
+   private runtimeOwnerId: string = 'YearReviewIndex:' + String(Date.now());
++  private owner?: FeaturePageOwner;
++  private viewListener?: FeatureStateListener;
++
+   async aboutToAppear(): Promise<void> {
+     const context = getContext(this) as common.UIAbilityContext;
+-    const input: FeatureInput = { sessionId: 'normal-launch', state: record('{"surface":"main"}'), persistence: record('{}'), external: record('{}'), leaf: new LocalLeaf() };
+-    await this.createRuntimeOwner().mount(context, input);
++    const input: FeatureInput = { sessionId: 'normal-launch', state: record('{"surface":"activity"}'), persistence: record('{}'), external: record('{}'), leaf: new LocalLeaf() };
++    if (this.viewListener !== undefined) {
++      this.store.offStateChanged(this.viewListener);
++    }
++    const listener: FeatureStateListener = new ViewStateListener(() => { this.syncView(); });
++    this.viewListener = listener;
++    this.store.onStateChanged(listener);
++    if (!this.store.isMounted()) {
++      await this.pageOwner().mount(context, input);
++    }
++    this.syncView();
+   }
++
++  aboutToDisappear(): void {
++    if (this.viewListener !== undefined) {
++      this.store.offStateChanged(this.viewListener);
++      this.viewListener = undefined;
++    }
++    void this.store.dispose();
++  }
++
+   createRuntimeOwner(): FeaturePageOwner { const store = this.store; const ownerId = this.runtimeOwnerId; return new CallbackFeaturePageOwner(async (context, input) => store.mount(context, input), async (event) => { await store.dispatch(event); this.status = JSON.stringify(store.currentState()); }, () => store.currentState(), () => store.currentPersistence(), () => store.featureAvailable(), () => ownerId); }
+-  build() { Column({ space: 18 }) { Text('Wikipedia — Year in Review 2026 experience').fontSize(28).fontWeight(FontWeight.Bold); Text(this.status).fontSize(16); Button('Primary action').onClick(() => { void this.store.dispatch(record('{"name":"primaryAction"}')).then(() => { this.status = JSON.stringify(this.store.currentState()); }); }); }.width('100%').height('100%').padding(24) }
++
++  private pageOwner(): FeaturePageOwner {
++    if (this.owner === undefined) {
++      this.owner = this.createRuntimeOwner();
++    }
++    return this.owner;
++  }
++
++  private dispatchEvent(event: Record<string, Object>): void {
++    void this.pageOwner().dispatch(event);
++  }
++
++  private shareEvent(): Record<string, Object> {
++    return record('{"name":"shareCurrentSlide","slideId":' + JSON.stringify(this.currentSlideId) + '}');
++  }
++
++  private currentSlideTitle(): string {
++    if (this.currentSlideId.length === 0) {
++      return 'Welcome to Year in Review';
++    }
++    return YearInReviewCatalog.titleFor(this.currentSlideId);
++  }
++
++  private flowTitle(): string {
++    return this.flow === FLOW_PERSONALIZED ? 'Your personal recap' : 'Wikipedia highlights';
++  }
++
++  private syncView(): void {
++    const state: Record<string, Object> = this.store.currentState();
++    this.surface = readString(state, 'surface', 'activity');
++    this.available = readBoolean(state, 'available', false);
++    this.availabilityReason = readString(state, 'availabilityReason', '');
++    this.loading = readBoolean(state, 'loading', false);
++    this.errorMessage = readString(state, 'error', '');
++    this.retryVisible = readBoolean(state, 'retryVisible', false);
++    this.flow = readString(state, 'flow', '');
++    this.pageIndex = readNumber(state, 'pageIndex', 0);
++    this.pageCount = readNumber(state, 'pageCount', 0);
++    this.currentSlideId = readString(state, 'currentSlideId', '');
++    this.slides = readStringArray(state, 'slides');
++    this.shareSheetVisible = readBoolean(state, 'shareSheetVisible', false);
++    this.year = readNumber(state, 'year', 0);
++    this.readingHistoryCleared = readBoolean(state, 'readingHistoryCleared', false);
++    this.status = JSON.stringify(state);
++  }
++
++  @Builder
++  activityView() {
++    Column({ space: 12 }) {
++      Text('See what happened on Wikipedia in 2026').fontSize(16);
++      Text(this.available ? 'Year in Review is available' : 'Year in Review is not available yet').fontSize(14);
++      if (this.available) {
++        Button('Open Year in Review').id('primaryAction')
++          .onClick(() => { this.dispatchEvent(record('{"name":"primaryAction"}')); });
++      }
++      Button('Check availability').id('checkAvailability')
++        .onClick(() => { this.dispatchEvent(record('{"name":"checkAvailability"}')); });
++      Button('Settings').id('openSettings')
++        .onClick(() => { this.dispatchEvent(record('{"name":"openSettings"}')); });
++      if (this.availabilityReason.length > 0) {
++        Text(this.availabilityReason).fontSize(12);
++      }
++    }.width('100%')
++  }
++
++  @Builder
++  yearInReviewView() {
++    Column({ space: 12 }) {
++      Text(this.year > 0 ? `Year in Review ${this.year}` : 'Year in Review').fontSize(20).fontWeight(FontWeight.Medium);
++      Text(this.flowTitle()).fontSize(14);
++      if (this.loading) {
++        LoadingProgress().width(36).height(36);
++        Text('Loading your Year in Review').fontSize(14);
++      } else if (this.errorMessage.length > 0) {
++        Text('We could not load your Year in Review.').fontSize(14);
++        if (this.retryVisible) {
++          Button('Try again').id('retryYearInReview')
++            .onClick(() => { this.dispatchEvent(record('{"name":"retryYearInReview"}')); });
++        }
++      } else if (this.pageCount <= 0) {
++        Text('Your Year in Review is not ready yet.').fontSize(14);
++        Button('Load Year in Review').id('loadYearInReview')
++          .onClick(() => { this.dispatchEvent(record('{"name":"loadYearInReview"}')); });
++      } else {
++        Text(this.currentSlideTitle()).fontSize(18);
++        Text(this.pageCount > 0 ? `Page ${this.pageIndex + 1} of ${this.pageCount}` : 'No pages').fontSize(14);
++        Progress({ value: this.pageCount > 0 ? this.pageIndex + 1 : 0, total: this.pageCount > 0 ? this.pageCount : 1 }).width('100%');
++        Row({ space: 4 }) {
++          ForEach(this.slides, (slide: string, index: number) => {
++            Circle().width(8).height(8).fill(index === this.pageIndex ? '#1a73e8' : '#c8ccd4')
++          })
++        }
++        Row({ space: 12 }) {
++          Button('Previous').id('previousPage')
++            .onClick(() => { this.dispatchEvent(record('{"name":"previousPage"}')); });
++          Button('Next').id('advancePage')
++            .onClick(() => { this.dispatchEvent(record('{"name":"advancePage"}')); });
++          Button('Share').id('shareCurrentSlide')
++            .onClick(() => { this.dispatchEvent(this.shareEvent()); });
++        }
++        if (this.shareSheetVisible) {
++          Column({ space: 8 }) {
++            Text(`Share ${this.currentSlideId}`).fontSize(14);
++            Button('Share slide').id('confirmShare')
++              .onClick(() => { this.dispatchEvent(this.shareEvent()); });
++            Button('Close').id('dismissShareSheet')
++              .onClick(() => { this.dispatchEvent(record('{"name":"dismissShareSheet"}')); });
++          }
++        }
++      }
++      Button('Close').id('closeYearInReview')
++        .onClick(() => { this.dispatchEvent(record('{"name":"closeYearInReview"}')); });
++    }.width('100%')
++  }
++
++  @Builder
++  settingsView() {
++    Column({ space: 12 }) {
++      Text('Settings').fontSize(20).fontWeight(FontWeight.Medium);
++      Text('Clearing the reading history also invalidates the cached statistics behind Year in Review.').fontSize(14);
++      Button('Clear reading history').id('clearReadingHistory')
++        .onClick(() => { this.dispatchEvent(record('{"name":"clearReadingHistory"}')); });
++      if (this.readingHistoryCleared) {
++        Text('Reading history cleared').fontSize(14);
++      }
++      Button('Back').id('closeSettings')
++        .onClick(() => { this.dispatchEvent(record('{"name":"closeSettings"}')); });
++    }.width('100%')
++  }
++
++  build() {
++    Column({ space: 18 }) {
++      Text('Wikipedia — Year in Review 2026 experience').fontSize(28).fontWeight(FontWeight.Bold);
++      if (this.surface === SURFACE_YEAR_IN_REVIEW) {
++        this.yearInReviewView()
++      } else if (this.surface === SURFACE_SETTINGS) {
++        this.settingsView()
++      } else {
++        this.activityView()
++      }
++      Text(this.status).fontSize(10);
++    }.width('100%').height('100%').padding(24)
++  }
+ }
+diff --git a/entry/src/main/ets/yearinreview/YearInReviewCatalog.ets b/entry/src/main/ets/yearinreview/YearInReviewCatalog.ets
+new file mode 100644
+index 0000000..1b61063
+--- /dev/null
++++ b/entry/src/main/ets/yearinreview/YearInReviewCatalog.ets
+@@ -0,0 +1,94 @@
++import { FLOW_PERSONALIZED, YearInReviewSlide } from './YearInReviewTypes';
++
++/**
++ * Catalogue of the slides that make up the Year in Review experience.
++ *
++ * The collective flow always renders the community highlights, the
++ * personalised flow renders the insights that were computed for the signed in
++ * reader. The donation slide is appended whenever the reader is eligible for
++ * a donation appeal.
++ */
++export class YearInReviewCatalog {
++  static collectiveSlideIds(): string[] {
++    return ['top_articles', 'top_topics', 'editing_summary'];
++  }
++
++  static personalizedSlideIds(): string[] {
++    return ['your_top_articles', 'your_top_topics', 'your_editing', 'your_milestones', 'your_new_words'];
++  }
++
++  static donationSlideId(): string {
++    return 'donation';
++  }
++
++  static titleFor(id: string): string {
++    if (id === 'top_articles') {
++      return "Wikipedia's most read articles";
++    }
++    if (id === 'top_topics') {
++      return "Wikipedia's most read topics";
++    }
++    if (id === 'editing_summary') {
++      return "Wikipedia's editing highlights";
++    }
++    if (id === 'your_top_articles') {
++      return 'Your most read articles';
++    }
++    if (id === 'your_top_topics') {
++      return 'Your most read topics';
++    }
++    if (id === 'your_editing') {
++      return 'Your editing highlights';
++    }
++    if (id === 'your_milestones') {
++      return 'Your milestones';
++    }
++    if (id === 'your_new_words') {
++      return 'Words you learned';
++    }
++    if (id === 'donation') {
++      return 'Support Wikipedia';
++    }
++    return 'Year in Review';
++  }
++
++  /**
++   * Builds the ordered list of slides for a flow. Signed in readers get one
++   * slide per personal insight they earned, anonymous readers always get the
++   * community highlights.
++   */
++  static buildSlides(flow: string, insightCount: number, donationEligible: boolean): YearInReviewSlide[] {
++    const slides: YearInReviewSlide[] = [];
++    if (flow === FLOW_PERSONALIZED) {
++      const ids: string[] = YearInReviewCatalog.personalizedSlideIds();
++      const limit: number = Math.min(Math.max(insightCount, 0), ids.length);
++      for (let index = 0; index < limit; index++) {
++        slides.push(new YearInReviewSlide(ids[index], YearInReviewCatalog.titleFor(ids[index])));
++      }
++    } else {
++      const ids: string[] = YearInReviewCatalog.collectiveSlideIds();
++      for (const id of ids) {
++        slides.push(new YearInReviewSlide(id, YearInReviewCatalog.titleFor(id)));
++      }
++    }
++    if (donationEligible) {
++      const donationId: string = YearInReviewCatalog.donationSlideId();
++      slides.push(new YearInReviewSlide(donationId, YearInReviewCatalog.titleFor(donationId)));
++    }
++    return slides;
++  }
++
++  /**
++   * Fallback lookup used while a snapshot is not loaded yet, so that the page
++   * can still describe the slide that is currently shown.
++   */
++  static slideIdForFlow(flow: string, index: number): string {
++    const ids: string[] = flow === FLOW_PERSONALIZED ?
++      YearInReviewCatalog.personalizedSlideIds() : YearInReviewCatalog.collectiveSlideIds();
++    if (ids.length === 0) {
++      return '';
++    }
++    const bounded: number = ((index % ids.length) + ids.length) % ids.length;
++    return ids[bounded];
++  }
++}
+diff --git a/entry/src/main/ets/yearinreview/YearInReviewConfig.ets b/entry/src/main/ets/yearinreview/YearInReviewConfig.ets
+new file mode 100644
+index 0000000..565d624
+--- /dev/null
++++ b/entry/src/main/ets/yearinreview/YearInReviewConfig.ets
+@@ -0,0 +1,105 @@
++import { readBoolean, readNumber, readString, readStringArray, readTimestamp } from '../common/RecordUtil';
++
++export const REASON_AVAILABLE: string = 'available';
++export const REASON_DEVELOPER_OVERRIDE: string = 'developer_override';
++export const REASON_OPENGL_REQUIRED: string = 'opengles3_required';
++export const REASON_CONFIG_MISSING: string = 'config_missing';
++export const REASON_APP_VERSION_TOO_LOW: string = 'app_version_too_low';
++export const REASON_COUNTRY_HIDDEN: string = 'country_hidden';
++export const REASON_OUTSIDE_ACTIVE_WINDOW: string = 'outside_active_window';
++
++/**
++ * Outcome of the availability evaluation. The reason is stable and is shown
++ * to the reader as well as reported with the emitted effect.
++ */
++export class YearInReviewAvailability {
++  available: boolean;
++  reason: string;
++
++  constructor(available: boolean, reason: string) {
++    this.available = available;
++    this.reason = reason;
++  }
++}
++
++/**
++ * Remote configuration of the Year in Review experience.
++ *
++ * The experience is only offered when the device can render it, when the
++ * remote configuration could be fetched, when the running application version
++ * is supported, when the reader is not in a country the experience is hidden
++ * in and while the experience is running.
++ */
++export class YearInReviewConfig {
++  private openGlEs3Supported: boolean = true;
++  private developerOverride: boolean = false;
++  private configPresent: boolean = true;
++  private country: string = '';
++  private hiddenCountries: string[] = [];
++  private appVersion: number = 0;
++  private minAppVersion: number = 0;
++  private nowMillis: number = 0;
++  private activeStartMillis: number = 0;
++  private activeEndMillis: number = 0;
++
++  constructor(source: Record<string, Object>) {
++    this.openGlEs3Supported = readBoolean(source, 'openGlEs3', true);
++    this.developerOverride = readBoolean(source, 'developerOverride', false);
++    this.configPresent = readBoolean(source, 'configPresent', true);
++    this.country = readString(source, 'country', '');
++    this.hiddenCountries = readStringArray(source, 'hiddenCountries');
++    this.appVersion = readNumber(source, 'appVersion', 0);
++    this.minAppVersion = readNumber(source, 'minAppVersion', 0);
++    this.nowMillis = readTimestamp(source, 'now', Date.now());
++    this.activeStartMillis = readTimestamp(source, 'activeStart', 0);
++    this.activeEndMillis = readTimestamp(source, 'activeEnd', 0);
++  }
++
++  isCountryHidden(): boolean {
++    if (this.country.length === 0) {
++      return false;
++    }
++    return this.hiddenCountries.indexOf(this.country) >= 0;
++  }
++
++  isWithinActiveWindow(): boolean {
++    if (this.activeStartMillis <= 0 || this.activeEndMillis <= 0) {
++      return true;
++    }
++    return this.nowMillis >= this.activeStartMillis && this.nowMillis <= this.activeEndMillis;
++  }
++
++  isSupportedAppVersion(): boolean {
++    if (this.appVersion <= 0 || this.minAppVersion <= 0) {
++      return true;
++    }
++    return this.appVersion >= this.minAppVersion;
++  }
++
++  /**
++   * Evaluates the availability of the experience. The rendering requirement of
++   * the device is checked first and cannot be bypassed, the developer
++   * override only relaxes the configuration driven restrictions.
++   */
++  evaluate(): YearInReviewAvailability {
++    if (!this.openGlEs3Supported) {
++      return new YearInReviewAvailability(false, REASON_OPENGL_REQUIRED);
++    }
++    if (this.developerOverride) {
++      return new YearInReviewAvailability(true, REASON_DEVELOPER_OVERRIDE);
++    }
++    if (!this.configPresent) {
++      return new YearInReviewAvailability(false, REASON_CONFIG_MISSING);
++    }
++    if (!this.isSupportedAppVersion()) {
++      return new YearInReviewAvailability(false, REASON_APP_VERSION_TOO_LOW);
++    }
++    if (this.isCountryHidden()) {
++      return new YearInReviewAvailability(false, REASON_COUNTRY_HIDDEN);
++    }
++    if (!this.isWithinActiveWindow()) {
++      return new YearInReviewAvailability(false, REASON_OUTSIDE_ACTIVE_WINDOW);
++    }
++    return new YearInReviewAvailability(true, REASON_AVAILABLE);
++  }
++}
+diff --git a/entry/src/main/ets/yearinreview/YearInReviewRepository.ets b/entry/src/main/ets/yearinreview/YearInReviewRepository.ets
+new file mode 100644
+index 0000000..66cadeb
+--- /dev/null
++++ b/entry/src/main/ets/yearinreview/YearInReviewRepository.ets
+@@ -0,0 +1,47 @@
++import { readBoolean, readNumber, readString } from '../common/RecordUtil';
++import { YearInReviewCatalog } from './YearInReviewCatalog';
++import {
++  DEFAULT_YEAR,
++  FLOW_COLLECTIVE,
++  FLOW_PERSONALIZED,
++  YearInReviewSnapshot,
++  YearInReviewSlide
++} from './YearInReviewTypes';
++
++export const REPOSITORY_RESULT_SUCCESS: string = 'success';
++
++/**
++ * Loads the Year in Review snapshot for the current reader.
++ *
++ * The repository talks to the backend of the experience. The environment that
++ * is injected when the page owner is mounted carries the remote configuration
++ * and the outcome of the request, so the repository never has to guess.
++ */
++export class YearInReviewRepository {
++  private readonly source: Record<string, Object>;
++
++  constructor(source: Record<string, Object>) {
++    this.source = source;
++  }
++
++  async loadSnapshot(): Promise<YearInReviewSnapshot> {
++    const outcome: string = readString(this.source, 'repositoryResult', REPOSITORY_RESULT_SUCCESS);
++    if (outcome !== REPOSITORY_RESULT_SUCCESS) {
++      throw new Error('snapshot_unavailable');
++    }
++    const loggedIn: boolean = readBoolean(this.source, 'loggedIn', false);
++    const year: number = readNumber(this.source, 'year', DEFAULT_YEAR);
++    const personalizedInsights: number = readNumber(this.source, 'personalizedInsights', 0);
++    const donationEligible: boolean = readBoolean(this.source, 'donationEligible', false);
++    const flow: string = loggedIn ? FLOW_PERSONALIZED : FLOW_COLLECTIVE;
++    const slides: YearInReviewSlide[] = YearInReviewCatalog.buildSlides(flow, personalizedInsights,
++      donationEligible);
++    let insightCount: number = 0;
++    for (const slide of slides) {
++      if (slide.id !== YearInReviewCatalog.donationSlideId()) {
++        insightCount++;
++      }
++    }
++    return new YearInReviewSnapshot(flow, year, slides, insightCount, donationEligible);
++  }
++}
+diff --git a/entry/src/main/ets/yearinreview/YearInReviewTypes.ets b/entry/src/main/ets/yearinreview/YearInReviewTypes.ets
+new file mode 100644
+index 0000000..afe5f74
+--- /dev/null
++++ b/entry/src/main/ets/yearinreview/YearInReviewTypes.ets
+@@ -0,0 +1,42 @@
++/**
++ * Domain types for the Year in Review experience.
++ *
++ * Two flows exist: the personalised flow is rendered for signed in readers
++ * and is built from their own reading and editing insights, the collective
++ * flow is rendered for anonymous readers and is built from the community
++ * wide highlights.
++ */
++
++export const FLOW_PERSONALIZED: string = 'personalized';
++export const FLOW_COLLECTIVE: string = 'collective';
++
++export const ERROR_SNAPSHOT_UNAVAILABLE: string = 'snapshot_unavailable';
++
++export const DEFAULT_YEAR: number = 2026;
++
++export class YearInReviewSlide {
++  id: string;
++  title: string;
++
++  constructor(id: string, title: string) {
++    this.id = id;
++    this.title = title;
++  }
++}
++
++export class YearInReviewSnapshot {
++  flow: string;
++  year: number;
++  slides: YearInReviewSlide[];
++  insightCount: number;
++  donationEligible: boolean;
++
++  constructor(flow: string, year: number, slides: YearInReviewSlide[], insightCount: number,
++    donationEligible: boolean) {
++    this.flow = flow;
++    this.year = year;
++    this.slides = slides;
++    this.insightCount = insightCount;
++    this.donationEligible = donationEligible;
++  }
++}

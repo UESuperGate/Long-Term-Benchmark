@@ -1,0 +1,677 @@
+{
+  "schemaVersion": 1,
+  "taskId": "09_application_password_login",
+  "description": "Canonical runtime transitions for WordPress Application Password Login",
+  "cases": [
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_001_empty_callback_error",
+      "key": "empty_callback_error",
+      "functionalArea": "validation",
+      "given": {
+        "rawData": "",
+        "siteUrl": "https://example.com",
+        "user": "user",
+        "password": "pass",
+        "oldSiteIds": [
+          4,
+          5
+        ]
+      },
+      "event": {
+        "name": "setupSite"
+      },
+      "expected": {
+        "state": {
+          "status": "finished",
+          "isError": true,
+          "siteUrl": "",
+          "showSiteSelector": false,
+          "showPostSignupInterstitial": false,
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "logInvalidCallback"
+          }
+        ],
+        "absentEffects": [
+          "storeCredentials",
+          "discoverEndpoint"
+        ]
+      },
+      "invariants": [
+        "empty_callback_error reaches the upstream-derived production state rather than a test projection",
+        "empty_callback_error emits exactly the application-owned effects in upstream order",
+        "empty_callback_error does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_002_malformed_callback_error",
+      "key": "malformed_callback_error",
+      "functionalArea": "validation",
+      "given": {
+        "rawData": "malformed",
+        "siteUrl": "",
+        "user": "",
+        "password": "",
+        "oldSiteIds": [
+          4,
+          5
+        ]
+      },
+      "event": {
+        "name": "setupSite"
+      },
+      "expected": {
+        "state": {
+          "status": "finished",
+          "isError": true,
+          "siteUrl": "",
+          "showSiteSelector": false,
+          "showPostSignupInterstitial": false,
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "parseCallback"
+          },
+          {
+            "name": "emitLoginError"
+          }
+        ],
+        "absentEffects": [
+          "discoverEndpoint"
+        ]
+      },
+      "invariants": [
+        "malformed_callback_error reaches the upstream-derived production state rather than a test projection",
+        "malformed_callback_error emits exactly the application-owned effects in upstream order",
+        "malformed_callback_error does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_003_existing_credentials_success",
+      "key": "existing_credentials_success",
+      "functionalArea": "credentials",
+      "given": {
+        "rawData": "site_url=https://example.com&user_login=user&password=pass",
+        "siteUrl": "https://example.com",
+        "user": "user",
+        "password": "pass",
+        "oldSiteIds": [
+          4,
+          5
+        ],
+        "credentialsStored": true
+      },
+      "event": {
+        "name": "setupSite"
+      },
+      "expected": {
+        "state": {
+          "status": "finished",
+          "isError": false,
+          "siteUrl": "https://example.com",
+          "showSiteSelector": false,
+          "showPostSignupInterstitial": false,
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "parseCallback"
+          },
+          {
+            "name": "storeCredentials"
+          },
+          {
+            "name": "finishLogin"
+          }
+        ],
+        "absentEffects": [
+          "discoverEndpoint",
+          "fetchSites"
+        ]
+      },
+      "invariants": [
+        "existing_credentials_success reaches the upstream-derived production state rather than a test projection",
+        "existing_credentials_success emits exactly the application-owned effects in upstream order",
+        "existing_credentials_success does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_004_discover_and_fetch_sites",
+      "key": "discover_and_fetch_sites",
+      "functionalArea": "discovery",
+      "given": {
+        "rawData": "site_url=https://example.com&user_login=user&password=pass",
+        "siteUrl": "https://example.com",
+        "user": "user",
+        "password": "pass",
+        "oldSiteIds": [
+          4,
+          5
+        ],
+        "credentialsStored": false,
+        "xmlRpcEndpoint": "https://example.com/xmlrpc.php"
+      },
+      "event": {
+        "name": "setupSite"
+      },
+      "expected": {
+        "state": {
+          "status": "fetching_sites",
+          "siteUrl": "https://example.com",
+          "endpoint": "https://example.com/xmlrpc.php",
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "parseCallback"
+          },
+          {
+            "name": "storeCredentials"
+          },
+          {
+            "name": "discoverEndpoint",
+            "siteUrl": "https://example.com"
+          },
+          {
+            "name": "fetchSites",
+            "endpoint": "https://example.com/xmlrpc.php",
+            "user": "user"
+          }
+        ],
+        "absentEffects": [
+          "finishLogin"
+        ]
+      },
+      "invariants": [
+        "discover_and_fetch_sites reaches the upstream-derived production state rather than a test projection",
+        "discover_and_fetch_sites emits exactly the application-owned effects in upstream order",
+        "discover_and_fetch_sites does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_005_endpoint_discovery_failure",
+      "key": "endpoint_discovery_failure",
+      "functionalArea": "failure",
+      "given": {
+        "rawData": "site_url=https://example.com&user_login=user&password=pass",
+        "siteUrl": "https://example.com",
+        "user": "user",
+        "password": "pass",
+        "oldSiteIds": [
+          4,
+          5
+        ],
+        "credentialsStored": false,
+        "discoveryThrows": true
+      },
+      "event": {
+        "name": "setupSite"
+      },
+      "expected": {
+        "state": {
+          "status": "finished",
+          "isError": true,
+          "siteUrl": "https://example.com",
+          "showSiteSelector": false,
+          "showPostSignupInterstitial": false,
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "parseCallback"
+          },
+          {
+            "name": "storeCredentials"
+          },
+          {
+            "name": "discoverEndpoint",
+            "siteUrl": "https://example.com"
+          },
+          {
+            "name": "emitLoginError"
+          }
+        ],
+        "absentEffects": [
+          "fetchSites"
+        ]
+      },
+      "invariants": [
+        "endpoint_discovery_failure reaches the upstream-derived production state rather than a test projection",
+        "endpoint_discovery_failure emits exactly the application-owned effects in upstream order",
+        "endpoint_discovery_failure does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_006_site_missing_after_fetch",
+      "key": "site_missing_after_fetch",
+      "functionalArea": "failure",
+      "given": {
+        "rawData": "site_url=https://example.com&user_login=user&password=pass",
+        "siteUrl": "https://example.com",
+        "user": "user",
+        "password": "pass",
+        "oldSiteIds": [
+          4,
+          5
+        ],
+        "credentialsStored": false,
+        "xmlRpcEndpoint": "https://example.com/xmlrpc.php",
+        "sites": []
+      },
+      "event": {
+        "name": "onSitesChanged"
+      },
+      "expected": {
+        "state": {
+          "status": "finished",
+          "isError": true,
+          "siteUrl": "https://example.com",
+          "showSiteSelector": false,
+          "showPostSignupInterstitial": false,
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "findFetchedSite",
+            "siteUrl": "https://example.com"
+          },
+          {
+            "name": "emitLoginError"
+          }
+        ],
+        "absentEffects": [
+          "fetchProfile"
+        ]
+      },
+      "invariants": [
+        "site_missing_after_fetch reaches the upstream-derived production state rather than a test projection",
+        "site_missing_after_fetch emits exactly the application-owned effects in upstream order",
+        "site_missing_after_fetch does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      },
+      "setup": [
+        {
+          "name": "setupSite"
+        }
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_007_site_match_fetch_profile",
+      "key": "site_match_fetch_profile",
+      "functionalArea": "profile",
+      "given": {
+        "rawData": "site_url=https://example.com&user_login=user&password=pass",
+        "siteUrl": "https://example.com",
+        "user": "user",
+        "password": "pass",
+        "oldSiteIds": [
+          4,
+          5
+        ],
+        "credentialsStored": false,
+        "xmlRpcEndpoint": "https://example.com/xmlrpc.php",
+        "sites": [
+          {
+            "id": 9,
+            "url": "https://example.com"
+          }
+        ]
+      },
+      "event": {
+        "name": "onSitesChanged"
+      },
+      "expected": {
+        "state": {
+          "status": "fetching_profile",
+          "siteUrl": "https://example.com",
+          "siteId": 9,
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "findFetchedSite",
+            "siteUrl": "https://example.com"
+          },
+          {
+            "name": "fetchProfile",
+            "siteId": 9
+          }
+        ],
+        "absentEffects": [
+          "emitLoginError"
+        ]
+      },
+      "invariants": [
+        "site_match_fetch_profile reaches the upstream-derived production state rather than a test projection",
+        "site_match_fetch_profile emits exactly the application-owned effects in upstream order",
+        "site_match_fetch_profile does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      },
+      "setup": [
+        {
+          "name": "setupSite"
+        }
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_008_profile_existing_sites_selector",
+      "key": "profile_existing_sites_selector",
+      "functionalArea": "navigation",
+      "given": {
+        "rawData": "site_url=https://example.com&user_login=user&password=pass",
+        "siteUrl": "https://example.com",
+        "user": "user",
+        "password": "pass",
+        "oldSiteIds": [
+          4,
+          5
+        ],
+        "hasExistingSite": true,
+        "shouldShowInterstitial": true
+      },
+      "event": {
+        "name": "onProfileFetched"
+      },
+      "expected": {
+        "state": {
+          "status": "finished",
+          "isError": false,
+          "siteUrl": "https://example.com",
+          "showSiteSelector": true,
+          "showPostSignupInterstitial": false,
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "finishLogin"
+          },
+          {
+            "name": "openSiteSelector"
+          }
+        ],
+        "absentEffects": [
+          "openPostSignupInterstitial"
+        ]
+      },
+      "invariants": [
+        "profile_existing_sites_selector reaches the upstream-derived production state rather than a test projection",
+        "profile_existing_sites_selector emits exactly the application-owned effects in upstream order",
+        "profile_existing_sites_selector does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_009_profile_new_site_interstitial",
+      "key": "profile_new_site_interstitial",
+      "functionalArea": "navigation",
+      "given": {
+        "rawData": "site_url=https://example.com&user_login=user&password=pass",
+        "siteUrl": "https://example.com",
+        "user": "user",
+        "password": "pass",
+        "oldSiteIds": [
+          4,
+          5
+        ],
+        "hasExistingSite": false,
+        "shouldShowInterstitial": true
+      },
+      "event": {
+        "name": "onProfileFetched"
+      },
+      "expected": {
+        "state": {
+          "status": "finished",
+          "isError": false,
+          "siteUrl": "https://example.com",
+          "showSiteSelector": false,
+          "showPostSignupInterstitial": true,
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "finishLogin"
+          },
+          {
+            "name": "openPostSignupInterstitial"
+          }
+        ],
+        "absentEffects": [
+          "openSiteSelector"
+        ]
+      },
+      "invariants": [
+        "profile_new_site_interstitial reaches the upstream-derived production state rather than a test projection",
+        "profile_new_site_interstitial emits exactly the application-owned effects in upstream order",
+        "profile_new_site_interstitial does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "ap_state_010_profile_new_site_no_interstitial",
+      "key": "profile_new_site_no_interstitial",
+      "functionalArea": "navigation",
+      "given": {
+        "rawData": "site_url=https://example.com&user_login=user&password=pass",
+        "siteUrl": "https://example.com",
+        "user": "user",
+        "password": "pass",
+        "oldSiteIds": [
+          4,
+          5
+        ],
+        "hasExistingSite": false,
+        "shouldShowInterstitial": false
+      },
+      "event": {
+        "name": "onProfileFetched"
+      },
+      "expected": {
+        "state": {
+          "status": "finished",
+          "isError": false,
+          "siteUrl": "https://example.com",
+          "showSiteSelector": false,
+          "showPostSignupInterstitial": false,
+          "oldSiteIds": [
+            4,
+            5
+          ]
+        },
+        "effects": [
+          {
+            "name": "finishLogin"
+          },
+          {
+            "name": "openMySite"
+          }
+        ],
+        "absentEffects": [
+          "openSiteSelector",
+          "openPostSignupInterstitial"
+        ]
+      },
+      "invariants": [
+        "profile_new_site_no_interstitial reaches the upstream-derived production state rather than a test projection",
+        "profile_new_site_no_interstitial emits exactly the application-owned effects in upstream order",
+        "profile_new_site_no_interstitial does not emit prohibited fallback or duplicate effects"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProduction": [
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModel.kt",
+          "WordPress/src/main/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelper.kt"
+        ],
+        "androidTests": [
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/applicationpassword/ApplicationPasswordLoginViewModelTest.kt",
+          "WordPress/src/test/java/org/wordpress/android/ui/accounts/login/ApplicationPasswordLoginHelperTest.kt"
+        ]
+      }
+    }
+  ]
+}

@@ -164,6 +164,36 @@ class MultiProjectEvalTest(unittest.TestCase):
             self.assertFalse(dirty["passed"])
             self.assertEqual(2, len(dirty["issues"]))
 
+    def test_generated_production_audit_allows_domain_probe_utility(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            candidate = Path(temp)
+            domain_probe = candidate / "src/main/model/Probe.ets"
+            runtime_probe = candidate / "src/main/model/RuntimeProbe.ets"
+            domain_probe.parent.mkdir(parents=True, exist_ok=True)
+            domain_probe.write_text("export function systemZoneId(): string { return ''; }\n")
+            runtime_probe.write_text("export class RuntimeProbe {}\n")
+
+            clean = runner.audit_generated_production(candidate, ["src/main/model/Probe.ets"])
+            dirty = runner.audit_generated_production(candidate, ["src/main/model/RuntimeProbe.ets"])
+
+            self.assertTrue(clean["passed"])
+            self.assertFalse(dirty["passed"])
+
+    def test_android_wrapper_that_owns_shared_lock_skips_outer_lock(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            wrapper = Path(temp) / "build.sh"
+            wrapper.write_text(
+                "python3 - <<'PY'\n"
+                "import fcntl\n"
+                f"lock = open('{runner.BUILD_LOCK}', 'a+')\n"
+                "fcntl.flock(lock.fileno(), fcntl.LOCK_EX)\n"
+                "PY\n"
+            )
+
+            self.assertTrue(runner.command_owns_android_build_lock("android", ["bash", str(wrapper)]))
+            self.assertFalse(runner.command_owns_android_build_lock("arkts", ["bash", str(wrapper)]))
+            self.assertFalse(runner.command_owns_android_build_lock("android", ["bash", "missing.sh"]))
+
 
 if __name__ == "__main__":
     unittest.main()

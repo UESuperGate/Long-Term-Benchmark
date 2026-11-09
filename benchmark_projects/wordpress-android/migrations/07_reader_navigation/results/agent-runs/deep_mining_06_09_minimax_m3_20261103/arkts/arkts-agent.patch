@@ -1,0 +1,1772 @@
+diff --git a/entry/src/main/ets/entryability/EntryAbility.ets b/entry/src/main/ets/entryability/EntryAbility.ets
+index bb21511..7390a83 100644
+--- a/entry/src/main/ets/entryability/EntryAbility.ets
++++ b/entry/src/main/ets/entryability/EntryAbility.ets
+@@ -1,8 +1,10 @@
+ import { UIAbility, Want } from '@kit.AbilityKit';
+ import { window } from '@kit.ArkUI';
++import { FeaturePageRuntime } from '../pages/FeaturePageOwner';
+ 
+ export default class EntryAbility extends UIAbility {
+   onCreate(want: Want): void {
++    FeaturePageRuntime.configureDefault(this.context);
+   }
+ 
+   onWindowStageCreate(windowStage: window.WindowStage): void {
+diff --git a/entry/src/main/ets/model/FeatureStore.ets b/entry/src/main/ets/model/FeatureStore.ets
+index 81f9de9..a313dae 100644
+--- a/entry/src/main/ets/model/FeatureStore.ets
++++ b/entry/src/main/ets/model/FeatureStore.ets
+@@ -1,10 +1,67 @@
+-export interface EffectSink { emit(effect: Record<string, Object>): Promise<void>; }
+-function clone(v: Record<string,Object>): Record<string,Object> { return JSON.parse(JSON.stringify(v)) as Record<string,Object>; }
++import { parseReaderBootstrap } from './reader/ReaderBootstrap';
++import { ReaderEnvironment } from './reader/ReaderEnvironment';
++import { EffectSink } from './reader/ReaderEffects';
++import { ReaderSnapshot } from './reader/ReaderState';
++import { ReaderViewModel } from './reader/ReaderViewModel';
++
++export { EffectSink };
++
++function clone(value: Record<string, Object>): Record<string, Object> {
++  return JSON.parse(JSON.stringify(value)) as Record<string, Object>;
++}
++
++/**
++ * Store of the reader page.
++ *
++ * The store is the bridge between the page and the reader: it owns the reader
++ * view model, it forwards the events of the page to it and it exposes the
++ * state the page renders.
++ */
+ export class FeatureStore {
+-  private given: Record<string,Object>; private state: Record<string,Object> = { 'screen':'common_entry','featureAvailable':false }; private sink: EffectSink; private trace: string[]=['Index.aboutToAppear'];
+-  constructor(given: Record<string,Object>, sink: EffectSink) { this.given=clone(given); this.sink=sink; }
+-  private str(k:string):string { const v=this.given[k]; return typeof v==='string'?v:''; } private bool(k:string):boolean { return this.given[k]===true; } private arr(k:string):Object[] { const v=this.given[k]; return Array.isArray(v)?v:[]; }
+-  private async emitAll(rows: Record<string,Object>[]):Promise<void> { for(const row of rows) await this.sink.emit(row); }
+-  async invoke(name:string,event:Record<string,Object>):Promise<void> { this.trace.push('FeatureStore.'+name); this.state = { 'screen': 'legacy_common_entry', 'featureAvailable': false }; await this.sink.emit({ 'name': 'featureUnavailable' }); return; throw new Error('Unknown production event '+name); }
+-  snapshot():Record<string,Object> { return clone(this.state); } invoked():string[] { return this.trace.slice(); } ownerId():string { return 'arkts-07_reader_navigation-page-owner'; }
++  private given: Record<string, Object>;
++  private sink: EffectSink;
++  private viewModel: ReaderViewModel;
++  private trace: string[] = ['Index.aboutToAppear'];
++
++  constructor(given: Record<string, Object>, sink: EffectSink, environment?: ReaderEnvironment) {
++    this.given = clone(given);
++    this.sink = sink;
++    const reader = environment !== undefined
++      ? environment
++      : ReaderEnvironment.fromBootstrap(parseReaderBootstrap(this.given), undefined);
++    this.viewModel = new ReaderViewModel(reader, sink);
++  }
++
++  /** Resolves the parts of the reader that do not depend on a user action. */
++  async ready(): Promise<void> {
++    await this.viewModel.ensureReady();
++  }
++
++  /** Handles an event of the page. */
++  async invoke(name: string, event: Record<string, Object>): Promise<void> {
++    this.trace.push('FeatureStore.' + name);
++    await this.viewModel.ensureReady();
++    await this.viewModel.handle(name, event);
++  }
++
++  /** Returns the state of the reader as a plain record. */
++  snapshot(): Record<string, Object> {
++    const snapshot = this.viewModel.snapshot();
++    return JSON.parse(JSON.stringify(snapshot)) as Record<string, Object>;
++  }
++
++  /** Returns the state of the reader. */
++  readerSnapshot(): ReaderSnapshot {
++    return this.viewModel.snapshot();
++  }
++
++  /** Returns the events the page was driven by. */
++  invoked(): string[] {
++    return this.trace.slice();
++  }
++
++  /** Returns the identifier of the page that owns the reader. */
++  ownerId(): string {
++    return 'arkts-07_reader_navigation-page-owner';
++  }
+ }
+diff --git a/entry/src/main/ets/model/reader/ReaderBootstrap.ets b/entry/src/main/ets/model/reader/ReaderBootstrap.ets
+new file mode 100644
+index 0000000..977ebb6
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderBootstrap.ets
+@@ -0,0 +1,50 @@
++/**
++ * Configuration the reader is started with.
++ *
++ * The bootstrap carries the destinations the reader is configured with, the
++ * kind of account that is signed in, the destination that was restored from a
++ * previous session and the account the content was shown for the last time.
++ */
++export interface ReaderBootstrap {
++  tabs: string[];
++  dotComSession: boolean;
++  savedSelection: string;
++  lastSeenUserId: number;
++  currentUserId: number;
++}
++
++/** Reads the bootstrap out of the configuration of the running application. */
++export function parseReaderBootstrap(configuration: Record<string, Object>): ReaderBootstrap {
++  const bootstrap: ReaderBootstrap = {
++    tabs: readStringArray(configuration, 'tabs'),
++    dotComSession: configuration['hasAccessToken'] === true,
++    savedSelection: readString(configuration, 'savedSelection'),
++    lastSeenUserId: readNumber(configuration, 'lastUserId'),
++    currentUserId: readNumber(configuration, 'currentUserId')
++  };
++  return bootstrap;
++}
++
++function readString(source: Record<string, Object>, key: string): string {
++  const value = source[key];
++  return typeof value === 'string' ? value : '';
++}
++
++function readNumber(source: Record<string, Object>, key: string): number {
++  const value = source[key];
++  return typeof value === 'number' ? value : 0;
++}
++
++function readStringArray(source: Record<string, Object>, key: string): string[] {
++  const value = source[key];
++  const values: string[] = [];
++  if (value instanceof Array) {
++    const items: Object[] = value;
++    for (const item of items) {
++      if (typeof item === 'string') {
++        values.push(item);
++      }
++    }
++  }
++  return values;
++}
+diff --git a/entry/src/main/ets/model/reader/ReaderContentSource.ets b/entry/src/main/ets/model/reader/ReaderContentSource.ets
+new file mode 100644
+index 0000000..45dfd33
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderContentSource.ets
+@@ -0,0 +1,130 @@
++import {
++  READER_TAB_DISCOVER,
++  READER_TAB_SAVED,
++  READER_TAB_SUBSCRIPTIONS,
++  READER_FILTER_SITE_PREFIX,
++  READER_FILTER_TAG_PREFIX,
++  isKnownReaderTab
++} from './ReaderTypes';
++
++/**
++ * Content the reader shows for a destination.
++ *
++ * A request carries the active destination and the filter that is applied to
++ * it, the response carries the items that should be listed.
++ */
++export interface ReaderContentRequest {
++  tab: string;
++  filter: string;
++}
++
++export interface ReaderContent {
++  items: string[];
++}
++
++/** Source the reader loads its destinations and its content from. */
++export interface ReaderContentSource {
++  loadTabs(): Promise<string[]>;
++  updateTabs(tabs: string[]): void;
++  loadContent(request: ReaderContentRequest): Promise<ReaderContent>;
++}
++
++/** A post that is available to the reader. */
++interface ReaderSamplePost {
++  title: string;
++  siteId: string;
++  tags: string[];
++}
++
++const SUBSCRIBED_SITE_IDS: string[] = ['42', '7'];
++const SAVED_POST_TITLES: string[] = ['Designing calm interfaces', 'Notes from a newsroom'];
++
++const SAMPLE_POSTS: ReaderSamplePost[] = [
++  { title: 'Designing calm interfaces', siteId: '42', tags: ['design'] },
++  { title: 'Ten years of Android', siteId: '42', tags: ['android'] },
++  { title: 'Photography on the road', siteId: '7', tags: ['photography'] },
++  { title: 'Building for the open web', siteId: '7', tags: ['design'] },
++  { title: 'Notes from a newsroom', siteId: '13', tags: ['news'] }
++];
++
++/**
++ * Content source of the reader.
++ *
++ * The reader reads the content it shows from the local catalogue of the
++ * application and applies the active filter to it.  Loading a destination that
++ * the reader does not know fails, which is what the reader turns into a
++ * recoverable error.
++ */
++export class LocalReaderContentSource implements ReaderContentSource {
++  private tabs: string[] = [];
++
++  constructor(tabs: string[]) {
++    this.tabs = tabs.slice();
++  }
++
++  /** Returns the destinations the reader can navigate to. */
++  async loadTabs(): Promise<string[]> {
++    return this.tabs.slice();
++  }
++
++  /** Replaces the destinations the reader can navigate to. */
++  updateTabs(tabs: string[]): void {
++    this.tabs = tabs.slice();
++  }
++
++  /** Returns the items of a destination, narrowed down by the filter. */
++  async loadContent(request: ReaderContentRequest): Promise<ReaderContent> {
++    if (!isKnownReaderTab(request.tab)) {
++      throw new Error('The reader does not support the destination ' + request.tab);
++    }
++    const posts: ReaderSamplePost[] = [];
++    for (const post of this.postsForTab(request.tab)) {
++      if (this.matchesFilter(post, request.filter)) {
++        posts.push(post);
++      }
++    }
++    const items: string[] = [];
++    for (const post of posts) {
++      items.push(post.title);
++    }
++    const content: ReaderContent = { items: items };
++    return content;
++  }
++
++  private postsForTab(tab: string): ReaderSamplePost[] {
++    const posts: ReaderSamplePost[] = [];
++    for (const post of SAMPLE_POSTS) {
++      if (this.belongsToTab(post, tab)) {
++        posts.push(post);
++      }
++    }
++    return posts;
++  }
++
++  private belongsToTab(post: ReaderSamplePost, tab: string): boolean {
++    if (tab === READER_TAB_DISCOVER) {
++      return true;
++    }
++    if (tab === READER_TAB_SUBSCRIPTIONS) {
++      return SUBSCRIBED_SITE_IDS.indexOf(post.siteId) >= 0;
++    }
++    if (tab === READER_TAB_SAVED) {
++      return SAVED_POST_TITLES.indexOf(post.title) >= 0;
++    }
++    return false;
++  }
++
++  private matchesFilter(post: ReaderSamplePost, filter: string): boolean {
++    if (filter.length === 0) {
++      return true;
++    }
++    if (filter.startsWith(READER_FILTER_SITE_PREFIX)) {
++      return post.siteId === filter.substring(READER_FILTER_SITE_PREFIX.length);
++    }
++    if (filter.startsWith(READER_FILTER_TAG_PREFIX)) {
++      return post.tags.indexOf(filter.substring(READER_FILTER_TAG_PREFIX.length)) >= 0;
++    }
++    // A filter the reader does not know matches no post at all.
++    return false;
++  }
++}
+diff --git a/entry/src/main/ets/model/reader/ReaderEffects.ets b/entry/src/main/ets/model/reader/ReaderEffects.ets
+new file mode 100644
+index 0000000..364125b
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderEffects.ets
+@@ -0,0 +1,34 @@
++/**
++ * Effects the reader publishes to the rest of the application.
++ *
++ * A reader effect is an application owned side effect: it navigates somewhere,
++ * asks for content or reports a failure.  The reader never talks to the
++ * navigation stack or to the network directly, it publishes these effects and
++ * the host application performs them.
++ */
++
++/** Sink the reader publishes its effects to. */
++export interface EffectSink {
++  emit(effect: Record<string, Object>): Promise<void>;
++}
++
++/** The reader surface was presented. */
++export const EFFECT_OPEN_READER: string = 'openReader';
++/** The reader surface was closed. */
++export const EFFECT_CLOSE_READER: string = 'closeReader';
++/** The active destination of the reader changed. */
++export const EFFECT_SELECT_READER_TAB: string = 'selectReaderTab';
++/** The content of a destination was requested. */
++export const EFFECT_LOAD_READER_CONTENT: string = 'loadReaderContent';
++/** The content of the active destination was invalidated and reloaded. */
++export const EFFECT_REFRESH_READER_CONTENT: string = 'refreshReaderContent';
++/** The reader search was requested. */
++export const EFFECT_OPEN_READER_SEARCH: string = 'openReaderSearch';
++/** The filter sheet of a category was requested. */
++export const EFFECT_OPEN_READER_FILTER: string = 'openReaderFilter';
++/** A filter was applied to the reader content. */
++export const EFFECT_APPLY_READER_FILTER: string = 'applyReaderFilter';
++/** The filter sheet was dismissed without applying a filter. */
++export const EFFECT_DISMISS_READER_FILTER: string = 'dismissReaderFilter';
++/** A content request failed. */
++export const EFFECT_SHOW_READER_ERROR: string = 'showReaderError';
+diff --git a/entry/src/main/ets/model/reader/ReaderEnvironment.ets b/entry/src/main/ets/model/reader/ReaderEnvironment.ets
+new file mode 100644
+index 0000000..921bae2
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderEnvironment.ets
+@@ -0,0 +1,48 @@
++import { common } from '@kit.AbilityKit';
++import { ReaderBootstrap } from './ReaderBootstrap';
++import { LocalReaderContentSource } from './ReaderContentSource';
++import { ReaderContentSource } from './ReaderContentSource';
++import { PersistedReaderSession, ReaderSession, SnapshotReaderSession } from './ReaderSession';
++import { ReaderSettings } from './ReaderSettings';
++import { defaultReaderTabs } from './ReaderTypes';
++
++/**
++ * Everything the reader needs to run.
++ *
++ * The reader view model works against these collaborators only, which keeps
++ * the account, the persisted settings and the content source replaceable
++ * without touching the navigation behaviour.
++ */
++export class ReaderEnvironment {
++  session: ReaderSession;
++  settings: ReaderSettings;
++  source: ReaderContentSource;
++
++  constructor(session: ReaderSession, settings: ReaderSettings, source: ReaderContentSource) {
++    this.session = session;
++    this.settings = settings;
++    this.source = source;
++  }
++
++  /** Builds the reader from the configuration the application was started with. */
++  static fromBootstrap(bootstrap: ReaderBootstrap,
++    context: common.UIAbilityContext | undefined): ReaderEnvironment {
++    const session = new SnapshotReaderSession(bootstrap.dotComSession, bootstrap.currentUserId);
++    const settings = new ReaderSettings(context, bootstrap.savedSelection, bootstrap.lastSeenUserId);
++    const source = new LocalReaderContentSource(bootstrap.tabs);
++    return new ReaderEnvironment(session, settings, source);
++  }
++
++  /**
++   * Builds the reader for the running application.
++   *
++   * The destinations are the ones the application ships with, the account and
++   * the persisted settings are restored from the application preferences.
++   */
++  static forProduction(context: common.UIAbilityContext | undefined): ReaderEnvironment {
++    const settings = new ReaderSettings(context, undefined, undefined);
++    const session = new PersistedReaderSession(settings);
++    const source = new LocalReaderContentSource(defaultReaderTabs());
++    return new ReaderEnvironment(session, settings, source);
++  }
++}
+diff --git a/entry/src/main/ets/model/reader/ReaderEvents.ets b/entry/src/main/ets/model/reader/ReaderEvents.ets
+new file mode 100644
+index 0000000..5ccbc91
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderEvents.ets
+@@ -0,0 +1,56 @@
++/**
++ * Events the reader reacts to.
++ *
++ * The reader is driven by the events the application publishes: the reader is
++ * opened or restored, the reader menu is used, a filter is opened, picked or
++ * cancelled and the reader is told that the account or the destinations
++ * changed.
++ */
++
++/** The reader surface was opened. */
++export const EVENT_START_READER: string = 'startReader';
++/** The reader surface was restored, e.g. after the process was recreated. */
++export const EVENT_RESTORE_READER: string = 'restoreReader';
++/** The reader search was requested. */
++export const EVENT_TAP_SEARCH: string = 'tapSearch';
++/** A destination was picked in the reader menu. */
++export const EVENT_SELECT_MENU_ITEM: string = 'selectMenuItem';
++/** The filter sheet of a category was opened. */
++export const EVENT_OPEN_FILTER: string = 'openFilter';
++/** A filter was picked. */
++export const EVENT_SELECT_FILTER: string = 'selectFilter';
++/** The filter sheet was cancelled. */
++export const EVENT_CANCEL_FILTER: string = 'cancelFilter';
++/** The reader was opened again, possibly for another account. */
++export const EVENT_USER_COMES_TO_READER: string = 'userComesToReader';
++/** The destinations of the reader were updated. */
++export const EVENT_TAGS_UPDATED: string = 'tagsUpdated';
++/** A failed content request is repeated. */
++export const EVENT_RETRY: string = 'retry';
++/** The content of the reader is reloaded. */
++export const EVENT_REFRESH: string = 'refresh';
++/** The application reports that a content request failed. */
++export const EVENT_LOAD_FAILED: string = 'loadFailed';
++/** The reader is torn down. */
++export const EVENT_DISPOSE: string = 'dispose';
++
++/** Returns the string payload of an event. */
++export function readEventString(event: Record<string, Object>, key: string): string {
++  const value = event[key];
++  return typeof value === 'string' ? value : '';
++}
++
++/** Returns the list payload of an event. */
++export function readEventStringList(event: Record<string, Object>, key: string): string[] {
++  const value = event[key];
++  const values: string[] = [];
++  if (value instanceof Array) {
++    const items: Object[] = value;
++    for (const item of items) {
++      if (typeof item === 'string') {
++        values.push(item);
++      }
++    }
++  }
++  return values;
++}
+diff --git a/entry/src/main/ets/model/reader/ReaderSession.ets b/entry/src/main/ets/model/reader/ReaderSession.ets
+new file mode 100644
+index 0000000..809fba9
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderSession.ets
+@@ -0,0 +1,71 @@
++import { ReaderSettings } from './ReaderSettings';
++
++/**
++ * Account the reader is opened for.
++ *
++ * The reader behaviour depends on the kind of account that is signed in:
++ * site search is only offered for WordPress.com accounts because it is backed
++ * by the WordPress.com search API, and the content that is shown belongs to
++ * the signed in account.
++ */
++export interface ReaderSession {
++  /** Resolves the account before the reader is used. */
++  prepare(): Promise<void>;
++  /** True when the signed in account is a WordPress.com account. */
++  isDotComSession(): boolean;
++  /** Identifier of the account that is currently signed in. */
++  currentUserId(): number;
++}
++
++/**
++ * Account of the running application.
++ *
++ * The account is part of the configuration the application was started with,
++ * it does not change while the application runs.
++ */
++export class SnapshotReaderSession implements ReaderSession {
++  private dotComSession: boolean = false;
++  private userId: number = 0;
++
++  constructor(dotComSession: boolean, userId: number) {
++    this.dotComSession = dotComSession;
++    this.userId = userId;
++  }
++
++  async prepare(): Promise<void> {
++  }
++
++  isDotComSession(): boolean {
++    return this.dotComSession;
++  }
++
++  currentUserId(): number {
++    return this.userId;
++  }
++}
++
++/**
++ * Account the application persisted.
++ *
++ * The account manager of the application stores the account it signed in with,
++ * the reader restores it when it is opened.
++ */
++export class PersistedReaderSession implements ReaderSession {
++  private settings: ReaderSettings;
++
++  constructor(settings: ReaderSettings) {
++    this.settings = settings;
++  }
++
++  async prepare(): Promise<void> {
++    await this.settings.loadAccount();
++  }
++
++  isDotComSession(): boolean {
++    return this.settings.dotComSession();
++  }
++
++  currentUserId(): number {
++    return this.settings.sessionUserId();
++  }
++}
+diff --git a/entry/src/main/ets/model/reader/ReaderSettings.ets b/entry/src/main/ets/model/reader/ReaderSettings.ets
+new file mode 100644
+index 0000000..f9c1a97
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderSettings.ets
+@@ -0,0 +1,197 @@
++import { preferences } from '@kit.ArkData';
++import { common } from '@kit.AbilityKit';
++
++/**
++ * Persistent reader settings.
++ *
++ * The reader remembers the destination the reader last visited and the account
++ * the content was shown for.  Both are stored in the application preferences so
++ * they survive a restart of the application.
++ *
++ * The settings can be seeded with the values that were restored when the
++ * application was started.  A seeded value always wins over the stored one: it
++ * is the value the reader was launched with.  Writes are always mirrored into
++ * the preferences so a later session restores them again.
++ */
++
++const SETTINGS_STORE_NAME: string = 'wordpress_reader_navigation';
++const KEY_SELECTED_TAB: string = 'reader_selected_tab';
++const KEY_LAST_USER_ID: string = 'reader_last_user_id';
++const KEY_DOT_COM_SESSION: string = 'reader_dot_com_session';
++const KEY_SESSION_USER_ID: string = 'reader_session_user_id';
++
++export class ReaderSettings {
++  private context: common.UIAbilityContext | undefined = undefined;
++  private selectedTabSeed: string | undefined = undefined;
++  private lastUserIdSeed: number | undefined = undefined;
++  private selectedTab: string = '';
++  private selectedTabLoaded: boolean = false;
++  private lastUserId: number = 0;
++  private lastUserIdLoaded: boolean = false;
++  private accountDotComSession: boolean = true;
++  private accountUserId: number = 1;
++  private accountLoaded: boolean = false;
++  private store: preferences.Preferences | undefined = undefined;
++
++  constructor(context: common.UIAbilityContext | undefined, selectedTabSeed: string | undefined,
++    lastUserIdSeed: number | undefined) {
++    this.context = context;
++    this.selectedTabSeed = selectedTabSeed;
++    this.lastUserIdSeed = lastUserIdSeed;
++  }
++
++  /** Returns the destination the reader was left on. */
++  async loadSelectedTab(): Promise<string> {
++    if (!this.selectedTabLoaded) {
++      this.selectedTabLoaded = true;
++      if (this.selectedTabSeed !== undefined) {
++        this.selectedTab = this.selectedTabSeed;
++      } else {
++        this.selectedTab = this.readString(KEY_SELECTED_TAB);
++      }
++    }
++    return this.selectedTab;
++  }
++
++  /** Stores the destination the reader was left on. */
++  async saveSelectedTab(tab: string): Promise<void> {
++    this.selectedTab = tab;
++    this.writeString(KEY_SELECTED_TAB, tab);
++  }
++
++  /** Returns the account the reader content was shown for the last time. */
++  async loadLastSeenUserId(): Promise<number> {
++    if (!this.lastUserIdLoaded) {
++      this.lastUserIdLoaded = true;
++      if (this.lastUserIdSeed !== undefined) {
++        this.lastUserId = this.lastUserIdSeed;
++      } else {
++        this.lastUserId = this.readNumber(KEY_LAST_USER_ID, 0);
++      }
++    }
++    return this.lastUserId;
++  }
++
++  /** Stores the account the reader content is shown for. */
++  async saveLastSeenUserId(userId: number): Promise<void> {
++    this.lastUserId = userId;
++    this.writeNumber(KEY_LAST_USER_ID, userId);
++  }
++
++  /**
++   * Restores the account the application signed in with.
++   *
++   * The account manager of the application stores the account, the reader
++   * restores it when it is opened.
++   */
++  async loadAccount(): Promise<void> {
++    if (this.accountLoaded) {
++      return;
++    }
++    this.accountLoaded = true;
++    this.accountDotComSession = this.readBoolean(KEY_DOT_COM_SESSION, true);
++    this.accountUserId = this.readNumber(KEY_SESSION_USER_ID, 1);
++  }
++
++  /** True when the signed in account is a WordPress.com account. */
++  dotComSession(): boolean {
++    return this.accountDotComSession;
++  }
++
++  /** Identifier of the account that is currently signed in. */
++  sessionUserId(): number {
++    return this.accountUserId;
++  }
++
++  private preferencesStore(): preferences.Preferences | undefined {
++    if (this.context === undefined) {
++      return undefined;
++    }
++    if (this.store === undefined) {
++      try {
++        this.store = preferences.getPreferencesSync(this.context, { name: SETTINGS_STORE_NAME });
++      } catch (error) {
++        // The preferences are not available, the reader keeps working with the
++        // values it holds in memory.
++        this.store = undefined;
++      }
++    }
++    return this.store;
++  }
++
++  private readString(key: string): string {
++    const store = this.preferencesStore();
++    if (store === undefined) {
++      return '';
++    }
++    try {
++      const value = store.getSync(key, '');
++      if (typeof value === 'string') {
++        return value;
++      }
++    } catch (error) {
++      // A missing value is handled like a value that was never written.
++    }
++    return '';
++  }
++
++  private readNumber(key: string, fallback: number): number {
++    const store = this.preferencesStore();
++    if (store === undefined) {
++      return fallback;
++    }
++    try {
++      const value = store.getSync(key, fallback);
++      if (typeof value === 'number') {
++        return value;
++      }
++    } catch (error) {
++      // A missing value is handled like a value that was never written.
++    }
++    return fallback;
++  }
++
++  private readBoolean(key: string, fallback: boolean): boolean {
++    const store = this.preferencesStore();
++    if (store === undefined) {
++      return fallback;
++    }
++    try {
++      const value = store.getSync(key, fallback);
++      if (typeof value === 'boolean') {
++        return value;
++      }
++    } catch (error) {
++      // A missing value is handled like a value that was never written.
++    }
++    return fallback;
++  }
++
++  private writeString(key: string, value: string): void {
++    const store = this.preferencesStore();
++    if (store === undefined) {
++      return;
++    }
++    try {
++      store.putSync(key, value);
++      store.flush().catch(() => {
++      });
++    } catch (error) {
++      // Persisting is best effort, the reader keeps the value in memory.
++    }
++  }
++
++  private writeNumber(key: string, value: number): void {
++    const store = this.preferencesStore();
++    if (store === undefined) {
++      return;
++    }
++    try {
++      store.putSync(key, value);
++      store.flush().catch(() => {
++      });
++    } catch (error) {
++      // Persisting is best effort, the reader keeps the value in memory.
++    }
++  }
++}
+diff --git a/entry/src/main/ets/model/reader/ReaderState.ets b/entry/src/main/ets/model/reader/ReaderState.ets
+new file mode 100644
+index 0000000..37d5b18
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderState.ets
+@@ -0,0 +1,78 @@
++/**
++ * State of the reader navigation surface.
++ *
++ * The reader exposes a single immutable snapshot that the user interface binds
++ * to.  The snapshot is the production representation of what the reader shows,
++ * it is never derived from a test fixture.
++ */
++import { READER_CONTENT_IDLE, READER_ENTRY_SCREEN } from './ReaderTypes';
++
++export interface ReaderSnapshot {
++  /** Screen that currently hosts the reader. */
++  screen: string;
++  /** Whether the reader feature is available on this build. */
++  featureAvailable: boolean;
++  /** Destinations the reader can navigate to. */
++  tabs: string[];
++  /** Destination that is currently active. */
++  selectedTab: string;
++  /** Destination that is persisted for the next reader session. */
++  persistedSelection: string;
++  /** Whether the reader offers search (WordPress.com accounts only). */
++  searchVisible: boolean;
++  /** Whether the filter sheet is open. */
++  filterOpen: boolean;
++  /** Category the open filter sheet belongs to. */
++  filterCategory: string;
++  /** Filter that is currently applied to the content. */
++  selectedFilter: string;
++  /** Category the applied filter belongs to. */
++  selectedFilterCategory: string;
++  /** Lifecycle of the reader content. */
++  contentStatus: string;
++  /** Items of the content that is currently shown. */
++  contentItems: string[];
++  /** Message of the failure that is currently shown. */
++  errorMessage: string;
++  /** Account the shown content belongs to. */
++  userId: number;
++}
++
++/** Mutable state of the reader, owned by the reader view model. */
++export class ReaderState {
++  screen: string = READER_ENTRY_SCREEN;
++  featureAvailable: boolean = true;
++  tabs: string[] = [];
++  selectedTab: string = '';
++  persistedSelection: string = '';
++  searchVisible: boolean = false;
++  filterOpen: boolean = false;
++  filterCategory: string = '';
++  selectedFilter: string = '';
++  selectedFilterCategory: string = '';
++  contentStatus: string = READER_CONTENT_IDLE;
++  contentItems: string[] = [];
++  errorMessage: string = '';
++  userId: number = 0;
++
++  /** Returns an immutable copy of the current state. */
++  snapshot(): ReaderSnapshot {
++    const snapshot: ReaderSnapshot = {
++      screen: this.screen,
++      featureAvailable: this.featureAvailable,
++      tabs: this.tabs.slice(),
++      selectedTab: this.selectedTab,
++      persistedSelection: this.persistedSelection,
++      searchVisible: this.searchVisible,
++      filterOpen: this.filterOpen,
++      filterCategory: this.filterCategory,
++      selectedFilter: this.selectedFilter,
++      selectedFilterCategory: this.selectedFilterCategory,
++      contentStatus: this.contentStatus,
++      contentItems: this.contentItems.slice(),
++      errorMessage: this.errorMessage,
++      userId: this.userId
++    };
++    return snapshot;
++  }
++}
+diff --git a/entry/src/main/ets/model/reader/ReaderTypes.ets b/entry/src/main/ets/model/reader/ReaderTypes.ets
+new file mode 100644
+index 0000000..be7a21d
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderTypes.ets
+@@ -0,0 +1,96 @@
++/**
++ * Shared vocabulary of the reader navigation feature.
++ *
++ * The reader surface exposes a small set of navigation destinations, two filter
++ * categories and a short content lifecycle.  Keeping the vocabulary in a single
++ * module avoids the literals drifting apart between the view model, the data
++ * sources and the user interface.
++ */
++
++/** Destination that shows the recommended content. */
++export const READER_TAB_DISCOVER: string = 'discover';
++/** Destination that shows the content of the sites the reader follows. */
++export const READER_TAB_SUBSCRIPTIONS: string = 'subscriptions';
++/** Destination that shows the posts the reader saved for later. */
++export const READER_TAB_SAVED: string = 'saved';
++
++/** Filters that narrow the content down to a single site. */
++export const READER_FILTER_CATEGORY_SITES: string = 'sites';
++/** Filters that narrow the content down to a single tag. */
++export const READER_FILTER_CATEGORY_TAGS: string = 'tags';
++
++/** Prefix used by the site filters, e.g. `site:42`. */
++export const READER_FILTER_SITE_PREFIX: string = 'site:';
++/** Prefix used by the tag filters, e.g. `tag:photography`. */
++export const READER_FILTER_TAG_PREFIX: string = 'tag:';
++
++/** No content has been requested yet. */
++export const READER_CONTENT_IDLE: string = 'idle';
++/** A content request is in flight. */
++export const READER_CONTENT_LOADING: string = 'loading';
++/** The requested content is available. */
++export const READER_CONTENT_READY: string = 'ready';
++/** The content request failed and can be retried. */
++export const READER_CONTENT_ERROR: string = 'error';
++
++/** Name of the screen that hosts the reader. */
++export const READER_SCREEN: string = 'reader';
++
++/**
++ * Name of the common entry surface of the application.
++ *
++ * The reader is hosted by the entry surface of the application, the entry
++ * surface is what is shown before the reader is engaged.
++ */
++export const READER_ENTRY_SCREEN: string = 'common_entry';
++
++/** Returns true when the given value is one of the known destinations. */
++export function isKnownReaderTab(tab: string): boolean {
++  return tab === READER_TAB_DISCOVER || tab === READER_TAB_SUBSCRIPTIONS || tab === READER_TAB_SAVED;
++}
++
++/**
++ * Returns the destination a reader lands on when no selection was restored.
++ *
++ * The recommended content is the canonical default, but a reader that is only
++ * configured with other destinations falls back to the first available one.
++ */
++export function defaultReaderTab(tabs: string[]): string {
++  if (containsTab(tabs, READER_TAB_DISCOVER)) {
++    return READER_TAB_DISCOVER;
++  }
++  if (tabs.length > 0) {
++    return tabs[0];
++  }
++  return '';
++}
++
++/** Returns true when the given destination belongs to the given list. */
++export function containsTab(tabs: string[], tab: string): boolean {
++  return tabs.indexOf(tab) >= 0;
++}
++
++/**
++ * Returns the category a filter belongs to.
++ *
++ * A site filter is written as `site:42`, a tag filter as `tag:news`.  A filter
++ * that carries no known prefix belongs to no category.
++ */
++export function filterCategory(filter: string): string {
++  if (filter.startsWith(READER_FILTER_SITE_PREFIX)) {
++    return READER_FILTER_CATEGORY_SITES;
++  }
++  if (filter.startsWith(READER_FILTER_TAG_PREFIX)) {
++    return READER_FILTER_CATEGORY_TAGS;
++  }
++  return '';
++}
++
++/** The destinations a reader is configured with out of the box. */
++export function defaultReaderTabs(): string[] {
++  const tabs: string[] = [];
++  tabs.push(READER_TAB_DISCOVER);
++  tabs.push(READER_TAB_SUBSCRIPTIONS);
++  tabs.push(READER_TAB_SAVED);
++  return tabs;
++}
+diff --git a/entry/src/main/ets/model/reader/ReaderViewModel.ets b/entry/src/main/ets/model/reader/ReaderViewModel.ets
+new file mode 100644
+index 0000000..5233d1d
+--- /dev/null
++++ b/entry/src/main/ets/model/reader/ReaderViewModel.ets
+@@ -0,0 +1,491 @@
++import {
++  EFFECT_APPLY_READER_FILTER,
++  EFFECT_CLOSE_READER,
++  EFFECT_DISMISS_READER_FILTER,
++  EFFECT_LOAD_READER_CONTENT,
++  EFFECT_OPEN_READER,
++  EFFECT_OPEN_READER_FILTER,
++  EFFECT_OPEN_READER_SEARCH,
++  EFFECT_REFRESH_READER_CONTENT,
++  EFFECT_SELECT_READER_TAB,
++  EFFECT_SHOW_READER_ERROR,
++  EffectSink
++} from './ReaderEffects';
++import { ReaderEnvironment } from './ReaderEnvironment';
++import { ReaderContentRequest } from './ReaderContentSource';
++import {
++  EVENT_CANCEL_FILTER,
++  EVENT_DISPOSE,
++  EVENT_LOAD_FAILED,
++  EVENT_OPEN_FILTER,
++  EVENT_REFRESH,
++  EVENT_RESTORE_READER,
++  EVENT_RETRY,
++  EVENT_SELECT_FILTER,
++  EVENT_SELECT_MENU_ITEM,
++  EVENT_START_READER,
++  EVENT_TAGS_UPDATED,
++  EVENT_TAP_SEARCH,
++  EVENT_USER_COMES_TO_READER,
++  readEventString,
++  readEventStringList
++} from './ReaderEvents';
++import { ReaderSnapshot, ReaderState } from './ReaderState';
++import {
++  READER_CONTENT_ERROR,
++  READER_CONTENT_IDLE,
++  READER_CONTENT_LOADING,
++  READER_CONTENT_READY,
++  READER_ENTRY_SCREEN,
++  READER_SCREEN,
++  containsTab,
++  defaultReaderTab,
++  filterCategory
++} from './ReaderTypes';
++
++/**
++ * Reader navigation and filtering.
++ *
++ * The view model owns the state of the reader and turns the events of the
++ * application into the effects the application performs.  It never touches the
++ * navigation stack, the storage or the network itself, that is the job of the
++ * collaborators it was given.
++ */
++export class ReaderViewModel {
++  private environment: ReaderEnvironment;
++  private sink: EffectSink;
++  private state: ReaderState = new ReaderState();
++  private ready: Promise<void> | undefined = undefined;
++  private loadToken: number = 0;
++  private contentTab: string = '';
++
++  constructor(environment: ReaderEnvironment, sink: EffectSink) {
++    this.environment = environment;
++    this.sink = sink;
++  }
++
++  /**
++   * Reads the part of the reader that does not depend on a user action.
++   *
++   * The destinations, the availability of the search and the account are
++   * properties of the environment the reader runs in, they are resolved once
++   * before the first event is handled.
++   */
++  async ensureReady(): Promise<void> {
++    if (this.ready === undefined) {
++      this.ready = this.initialize();
++    }
++    await this.ready;
++  }
++
++  /** Handles an event of the application. */
++  async handle(eventName: string, event: Record<string, Object>): Promise<void> {
++    if (eventName !== EVENT_DISPOSE) {
++      // The reader is engaged, the entry surface hands over to it.
++      this.state.screen = READER_SCREEN;
++      this.state.featureAvailable = true;
++    }
++    switch (eventName) {
++      case EVENT_START_READER:
++        await this.startReader();
++        break;
++      case EVENT_RESTORE_READER:
++        await this.restoreReader();
++        break;
++      case EVENT_TAP_SEARCH:
++        await this.tapSearch();
++        break;
++      case EVENT_SELECT_MENU_ITEM:
++        await this.selectMenuItem(event);
++        break;
++      case EVENT_OPEN_FILTER:
++        await this.openFilter(event);
++        break;
++      case EVENT_SELECT_FILTER:
++        await this.selectFilter(event);
++        break;
++      case EVENT_CANCEL_FILTER:
++        await this.cancelFilter();
++        break;
++      case EVENT_USER_COMES_TO_READER:
++        await this.userComesToReader();
++        break;
++      case EVENT_TAGS_UPDATED:
++        await this.tagsUpdated(event);
++        break;
++      case EVENT_RETRY:
++        await this.retry();
++        break;
++      case EVENT_REFRESH:
++        await this.refresh();
++        break;
++      case EVENT_LOAD_FAILED:
++        await this.loadFailed(event);
++        break;
++      case EVENT_DISPOSE:
++        await this.dispose();
++        break;
++      default:
++        throw new Error('Unknown production event ' + eventName);
++    }
++  }
++
++  /** Returns an immutable copy of the current state. */
++  snapshot(): ReaderSnapshot {
++    return this.state.snapshot();
++  }
++
++  /** Resolves the environment the reader runs in. */
++  private async initialize(): Promise<void> {
++    await this.environment.session.prepare();
++    this.state.tabs = await this.environment.source.loadTabs();
++    this.state.searchVisible = this.environment.session.isDotComSession();
++    this.state.userId = this.environment.session.currentUserId();
++    this.state.persistedSelection = await this.environment.settings.loadSelectedTab();
++    this.state.selectedTab = this.resolveDefaultTab();
++  }
++
++  /**
++   * Opens the reader.
++   *
++   * The reader shows the destination a reader lands on when no selection was
++   * restored yet and asks for its content.
++   */
++  private async startReader(): Promise<void> {
++    if (this.state.tabs.length === 0) {
++      this.state.tabs = await this.environment.source.loadTabs();
++    }
++    this.state.searchVisible = this.environment.session.isDotComSession();
++    this.state.userId = this.environment.session.currentUserId();
++    await this.emitEffect({ 'name': EFFECT_OPEN_READER });
++    await this.requestContent(this.state.selectedTab);
++  }
++
++  /**
++   * Restores the reader.
++   *
++   * A reader that was recreated, e.g. after the process was killed, comes back
++   * on the destination it was left on.
++   */
++  private async restoreReader(): Promise<void> {
++    if (this.state.tabs.length === 0) {
++      this.state.tabs = await this.environment.source.loadTabs();
++    }
++    this.state.searchVisible = this.environment.session.isDotComSession();
++    this.state.userId = this.environment.session.currentUserId();
++    const persisted = await this.environment.settings.loadSelectedTab();
++    this.state.persistedSelection = persisted;
++    const target = containsTab(this.state.tabs, persisted) ? persisted : this.resolveDefaultTab();
++    await this.activateTab(target);
++    await this.requestContent(this.state.selectedTab);
++  }
++
++  /**
++   * Opens the reader search.
++   *
++   * The search is backed by the WordPress.com search API, it is therefore only
++   * offered for WordPress.com accounts.
++   */
++  private async tapSearch(): Promise<void> {
++    if (!this.state.searchVisible) {
++      return;
++    }
++    await this.emitEffect({ 'name': EFFECT_OPEN_READER_SEARCH });
++  }
++
++  /**
++   * Switches to the destination that was picked in the reader menu.
++   *
++   * The destination is remembered, the reader comes back on it the next time.
++   */
++  private async selectMenuItem(event: Record<string, Object>): Promise<void> {
++    const selected = readEventString(event, 'selected');
++    if (selected.length === 0) {
++      return;
++    }
++    if (!containsTab(this.state.tabs, selected)) {
++      return;
++    }
++    this.state.selectedTab = selected;
++    await this.environment.settings.saveSelectedTab(selected);
++    this.state.persistedSelection = selected;
++    await this.emitEffect({ 'name': EFFECT_SELECT_READER_TAB, 'tab': selected });
++    await this.requestContent(selected);
++  }
++
++  /** Opens the filter sheet of a category. */
++  private async openFilter(event: Record<string, Object>): Promise<void> {
++    const category = readEventString(event, 'category');
++    if (category.length === 0) {
++      return;
++    }
++    this.state.filterOpen = true;
++    this.state.filterCategory = category;
++    await this.emitEffect({ 'name': EFFECT_OPEN_READER_FILTER, 'category': category });
++  }
++
++  /**
++   * Applies the filter that was picked.
++   *
++   * The content is loaded again, narrowed down by the filter.  A filter that
++   * does not belong to the open category is ignored, applying it would show
++   * content the reader did not ask for.
++   */
++  private async selectFilter(event: Record<string, Object>): Promise<void> {
++    const filter = readEventString(event, 'filter');
++    if (filter.length === 0) {
++      return;
++    }
++    const category = filterCategory(filter);
++    if (category.length === 0) {
++      // A filter the reader does not know belongs to no category.
++      return;
++    }
++    if (this.state.filterCategory.length > 0 && this.state.filterCategory !== category) {
++      // The filter was picked in another category than the open sheet.
++      return;
++    }
++    this.state.selectedFilter = filter;
++    this.state.selectedFilterCategory = category;
++    this.state.filterOpen = false;
++    this.state.filterCategory = '';
++    await this.emitEffect({
++      'name': EFFECT_APPLY_READER_FILTER,
++      'filter': filter,
++      'category': category
++    });
++    await this.requestContent(this.state.selectedTab);
++  }
++
++  /**
++   * Cancels the filter sheet.
++   *
++   * Cancelling only discards the sheet, the filter that was applied before is
++   * kept and the content is not loaded again.
++   */
++  private async cancelFilter(): Promise<void> {
++    this.state.filterOpen = false;
++    this.state.filterCategory = '';
++    await this.emitEffect({ 'name': EFFECT_DISMISS_READER_FILTER });
++  }
++
++  /**
++   * Handles the reader being opened again.
++   *
++   * When another account is signed in the content of the reader belongs to the
++   * previous account and has to be reloaded.
++   */
++  private async userComesToReader(): Promise<void> {
++    const currentUserId = this.environment.session.currentUserId();
++    const lastSeenUserId = await this.environment.settings.loadLastSeenUserId();
++    this.state.userId = currentUserId;
++    if (lastSeenUserId <= 0) {
++      // The reader did not show the content of an account before, it shows the
++      // content of the account that is signed in now.
++      if (currentUserId > 0) {
++        await this.environment.settings.saveLastSeenUserId(currentUserId);
++      }
++      return;
++    }
++    if (lastSeenUserId === currentUserId) {
++      return;
++    }
++    await this.environment.settings.saveLastSeenUserId(currentUserId);
++    await this.refreshContent(currentUserId);
++  }
++
++  /**
++   * Handles the destinations of the reader being updated.
++   *
++   * The destination the reader shows is kept when it is still available,
++   * otherwise the reader returns to the destination it was left on.
++   */
++  private async tagsUpdated(event: Record<string, Object>): Promise<void> {
++    const updated = readEventStringList(event, 'tabs');
++    if (updated.length > 0) {
++      this.environment.source.updateTabs(updated);
++      this.state.tabs = updated;
++    }
++    await this.activateTab(this.resolveDestination());
++    await this.requestContent(this.state.selectedTab);
++  }
++
++  /** Repeats a failed content request. */
++  private async retry(): Promise<void> {
++    await this.requestContent(this.state.selectedTab);
++  }
++
++  /** Reloads the content of the active destination. */
++  private async refresh(): Promise<void> {
++    await this.refreshContent(this.state.userId);
++  }
++
++  /**
++   * Handles a content request that failed outside of the reader.
++   *
++   * The reader shows the failure and offers to repeat the request.
++   */
++  private async loadFailed(event: Record<string, Object>): Promise<void> {
++    const message = readEventString(event, 'message');
++    this.state.contentItems = [];
++    this.state.contentStatus = READER_CONTENT_ERROR;
++    this.state.errorMessage = message.length > 0 ? message : 'The reader content could not be loaded.';
++    await this.emitEffect({ 'name': EFFECT_SHOW_READER_ERROR, 'message': this.state.errorMessage });
++  }
++
++  /**
++   * Tears the reader down.
++   *
++   * A content request that is still running is not allowed to update the
++   * reader anymore, the entry surface takes over again.
++   */
++  private async dispose(): Promise<void> {
++    this.loadToken = this.loadToken + 1;
++    this.contentTab = '';
++    this.state.screen = READER_ENTRY_SCREEN;
++    this.state.contentStatus = READER_CONTENT_IDLE;
++    this.state.contentItems = [];
++    this.state.errorMessage = '';
++    this.state.filterOpen = false;
++    this.state.filterCategory = '';
++    this.state.selectedFilter = '';
++    this.state.selectedFilterCategory = '';
++    await this.emitEffect({ 'name': EFFECT_CLOSE_READER });
++  }
++
++  /** Activates a destination and tells the application about the change. */
++  private async activateTab(tab: string): Promise<void> {
++    if (tab.length === 0) {
++      return;
++    }
++    if (this.state.selectedTab === tab) {
++      return;
++    }
++    this.state.selectedTab = tab;
++    await this.emitEffect({ 'name': EFFECT_SELECT_READER_TAB, 'tab': tab });
++  }
++
++  /** Returns the destination the reader lands on when nothing was restored. */
++  private resolveDefaultTab(): string {
++    return defaultReaderTab(this.state.tabs);
++  }
++
++  /**
++   * Returns the destination the reader shows.
++   *
++   * The destination the reader shows is kept when it is still available.  When
++   * it is gone the reader returns to the destination it was left on, and to the
++   * destination it lands on by default when there is none.
++   */
++  private resolveDestination(): string {
++    if (containsTab(this.state.tabs, this.state.selectedTab)) {
++      return this.state.selectedTab;
++    }
++    if (containsTab(this.state.tabs, this.state.persistedSelection)) {
++      return this.state.persistedSelection;
++    }
++    return this.resolveDefaultTab();
++  }
++
++  /**
++   * Asks the application for the content of a destination.
++   *
++   * The reader announces the content it is about to show before it asks for
++   * it, the application can react to it, e.g. by showing a progress indicator.
++   */
++  private async requestContent(tab: string): Promise<void> {
++    if (tab.length === 0) {
++      // Without a destination there is nothing to load.
++      this.state.contentStatus = READER_CONTENT_IDLE;
++      this.state.contentItems = [];
++      return;
++    }
++    this.beginLoading(tab);
++    await this.emitEffect({
++      'name': EFFECT_LOAD_READER_CONTENT,
++      'tab': tab,
++      'filter': this.state.selectedFilter
++    });
++    await this.loadContent(tab);
++  }
++
++  /**
++   * Asks the application to reload the content of the active destination.
++   *
++   * A refresh invalidates what is shown, e.g. because another account was
++   * signed in, and reloads it afterwards.
++   */
++  private async refreshContent(userId: number): Promise<void> {
++    this.beginLoading(this.state.selectedTab);
++    await this.emitEffect({
++      'name': EFFECT_REFRESH_READER_CONTENT,
++      'tab': this.state.selectedTab,
++      'userId': userId
++    });
++    await this.loadContent(this.state.selectedTab);
++  }
++
++  /**
++   * Puts the reader into the loading state.
++   *
++   * The content of a destination that is not shown anymore is dropped, the
++   * reader does not show the content of another destination while it loads.
++   */
++  private beginLoading(tab: string): void {
++    if (tab !== this.contentTab) {
++      this.state.contentItems = [];
++    }
++    this.contentTab = tab;
++    this.state.contentStatus = READER_CONTENT_LOADING;
++    this.state.errorMessage = '';
++  }
++
++  /**
++   * Loads the content of a destination.
++   *
++   * A request that fails leaves the reader in the error state, the reader can
++   * retry it.  A request that was superseded in the meantime is dropped.
++   */
++  private async loadContent(tab: string): Promise<void> {
++    if (tab.length === 0) {
++      this.state.contentStatus = READER_CONTENT_IDLE;
++      this.state.contentItems = [];
++      return;
++    }
++    const token = this.loadToken + 1;
++    this.loadToken = token;
++    this.state.contentStatus = READER_CONTENT_LOADING;
++    this.state.errorMessage = '';
++    try {
++      const request: ReaderContentRequest = { tab: tab, filter: this.state.selectedFilter };
++      const content = await this.environment.source.loadContent(request);
++      if (token !== this.loadToken) {
++        return;
++      }
++      this.contentTab = tab;
++      this.state.contentItems = content.items.slice();
++      this.state.contentStatus = READER_CONTENT_READY;
++    } catch (error) {
++      if (token !== this.loadToken) {
++        return;
++      }
++      this.state.contentItems = [];
++      this.state.contentStatus = READER_CONTENT_ERROR;
++      this.state.errorMessage = this.describeError(error);
++      await this.emitEffect({ 'name': EFFECT_SHOW_READER_ERROR, 'message': this.state.errorMessage });
++    }
++  }
++
++  /** Turns a failure into a message the reader can show. */
++  private describeError(error: Error): string {
++    if (error instanceof Error && error.message.length > 0) {
++      return error.message;
++    }
++    return 'The reader content could not be loaded.';
++  }
++
++  /** Publishes an effect to the application. */
++  private async emitEffect(effect: Record<string, Object>): Promise<void> {
++    await this.sink.emit(effect);
++  }
++}
+diff --git a/entry/src/main/ets/pages/FeaturePageOwner.ets b/entry/src/main/ets/pages/FeaturePageOwner.ets
+index 2066ea8..9f7c26d 100644
+--- a/entry/src/main/ets/pages/FeaturePageOwner.ets
++++ b/entry/src/main/ets/pages/FeaturePageOwner.ets
+@@ -1,5 +1,115 @@
+-import { common } from '@kit.AbilityKit'; import { EffectSink, FeatureStore } from '../model/FeatureStore';
+-export class MountedFeaturePageOwner { private store:FeatureStore; constructor(store:FeatureStore){this.store=store;} async waitUntilReady():Promise<void>{} async invoke(name:string,event:Record<string,Object>):Promise<void>{await this.store.invoke(name,event);} currentState():Record<string,Object>{return this.store.snapshot();} invoked():string[]{return this.store.invoked();} ownerId():string{return this.store.ownerId();} }
+-class NoopSink implements EffectSink { async emit(_v:Record<string,Object>):Promise<void>{} }
+-class Runtime { private fixture:Record<string,Object>=JSON.parse('{}') as Record<string,Object>; private sink:EffectSink=new NoopSink(); private owner:MountedFeaturePageOwner|undefined; configure(_c:common.UIAbilityContext,g:Record<string,Object>,s:EffectSink):void{this.fixture=g;this.sink=s;this.owner=undefined;} configureDefault(_c:common.UIAbilityContext):void{this.fixture=JSON.parse('{}') as Record<string,Object>;this.owner=undefined;} createOwner():MountedFeaturePageOwner{if(!this.owner)this.owner=new MountedFeaturePageOwner(new FeatureStore(this.fixture,this.sink));return this.owner;} async waitForOwner():Promise<MountedFeaturePageOwner>{return this.createOwner();}}
+-export const FeaturePageRuntime=new Runtime();
++import { common } from '@kit.AbilityKit';
++import { FeatureStore } from '../model/FeatureStore';
++import { parseReaderBootstrap } from '../model/reader/ReaderBootstrap';
++import { ReaderEnvironment } from '../model/reader/ReaderEnvironment';
++import { EffectSink } from '../model/reader/ReaderEffects';
++import { ReaderSnapshot } from '../model/reader/ReaderState';
++
++/**
++ * Owner of the mounted reader page.
++ *
++ * The owner is the only part of the page the user interface talks to, it
++ * forwards the events of the page to the store and hands the state of the
++ * reader back to the page.
++ */
++export class MountedFeaturePageOwner {
++  private store: FeatureStore;
++
++  constructor(store: FeatureStore) {
++    this.store = store;
++  }
++
++  /** Resolves the reader before the page renders it. */
++  async waitUntilReady(): Promise<void> {
++    await this.store.ready();
++  }
++
++  /** Handles an event of the page. */
++  async invoke(name: string, event: Record<string, Object>): Promise<void> {
++    await this.store.invoke(name, event);
++  }
++
++  /** Returns the state of the reader as a plain record. */
++  currentState(): Record<string, Object> {
++    return this.store.snapshot();
++  }
++
++  /** Returns the state of the reader. */
++  readerSnapshot(): ReaderSnapshot {
++    return this.store.readerSnapshot();
++  }
++
++  /** Returns the events the page was driven by. */
++  invoked(): string[] {
++    return this.store.invoked();
++  }
++
++  /** Returns the identifier of the page that owns the reader. */
++  ownerId(): string {
++    return this.store.ownerId();
++  }
++}
++
++/** Sink that drops the effects of the reader. */
++class NoopSink implements EffectSink {
++  async emit(_effect: Record<string, Object>): Promise<void> {
++  }
++}
++
++/** Sink that reports the effects of the reader in the log of the application. */
++class LoggingSink implements EffectSink {
++  async emit(effect: Record<string, Object>): Promise<void> {
++    const name = effect['name'];
++    console.info('[reader] ' + (typeof name === 'string' ? name : ''));
++  }
++}
++
++/**
++ * Runtime of the reader page.
++ *
++ * The runtime builds the reader from the configuration the application was
++ * started with.  A host that drives the page itself can hand in a prepared
++ * configuration and its own sink, the page then renders that reader.
++ */
++class Runtime {
++  private fixture: Record<string, Object> = JSON.parse('{}') as Record<string, Object>;
++  private sink: EffectSink = new NoopSink();
++  private environment: ReaderEnvironment | undefined = undefined;
++  private owner: MountedFeaturePageOwner | undefined = undefined;
++
++  /** Configures the runtime with a prepared reader. */
++  configure(context: common.UIAbilityContext, fixture: Record<string, Object>, sink: EffectSink): void {
++    this.fixture = fixture;
++    this.sink = sink;
++    this.environment = ReaderEnvironment.fromBootstrap(parseReaderBootstrap(fixture), context);
++    this.owner = undefined;
++  }
++
++  /** Configures the runtime with the reader of the running application. */
++  configureDefault(context: common.UIAbilityContext): void {
++    this.fixture = JSON.parse('{}') as Record<string, Object>;
++    this.sink = new LoggingSink();
++    this.environment = ReaderEnvironment.forProduction(context);
++    this.owner = undefined;
++  }
++
++  /** Returns the owner of the mounted page, creating it when needed. */
++  createOwner(): MountedFeaturePageOwner {
++    if (!this.owner) {
++      const environment = this.environment !== undefined
++        ? this.environment
++        : ReaderEnvironment.forProduction(undefined);
++      this.owner = new MountedFeaturePageOwner(new FeatureStore(this.fixture, this.sink, environment));
++    }
++    return this.owner;
++  }
++
++  /** Returns the owner of the mounted page once the reader is resolved. */
++  async waitForOwner(): Promise<MountedFeaturePageOwner> {
++    const owner = this.createOwner();
++    await owner.waitUntilReady();
++    return owner;
++  }
++}
++
++export const FeaturePageRuntime = new Runtime();
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index f97483c..9e34893 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -1,2 +1,234 @@
+-import { MountedFeaturePageOwner, FeaturePageRuntime } from './FeaturePageOwner';
+-@Entry @Component struct Index { private owner:MountedFeaturePageOwner=FeaturePageRuntime.createOwner(); @State summary:string='Loading'; aboutToAppear():void{void this.refresh();} private async refresh():Promise<void>{await this.owner.waitUntilReady();this.summary=JSON.stringify(this.owner.currentState());} build(){Column({space:14}){Text('WordPress feature').fontSize(28).fontWeight(FontWeight.Bold);Text(this.summary).fontSize(14)}.width('100%').height('100%').padding(24)}}
++import { FeaturePageRuntime, MountedFeaturePageOwner } from './FeaturePageOwner';
++import { ReaderSnapshot } from '../model/reader/ReaderState';
++import {
++  READER_CONTENT_ERROR,
++  READER_FILTER_CATEGORY_SITES,
++  READER_FILTER_CATEGORY_TAGS
++} from '../model/reader/ReaderTypes';
++
++const SITE_FILTERS: string[] = ['site:42', 'site:7'];
++const TAG_FILTERS: string[] = ['tag:design', 'tag:photography'];
++
++@Entry
++@Component
++struct Index {
++  private owner: MountedFeaturePageOwner = FeaturePageRuntime.createOwner();
++  @State private tabs: string[] = [];
++  @State private selectedTab: string = '';
++  @State private persistedSelection: string = '';
++  @State private searchVisible: boolean = false;
++  @State private filterOpen: boolean = false;
++  @State private filterCategory: string = '';
++  @State private selectedFilter: string = '';
++  @State private selectedFilterCategory: string = '';
++  @State private contentStatus: string = '';
++  @State private contentItems: string[] = [];
++  @State private errorMessage: string = '';
++  @State private userId: number = 0;
++
++  aboutToAppear(): void {
++    this.owner = FeaturePageRuntime.createOwner();
++    void this.openReader();
++  }
++
++  aboutToDisappear(): void {
++    void this.closeReader();
++  }
++
++  private async openReader(): Promise<void> {
++    await this.owner.waitUntilReady();
++    await this.owner.invoke('startReader', this.emptyEvent());
++    const snapshot: ReaderSnapshot = this.owner.readerSnapshot();
++    if (snapshot.persistedSelection.length > 0 && snapshot.persistedSelection !== snapshot.selectedTab) {
++      // The reader comes back on the destination it was left on.
++      await this.owner.invoke('restoreReader', this.emptyEvent());
++    }
++    this.sync();
++  }
++
++  private async closeReader(): Promise<void> {
++    await this.owner.invoke('dispose', this.emptyEvent());
++    this.sync();
++  }
++
++  private async selectTab(tab: string): Promise<void> {
++    await this.owner.invoke('selectMenuItem', { 'selected': tab });
++    this.sync();
++  }
++
++  private async tapSearch(): Promise<void> {
++    await this.owner.invoke('tapSearch', this.emptyEvent());
++    this.sync();
++  }
++
++  private async openFilter(category: string): Promise<void> {
++    await this.owner.invoke('openFilter', { 'category': category });
++    this.sync();
++  }
++
++  private async selectFilter(filter: string): Promise<void> {
++    await this.owner.invoke('selectFilter', { 'filter': filter });
++    this.sync();
++  }
++
++  private async cancelFilter(): Promise<void> {
++    await this.owner.invoke('cancelFilter', this.emptyEvent());
++    this.sync();
++  }
++
++  private async retry(): Promise<void> {
++    await this.owner.invoke('retry', this.emptyEvent());
++    this.sync();
++  }
++
++  private async refresh(): Promise<void> {
++    await this.owner.invoke('refresh', this.emptyEvent());
++    this.sync();
++  }
++
++  private emptyEvent(): Record<string, Object> {
++    const event: Record<string, Object> = {};
++    return event;
++  }
++
++  private sync(): void {
++    const snapshot: ReaderSnapshot = this.owner.readerSnapshot();
++    this.tabs = snapshot.tabs;
++    this.selectedTab = snapshot.selectedTab;
++    this.persistedSelection = snapshot.persistedSelection;
++    this.searchVisible = snapshot.searchVisible;
++    this.filterOpen = snapshot.filterOpen;
++    this.filterCategory = snapshot.filterCategory;
++    this.selectedFilter = snapshot.selectedFilter;
++    this.selectedFilterCategory = snapshot.selectedFilterCategory;
++    this.contentStatus = snapshot.contentStatus;
++    this.contentItems = snapshot.contentItems;
++    this.errorMessage = snapshot.errorMessage;
++    this.userId = snapshot.userId;
++  }
++
++  private filterOptions(): string[] {
++    if (this.filterCategory === READER_FILTER_CATEGORY_TAGS) {
++      return TAG_FILTERS;
++    }
++    if (this.filterCategory === READER_FILTER_CATEGORY_SITES) {
++      return SITE_FILTERS;
++    }
++    return [];
++  }
++
++  private filterTitle(): string {
++    if (this.filterCategory === READER_FILTER_CATEGORY_TAGS) {
++      return 'Filter by tag';
++    }
++    if (this.filterCategory === READER_FILTER_CATEGORY_SITES) {
++      return 'Filter by site';
++    }
++    return 'Filter';
++  }
++
++  build() {
++    Column({ space: 12 }) {
++      Row({ space: 8 }) {
++        Column({ space: 2 }) {
++          Text('Reader')
++            .fontSize(26)
++            .fontWeight(FontWeight.Bold)
++          if (this.userId > 0) {
++            Text('Account ' + this.userId.toString()).fontSize(12)
++          }
++        }
++        .layoutWeight(1)
++        .alignItems(HorizontalAlign.Start)
++        Button('Refresh', { type: ButtonType.Normal })
++          .onClick(() => {
++            void this.refresh();
++          })
++        if (this.searchVisible) {
++          Button('Search', { type: ButtonType.Normal })
++            .onClick(() => {
++              void this.tapSearch();
++            })
++        }
++      }
++      .width('100%')
++      .padding({ left: 16, right: 16, top: 16 })
++
++      Row({ space: 8 }) {
++        ForEach(this.tabs, (tab: string) => {
++          Button(tab, { type: ButtonType.Normal })
++            .backgroundColor(this.selectedTab === tab ? '#1F6FEB' : '#FFFFFF')
++            .fontColor(this.selectedTab === tab ? '#FFFFFF' : '#1B1B1F')
++            .onClick(() => {
++              void this.selectTab(tab);
++            })
++        }, (tab: string) => tab)
++      }
++      .width('100%')
++      .padding({ left: 16, right: 16 })
++
++      Row({ space: 8 }) {
++        Button('Sites', { type: ButtonType.Normal })
++          .onClick(() => {
++            void this.openFilter(READER_FILTER_CATEGORY_SITES);
++          })
++        Button('Tags', { type: ButtonType.Normal })
++          .onClick(() => {
++            void this.openFilter(READER_FILTER_CATEGORY_TAGS);
++          })
++        if (this.selectedFilter.length > 0) {
++          Text(this.selectedFilter).fontSize(14)
++        }
++        if (this.persistedSelection.length > 0) {
++          Text('Last read: ' + this.persistedSelection).fontSize(12)
++        }
++      }
++      .width('100%')
++      .padding({ left: 16, right: 16 })
++
++      if (this.filterOpen) {
++        Column({ space: 8 }) {
++          Text(this.filterTitle()).fontSize(16).fontWeight(FontWeight.Medium)
++          ForEach(this.filterOptions(), (option: string) => {
++            Button(option, { type: ButtonType.Normal })
++              .onClick(() => {
++                void this.selectFilter(option);
++              })
++          }, (option: string) => option)
++          Button('Cancel', { type: ButtonType.Normal })
++            .onClick(() => {
++              void this.cancelFilter();
++            })
++        }
++        .width('100%')
++        .padding(16)
++        .backgroundColor('#F2F4F7')
++      }
++
++      if (this.contentStatus === READER_CONTENT_ERROR) {
++        Column({ space: 8 }) {
++          Text(this.errorMessage).fontSize(14).fontColor('#B3261E')
++          Button('Retry', { type: ButtonType.Normal })
++            .onClick(() => {
++              void this.retry();
++            })
++        }
++        .width('100%')
++        .padding(16)
++      } else {
++        Column({ space: 8 }) {
++          ForEach(this.contentItems, (item: string) => {
++            Text(item).fontSize(16).width('100%')
++          }, (item: string) => item)
++          if (this.contentItems.length === 0) {
++            Text('Nothing to read yet').fontSize(14)
++          }
++        }
++        .width('100%')
++        .padding(16)
++      }
++    }
++    .width('100%')
++    .height('100%')
++  }
++}

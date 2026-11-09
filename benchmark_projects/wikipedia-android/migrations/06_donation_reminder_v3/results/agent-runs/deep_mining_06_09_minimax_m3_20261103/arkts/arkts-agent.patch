@@ -1,0 +1,601 @@
+diff --git a/entry/src/main/ets/model/DonationReminder.ets b/entry/src/main/ets/model/DonationReminder.ets
+new file mode 100644
+index 0000000..bb938e4
+--- /dev/null
++++ b/entry/src/main/ets/model/DonationReminder.ets
+@@ -0,0 +1,111 @@
++/**
++ * Domain rules of the donation reminder lifecycle.
++ *
++ * The settings surface, the article surface and the persisted configuration all
++ * have to agree on the same amount bounds, milestone arithmetic and prompt
++ * limits, so the rules live in a single place.
++ */
++
++/** Error code published when the remote donation configuration cannot be loaded. */
++export const DONATION_CONFIG_UNAVAILABLE: string = 'config_unavailable';
++
++/** Error code published when a custom amount is not a usable number. */
++export const DONATION_INVALID_AMOUNT: string = 'invalid_amount';
++
++/** Error code published when a custom amount is outside of the allowed bounds. */
++export const DONATION_AMOUNT_OUT_OF_RANGE: string = 'amount_out_of_range';
++
++/** Error code published when the reminder is saved without a complete configuration. */
++export const DONATION_INVALID_CONFIGURATION: string = 'invalid_configuration';
++
++export const DEFAULT_MINIMUM_AMOUNT: number = 1.0;
++export const DEFAULT_MAXIMUM_AMOUNT: number = 100.0;
++export const DEFAULT_AMOUNT_PRESETS: number[] = [2.0, 5.0, 10.0, 20.0];
++export const DEFAULT_FREQUENCY_PRESETS: number[] = [5, 10, 20];
++export const DEFAULT_FREQUENCY: number = 5;
++
++/** Maximum number of donation prompts that are handed out for one configuration. */
++export const MAX_REMINDER_PROMPTS: number = 3;
++
++/** Minimum number of days between two donation prompts. */
++export const REMINDER_PROMPT_COOLDOWN_DAYS: number = 1;
++
++/** An article only counts as a qualified read once it was open long enough. */
++export const MINIMUM_QUALIFIED_READ_SECONDS: number = 5;
++
++export const MILLISECONDS_PER_DAY: number = 86400000;
++
++/**
++ * Removes presets that cannot be donated and duplicates while keeping the order
++ * in which the server delivered them.
++ */
++export function clampPresets(presets: number[], minimum: number, maximum: number): number[] {
++  const clamped: number[] = [];
++  for (let index = 0; index < presets.length; index++) {
++    const amount: number = presets[index];
++    if (!isAmountAllowed(amount, minimum, maximum)) {
++      continue;
++    }
++    if (clamped.indexOf(amount) < 0) {
++      clamped.push(amount);
++    }
++  }
++  return clamped;
++}
++
++/** True when the amount may be offered to the user. */
++export function isAmountAllowed(amount: number, minimum: number, maximum: number): boolean {
++  if (isNaN(amount)) {
++    return false;
++  }
++  if (minimum > maximum) {
++    return false;
++  }
++  return amount >= minimum && amount <= maximum;
++}
++
++/**
++ * Parses a custom amount. Returns NaN when the text does not describe a number.
++ */
++export function parseAmount(text: string): number {
++  const trimmed: string = text.trim();
++  if (trimmed.length === 0) {
++    return NaN;
++  }
++  const parsed: number = Number(trimmed);
++  if (isNaN(parsed)) {
++    return NaN;
++  }
++  return parsed;
++}
++
++/**
++ * True when the read counter passed the milestone that is still owed to the user.
++ * The first milestone is reached after `frequency` qualified reads, every further
++ * milestone needs another `frequency` qualified reads.
++ */
++export function reachedMilestone(visits: number, frequency: number, goalsReached: number): boolean {
++  if (frequency <= 0) {
++    return false;
++  }
++  return visits >= frequency * (goalsReached + 1);
++}
++
++/**
++ * True when the prompt may be handed out now: the user was reminded recently
++ * enough in the past and did not run into the prompt limit yet.
++ */
++export function promptAllowed(shown: number, lastSeenDay: number, currentDay: number): boolean {
++  if (shown >= MAX_REMINDER_PROMPTS) {
++    return false;
++  }
++  if (lastSeenDay > 0 && currentDay - lastSeenDay < REMINDER_PROMPT_COOLDOWN_DAYS) {
++    return false;
++  }
++  return true;
++}
++
++/** Current day number, used to rate limit the donation prompt. */
++export function currentEpochDay(): number {
++  return Math.floor(Date.now() / MILLISECONDS_PER_DAY);
++}
+diff --git a/entry/src/main/ets/model/FeatureStore.ets b/entry/src/main/ets/model/FeatureStore.ets
+index e794625..9ec326e 100644
+--- a/entry/src/main/ets/model/FeatureStore.ets
++++ b/entry/src/main/ets/model/FeatureStore.ets
+@@ -1,9 +1,92 @@
+ import { common } from '@kit.AbilityKit';
+ import { preferences } from '@kit.ArkData';
+ import { FeatureEffect, FeatureInput, FeatureLeaf } from '../integration/FeaturePageIntegration';
++import {
++  DEFAULT_FREQUENCY,
++  DEFAULT_FREQUENCY_PRESETS,
++  DEFAULT_MAXIMUM_AMOUNT,
++  DEFAULT_MINIMUM_AMOUNT,
++  DONATION_AMOUNT_OUT_OF_RANGE,
++  DONATION_CONFIG_UNAVAILABLE,
++  DONATION_INVALID_AMOUNT,
++  DONATION_INVALID_CONFIGURATION,
++  MAX_REMINDER_PROMPTS,
++  MINIMUM_QUALIFIED_READ_SECONDS,
++  clampPresets,
++  currentEpochDay,
++  isAmountAllowed,
++  parseAmount,
++  promptAllowed,
++  reachedMilestone
++} from './DonationReminder';
+ 
+-function clone(value: Record<string, Object>): Record<string, Object> { return JSON.parse(JSON.stringify(value)) as Record<string, Object>; }
++const DONATION_STORE_NAME: string = '06_donation_reminder_v3';
++const DONATION_SNAPSHOT_KEY: string = 'snapshot';
+ 
++function clone(value: Record<string, Object>): Record<string, Object> {
++  return JSON.parse(JSON.stringify(value)) as Record<string, Object>;
++}
++
++/** Reads a numeric field of a plain record, falling back when it is absent. */
++export function readNumber(source: Record<string, Object>, key: string, fallback: number): number {
++  const raw: Object = source[key];
++  const numeric: number = Number(String(raw));
++  if (isNaN(numeric)) {
++    return fallback;
++  }
++  return numeric;
++}
++
++/** Reads a textual field of a plain record, falling back when it is absent. */
++export function readText(source: Record<string, Object>, key: string, fallback: string): string {
++  const raw: Object = source[key];
++  const text: string = String(raw);
++  if (text === 'undefined') {
++    return fallback;
++  }
++  return text;
++}
++
++/** Reads a boolean field of a plain record, falling back when it is absent. */
++export function readFlag(source: Record<string, Object>, key: string, fallback: boolean): boolean {
++  const raw: Object = source[key];
++  const text: string = String(raw);
++  if (text === 'true') {
++    return true;
++  }
++  if (text === 'false') {
++    return false;
++  }
++  return fallback;
++}
++
++/** Reads a numeric list field of a plain record. */
++export function readNumberList(source: Record<string, Object>, key: string): number[] {
++  const raw: Object = source[key];
++  if (raw === undefined || raw === null) {
++    return [];
++  }
++  const parsed: number[] = JSON.parse(JSON.stringify(raw)) as number[];
++  if (!Array.isArray(parsed)) {
++    return [];
++  }
++  const values: number[] = [];
++  for (let index = 0; index < parsed.length; index++) {
++    const numeric: number = Number(String(parsed[index]));
++    if (!isNaN(numeric)) {
++      values.push(numeric);
++    }
++  }
++  return values;
++}
++
++/**
++ * Production page owner of the donation reminder.
++ *
++ * The store owns the state of the settings and of the article surface, keeps the
++ * persisted reminder configuration inside the platform preferences and translates
++ * the commands of the rendered page into domain effects.
++ */
+ export class FeatureStore {
+   private state: Record<string, Object> = {};
+   private persistence: Record<string, Object> = {};
+@@ -11,13 +94,378 @@ export class FeatureStore {
+   private leaf?: FeatureLeaf;
+   private store?: preferences.Preferences;
+   private available: boolean = false;
+-  async mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> { this.state = clone(input.state); this.state['sessionId'] = input.sessionId; this.persistence = clone(input.persistence); this.external = clone(input.external); this.leaf = input.leaf; this.store = await preferences.getPreferences(context, '06_donation_reminder_v3'); await this.store.clear(); await this.persist(); }
+-  private emit(effect: FeatureEffect): void { this.leaf?.emit(effect); }
+-  private async persist(): Promise<void> { await this.store?.put('snapshot', JSON.stringify(this.persistence)); await this.store?.flush(); }
+-  async dispatch(event: Record<string, Object>): Promise<void> { const name = String(event['name']); if (!this.available) return;
++  private mounted: boolean = false;
++  private loadAttempts: number = 0;
++
++  async mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> {
++    this.state = clone(input.state);
++    this.state['sessionId'] = input.sessionId;
++    this.persistence = clone(input.persistence);
++    this.external = clone(input.external);
++    this.leaf = input.leaf;
++    this.available = true;
++    this.mounted = true;
++    await this.openStore(context);
++    await this.persist();
++  }
++
++  /** True once the page owner received its input and can serve commands. */
++  isMounted(): boolean {
++    return this.mounted;
++  }
++
++  private async openStore(context: common.UIAbilityContext): Promise<void> {
++    try {
++      this.store = await preferences.getPreferences(context, DONATION_STORE_NAME);
++      await this.store.clear();
++    } catch (error) {
++      this.store = undefined;
++    }
++  }
++
++  private emit(effect: FeatureEffect): void {
++    this.leaf?.emit(effect);
++  }
++
++  private async persist(): Promise<void> {
++    const store: preferences.Preferences | undefined = this.store;
++    if (store === undefined) {
++      return;
++    }
++    try {
++      await store.put(DONATION_SNAPSHOT_KEY, JSON.stringify(this.persistence));
++      await store.flush();
++    } catch (error) {
++      // The platform store is unavailable; the in memory configuration stays authoritative.
++    }
++  }
++
++  async dispatch(event: Record<string, Object>): Promise<void> {
++    if (!this.available) {
++      return;
++    }
++    const name: string = readText(event, 'name', '');
++    switch (name) {
++      case 'loadConfiguration':
++        this.loadConfiguration();
++        break;
++      case 'retryConfiguration':
++        this.loadConfiguration();
++        break;
++      case 'selectDonationPreset':
++        this.selectDonationPreset(event);
++        break;
++      case 'enterCustomAmount':
++        this.enterCustomAmount(event);
++        break;
++      case 'selectReadFrequency':
++        this.selectReadFrequency(event);
++        break;
++      case 'saveReminder':
++        this.saveReminder(event);
++        break;
++      case 'recordQualifiedRead':
++        this.recordQualifiedRead(event);
++        break;
++      case 'consumeReminderPrompt':
++        this.consumeReminderPrompt(event);
++        break;
++      case 'switchSurface':
++        this.switchSurface(event);
++        break;
++      default:
++        break;
++    }
++    await this.persist();
++  }
++
++  /**
++   * Loads the experiment adjusted amount options and the reading frequency
++   * options. When the configuration cannot be reached the settings surface keeps
++   * the failure visible so that the user can retry.
++   */
++  private loadConfiguration(): void {
++    this.loadAttempts += 1;
++    const result: string = readText(this.external, 'configResult', 'success');
++    if (result !== 'success') {
++      this.state['error'] = DONATION_CONFIG_UNAVAILABLE;
++      this.state['retryVisible'] = true;
++      this.emit({
++        name: 'donationOptionsFailed',
++        result: 'failure',
++        code: DONATION_CONFIG_UNAVAILABLE,
++        reason: DONATION_CONFIG_UNAVAILABLE,
++        attempt: this.loadAttempts
++      });
++      return;
++    }
++    const minimum: number = this.effectiveMinimum();
++    const maximum: number = this.effectiveMaximum();
++    const offered: number[] = readNumberList(this.external, 'serverPresets');
++    const presets: number[] = clampPresets(offered.length > 0 ? offered : DEFAULT_AMOUNT_PRESETS.slice(), minimum, maximum);
++    const offeredFrequencies: number[] = readNumberList(this.external, 'frequencyPresets');
++    const frequencies: number[] = offeredFrequencies.length > 0 ? offeredFrequencies.slice() : DEFAULT_FREQUENCY_PRESETS.slice();
++    this.state['amountPresets'] = presets;
++    this.state['frequencyPresets'] = frequencies;
++    this.state['minimumAmount'] = minimum;
++    this.state['maximumAmount'] = maximum;
++    if (!this.hasValidAmount()) {
++      this.state['selectedAmount'] = presets.length > 0 ? presets[0] : minimum;
++    }
++    if (readNumber(this.state, 'selectedFrequency', 0) <= 0) {
++      this.state['selectedFrequency'] = frequencies.length > 0 ? frequencies[0] : DEFAULT_FREQUENCY;
++    }
++    this.state['confirmEnabled'] = this.hasValidAmount() && this.hasValidFrequency();
++    this.state['error'] = '';
++    this.state['retryVisible'] = false;
++    this.emit({
++      name: 'donationOptionsLoaded',
++      result: 'success',
++      source: 'experiment',
++      count: presets.length
++    });
++  }
++
++  /** Applies one of the offered donation amounts. */
++  private selectDonationPreset(event: Record<string, Object>): void {
++    const presets: number[] = readNumberList(this.state, 'amountPresets');
++    const index: number = readNumber(event, 'index', -1);
++    let chosen: number = readNumber(event, 'amount', NaN);
++    if (isNaN(chosen) && index >= 0 && index < presets.length) {
++      chosen = presets[index];
++    }
++    if (!isAmountAllowed(chosen, this.effectiveMinimum(), this.effectiveMaximum())) {
++      this.state['error'] = DONATION_INVALID_AMOUNT;
++      this.state['confirmEnabled'] = false;
++      this.emit({
++        name: 'donationPresetRejected',
++        result: 'rejected',
++        code: DONATION_INVALID_AMOUNT,
++        reason: DONATION_INVALID_AMOUNT,
++        index: index
++      });
++      return;
++    }
++    this.state['selectedAmount'] = chosen;
++    this.state['error'] = '';
++    this.state['confirmEnabled'] = this.hasValidAmount() && this.hasValidFrequency();
++    this.emit({
++      name: 'donationPresetSelected',
++      result: 'success',
++      count: chosen,
++      index: index
++    });
++  }
++
++  /** Validates a custom donation amount entered by the user. */
++  private enterCustomAmount(event: Record<string, Object>): void {
++    const text: string = readText(event, 'text', '');
++    const parsed: number = parseAmount(text);
++    if (isNaN(parsed)) {
++      this.state['error'] = DONATION_INVALID_AMOUNT;
++      this.state['confirmEnabled'] = false;
++      this.emit({
++        name: 'donationAmountRejected',
++        result: 'rejected',
++        code: DONATION_INVALID_AMOUNT,
++        reason: DONATION_INVALID_AMOUNT
++      });
++      return;
++    }
++    if (!isAmountAllowed(parsed, this.effectiveMinimum(), this.effectiveMaximum())) {
++      this.state['error'] = DONATION_AMOUNT_OUT_OF_RANGE;
++      this.state['confirmEnabled'] = false;
++      this.emit({
++        name: 'donationAmountRejected',
++        result: 'rejected',
++        code: DONATION_AMOUNT_OUT_OF_RANGE,
++        reason: DONATION_AMOUNT_OUT_OF_RANGE
++      });
++      return;
++    }
++    this.state['selectedAmount'] = parsed;
++    this.state['error'] = '';
++    this.state['confirmEnabled'] = this.hasValidAmount() && this.hasValidFrequency();
++    this.emit({
++      name: 'donationAmountAccepted',
++      result: 'success',
++      count: parsed
++    });
++  }
++
++  /** Applies one of the offered reading frequencies. */
++  private selectReadFrequency(event: Record<string, Object>): void {
++    const presets: number[] = readNumberList(this.state, 'frequencyPresets');
++    const index: number = readNumber(event, 'index', -1);
++    let chosen: number = readNumber(event, 'frequency', NaN);
++    if (isNaN(chosen) && index >= 0 && index < presets.length) {
++      chosen = presets[index];
++    }
++    if (isNaN(chosen) || chosen <= 0) {
++      this.state['error'] = DONATION_INVALID_CONFIGURATION;
++      this.state['confirmEnabled'] = false;
++      this.emit({
++        name: 'readFrequencyRejected',
++        result: 'rejected',
++        code: DONATION_INVALID_CONFIGURATION,
++        reason: DONATION_INVALID_CONFIGURATION,
++        index: index
++      });
++      return;
++    }
++    this.state['selectedFrequency'] = chosen;
++    this.state['error'] = '';
++    this.state['confirmEnabled'] = this.hasValidAmount() && this.hasValidFrequency();
++    this.emit({
++      name: 'readFrequencySelected',
++      result: 'success',
++      count: chosen,
++      index: index
++    });
++  }
++
++  /** Persists the configured reminder into the platform preferences. */
++  private saveReminder(event: Record<string, Object>): void {
++    const amount: number = readNumber(this.state, 'selectedAmount', 0);
++    const frequency: number = readNumber(this.state, 'selectedFrequency', 0);
++    if (!this.hasValidAmount() || !this.hasValidFrequency()) {
++      this.state['error'] = DONATION_INVALID_CONFIGURATION;
++      this.state['confirmEnabled'] = false;
++      this.emit({
++        name: 'donationReminderSaveRejected',
++        result: 'rejected',
++        code: DONATION_INVALID_CONFIGURATION,
++        reason: DONATION_INVALID_CONFIGURATION
++      });
++      return;
++    }
++    this.persistence['userEnabled'] = true;
++    this.persistence['setupTimestamp'] = readNumber(event, 'timestamp', Date.now());
++    this.persistence['articleFrequency'] = frequency;
++    this.persistence['donationAmount'] = amount;
++    this.persistence['articleVisit'] = 0;
++    this.persistence['isReminderReady'] = false;
++    this.persistence['goalReachedCount'] = 0;
++    this.persistence['timesReminderShown'] = 0;
++    this.persistence['promptLastSeen'] = 0;
++    this.state['error'] = '';
++    this.state['confirmEnabled'] = true;
++    this.emit({
++      name: 'donationReminderSaved',
++      result: 'success',
++      count: amount
++    });
++  }
++
++  /** Counts a qualified article read and exposes the reminder at the milestone. */
++  private recordQualifiedRead(event: Record<string, Object>): void {
++    if (!this.reminderEnabled()) {
++      return;
++    }
++    const timeSpent: number = readNumber(event, 'timeSpentSec', 0);
++    if (timeSpent < MINIMUM_QUALIFIED_READ_SECONDS) {
++      return;
++    }
++    const visits: number = readNumber(this.persistence, 'articleVisit', 0) + 1;
++    this.persistence['articleVisit'] = visits;
++    const frequency: number = readNumber(this.persistence, 'articleFrequency', DEFAULT_FREQUENCY);
++    const goals: number = readNumber(this.persistence, 'goalReachedCount', 0);
++    this.emit({
++      name: 'qualifiedReadRecorded',
++      result: 'success',
++      count: visits
++    });
++    if (!reachedMilestone(visits, frequency, goals)) {
++      return;
++    }
++    this.persistence['goalReachedCount'] = goals + 1;
++    if (readNumber(this.persistence, 'timesReminderShown', 0) >= MAX_REMINDER_PROMPTS) {
++      return;
++    }
++    this.persistence['isReminderReady'] = true;
++    this.emit({
++      name: 'donationReminderReady',
++      result: 'success',
++      count: goals + 1,
++      defaultMilestone: frequency === DEFAULT_FREQUENCY
++    });
++  }
++
++  /** Hands the donation prompt to the user and consumes the readiness. */
++  private consumeReminderPrompt(event: Record<string, Object>): void {
++    if (!this.reminderEnabled()) {
++      return;
++    }
++    if (!readFlag(this.persistence, 'isReminderReady', false)) {
++      return;
++    }
++    const shown: number = readNumber(this.persistence, 'timesReminderShown', 0);
++    if (shown >= MAX_REMINDER_PROMPTS) {
++      this.persistence['isReminderReady'] = false;
++      return;
++    }
++    const day: number = readNumber(event, 'currentEpochDay', currentEpochDay());
++    const lastSeen: number = readNumber(this.persistence, 'promptLastSeen', 0);
++    if (!promptAllowed(shown, lastSeen, day)) {
++      return;
++    }
++    this.persistence['timesReminderShown'] = shown + 1;
++    this.persistence['promptLastSeen'] = day;
++    this.persistence['isReminderReady'] = false;
++    this.emit({
++      name: 'donationReminderPromptShown',
++      result: 'success',
++      count: shown + 1,
++      localTime: String(day)
++    });
++  }
++
++  /** Moves the rendered page between the settings surface and the article. */
++  private switchSurface(event: Record<string, Object>): void {
++    this.state['surface'] = readText(event, 'surface', 'settings');
++  }
++
++  /** The reminder only runs for an enabled user inside the running experiment. */
++  private reminderEnabled(): boolean {
++    if (!readFlag(this.persistence, 'userEnabled', false)) {
++      return false;
++    }
++    return readFlag(this.external, 'experimentEnabled', true);
++  }
++
++  private hasValidAmount(): boolean {
++    return isAmountAllowed(readNumber(this.state, 'selectedAmount', 0), this.effectiveMinimum(), this.effectiveMaximum());
++  }
++
++  private hasValidFrequency(): boolean {
++    return readNumber(this.state, 'selectedFrequency', 0) > 0;
++  }
++
++  private effectiveMinimum(): number {
++    const fromState: number = readNumber(this.state, 'minimumAmount', NaN);
++    if (!isNaN(fromState)) {
++      return fromState;
++    }
++    return readNumber(this.external, 'minimumAmount', DEFAULT_MINIMUM_AMOUNT);
++  }
++
++  private effectiveMaximum(): number {
++    const fromState: number = readNumber(this.state, 'maximumAmount', NaN);
++    if (!isNaN(fromState)) {
++      return fromState;
++    }
++    return readNumber(this.external, 'maximumAmount', DEFAULT_MAXIMUM_AMOUNT);
++  }
++
++  currentState(): Record<string, Object> {
++    return clone(this.state);
++  }
++
++  currentPersistence(): Record<string, Object> {
++    return clone(this.persistence);
++  }
+ 
++  featureAvailable(): boolean {
++    return this.available;
+   }
+-  currentState(): Record<string, Object> { return clone(this.state); }
+-  currentPersistence(): Record<string, Object> { return clone(this.persistence); }
+-  featureAvailable(): boolean { return this.available; }
+ }

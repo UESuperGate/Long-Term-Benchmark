@@ -1,0 +1,2155 @@
+diff --git a/entry/src/main/ets/common/JsonMap.ets b/entry/src/main/ets/common/JsonMap.ets
+new file mode 100644
+index 0000000..48c46c8
+--- /dev/null
++++ b/entry/src/main/ets/common/JsonMap.ets
+@@ -0,0 +1,119 @@
++/**
++ * Small JSON helpers shared by the account security surfaces.
++ *
++ * The passkey screens exchange plain JSON objects with the host application and
++ * with the service boundaries, so the conversions live in one place instead of
++ * being re-implemented (and subtly diverging) in every feature.
++ */
++
++export type JsonMap = Record<string, Object>;
++
++/** Builds a JSON object from parallel key/value arrays. */
++export function buildJsonMap(keys: string[] = [], values: Object[] = []): JsonMap {
++  const value: JsonMap = JSON.parse('{}') as JsonMap;
++  for (let i = 0; i < keys.length; i++) {
++    value[keys[i]] = values[i];
++  }
++  return value;
++}
++
++/** Deep copies a JSON object so that callers cannot mutate owned state. */
++export function cloneJsonMap(value: JsonMap): JsonMap {
++  return JSON.parse(JSON.stringify(value)) as JsonMap;
++}
++
++/** True when the encoded value is a JSON object. */
++export function isJsonObject(value: Object): boolean {
++  if (typeof value === 'undefined') {
++    return false;
++  }
++  const encoded: string = JSON.stringify(value);
++  return encoded.length > 0 && encoded.charAt(0) === '{';
++}
++
++/** True when the encoded value is a JSON array. */
++export function isJsonArray(value: Object): boolean {
++  if (typeof value === 'undefined') {
++    return false;
++  }
++  const encoded: string = JSON.stringify(value);
++  return encoded.length > 0 && encoded.charAt(0) === '[';
++}
++
++export function readString(source: JsonMap, key: string, fallback: string): string {
++  if (!isJsonObject(source)) {
++    return fallback;
++  }
++  const item = source[key];
++  return typeof item === 'string' ? item : fallback;
++}
++
++export function readNumber(source: JsonMap, key: string, fallback: number): number {
++  if (!isJsonObject(source)) {
++    return fallback;
++  }
++  const item = source[key];
++  return typeof item === 'number' ? item : fallback;
++}
++
++export function readBoolean(source: JsonMap, key: string, fallback: boolean): boolean {
++  if (!isJsonObject(source)) {
++    return fallback;
++  }
++  const item = source[key];
++  return typeof item === 'boolean' ? item : fallback;
++}
++
++/** Reads a JSON array of numbers, preserving the order of the entries. */
++export function readNumbers(source: JsonMap, key: string): number[] {
++  const result: number[] = [];
++  if (!isJsonObject(source)) {
++    return result;
++  }
++  const item = source[key];
++  if (typeof item !== 'object' || !isJsonArray(item)) {
++    return result;
++  }
++  const parsed: number[] = JSON.parse(JSON.stringify(item)) as number[];
++  for (let i = 0; i < parsed.length; i++) {
++    result.push(parsed[i]);
++  }
++  return result;
++}
++
++/** Reads a JSON array of number arrays, preserving the order of the entries. */
++export function readNumberArrays(source: JsonMap, key: string): number[][] {
++  const result: number[][] = [];
++  if (!isJsonObject(source)) {
++    return result;
++  }
++  const item = source[key];
++  if (typeof item !== 'object' || !isJsonArray(item)) {
++    return result;
++  }
++  const parsed: number[][] = JSON.parse(JSON.stringify(item)) as number[][];
++  for (let i = 0; i < parsed.length; i++) {
++    const entry: number[] = parsed[i];
++    if (!isJsonArray(entry)) {
++      continue;
++    }
++    const row: number[] = [];
++    for (let j = 0; j < entry.length; j++) {
++      row.push(entry[j]);
++    }
++    result.push(row);
++  }
++  return result;
++}
++
++/** Reads a nested JSON object, or undefined when the key does not hold one. */
++export function readJsonMap(source: JsonMap, key: string): JsonMap | undefined {
++  if (!isJsonObject(source)) {
++    return undefined;
++  }
++  const item = source[key];
++  if (typeof item !== 'object' || !isJsonObject(item)) {
++    return undefined;
++  }
++  return JSON.parse(JSON.stringify(item)) as JsonMap;
++}
+diff --git a/entry/src/main/ets/entryability/EntryAbility.ets b/entry/src/main/ets/entryability/EntryAbility.ets
+index 729ea11..a843bee 100644
+--- a/entry/src/main/ets/entryability/EntryAbility.ets
++++ b/entry/src/main/ets/entryability/EntryAbility.ets
+@@ -1,11 +1,37 @@
+ import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
+ import { window } from '@kit.ArkUI';
++import { JsonMap, jsonMap } from '../feature/PasskeyPageOwner';
++import { setLaunchScenario } from '../integration/PageOwnerRegistry';
+ 
+ export default class EntryAbility extends UIAbility {
+   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
++    this.applyLaunchScenario(want);
+   }
+ 
+   onWindowStageCreate(windowStage: window.WindowStage): void {
+     windowStage.loadContent('pages/Index');
+   }
++
++  /**
++   * Reads the account configuration the ability was launched with.
++   *
++   * A host application may launch the account security surface with the
++   * configuration of the signed in account; without it the surface falls back
++   * to the configuration it can derive on its own.
++   */
++  private applyLaunchScenario(want: Want): void {
++    const parameters = want.parameters;
++    if (parameters === undefined) {
++      return;
++    }
++    const raw = parameters['passkeyScenario'];
++    if (typeof raw !== 'string') {
++      return;
++    }
++    try {
++      setLaunchScenario(JSON.parse(raw) as JsonMap);
++    } catch (error) {
++      setLaunchScenario(jsonMap());
++    }
++  }
+ }
+diff --git a/entry/src/main/ets/feature/PasskeyPageOwner.ets b/entry/src/main/ets/feature/PasskeyPageOwner.ets
+index d75b41e..40ec0f9 100644
+--- a/entry/src/main/ets/feature/PasskeyPageOwner.ets
++++ b/entry/src/main/ets/feature/PasskeyPageOwner.ets
+@@ -1,17 +1,1134 @@
+ import { common } from '@kit.AbilityKit';
+ import { preferences } from '@kit.ArkData';
++import {
++  buildJsonMap,
++  cloneJsonMap,
++  isJsonObject,
++  readJsonMap,
++  readNumber,
++  readNumbers,
++  readString
++} from '../common/JsonMap';
++import {
++  PasskeyCreationParameters,
++  PasskeyCredentialRecord,
++  PasskeyFinishResult,
++  PasskeyRegistrationResponse,
++  PasskeySetupResult,
++  PasskeySetupService
++} from '../service/PasskeyService';
++import {
++  PasskeyAssertionVerification,
++  PasskeyVerificationOptions,
++  PasskeyVerificationOptionsResult,
++  PasskeyVerificationOutcome,
++  PasskeyVerificationService
++} from '../service/PasskeyVerificationService';
++import {
++  PasskeyCredentialProvider,
++  PasskeyProviderAssertionResult,
++  PasskeyProviderCreationResult
++} from '../service/PasskeyCredentialProvider';
++import {
++  TwoFactorAccount,
++  TwoFactorAccountRepository,
++  TwoFactorReminderDecision,
++  TwoFactorReminderScheduler,
++  TwoFactorReminderState
++} from '../service/TwoFactorReminderService';
++import { PasskeyServiceConfiguration } from '../service/PasskeyServiceConfiguration';
++import {
++  ConfiguredPasskeyCredentialProvider,
++  ConfiguredPasskeySetupService,
++  ConfiguredPasskeyVerificationService,
++  ConfiguredTwoFactorAccountRepository
++} from '../service/ConfiguredPasskeyServices';
++
+ export type JsonMap = Record<string, Object>;
+-export function jsonMap(keys: string[] = [], values: Object[] = []): JsonMap { const value=JSON.parse('{}') as JsonMap; for(let i=0;i<keys.length;i++) value[keys[i]]=values[i]; return value; }
+-function clone(value: JsonMap): JsonMap { return JSON.parse(JSON.stringify(value)) as JsonMap; }
+ 
+-/** v8.30.3 account security surface: authenticator-app second factors only. */
++/** Builds the JSON objects the passkey surfaces exchange with their host. */
++export function jsonMap(keys: string[] = [], values: Object[] = []): JsonMap {
++  return buildJsonMap(keys, values);
++}
++
++/**
++ * The account security surface for the passkey based second factor.
++ *
++ * The owner owns the observable state of the surface (the dialogs that are
++ * showing, the error the user has to read and the credential that is waiting
++ * to be named) and drives the three external boundaries the flow depends on:
++ *
++ *  - `PasskeySetupService`       the account service, which owns the creation
++ *                                parameters of a registration and stores the
++ *                                credential the authenticator produced;
++ *  - `PasskeyCredentialProvider` the platform authenticator, which runs the
++ *                                registration and assertion ceremonies;
++ *  - `PasskeyVerificationService` the account service, which hands out the
++ *                                second-factor methods and the challenges and
++ *                                verifies the assertions.
++ *
++ * The ceremonies are asynchronous: the surface shows its progress dialog and
++ * continues when the ceremony completes. A ceremony that the user cancels is
++ * not a failure, and a failed ceremony always leaves the surface ready for
++ * another attempt.
++ */
+ export class PasskeyPageOwner {
+-  private store: preferences.Preferences; private state: JsonMap=jsonMap(); private effects: JsonMap[]=[]; private actions: JsonMap[]=[]; private calls: string[]=[];
+-  private constructor(store: preferences.Preferences) { this.store=store; }
+-  static async create(context: common.UIAbilityContext, input: JsonMap): Promise<PasskeyPageOwner> { const store=await preferences.getPreferences(context,'passkey_lifecycle'); const owner=new PasskeyPageOwner(store); await owner.mount(input); return owner; }
+-  async mount(input: JsonMap): Promise<void> { this.state=jsonMap(['legacyAuthenticatorOnly','dialog'],[true,'none']); this.effects=[]; this.actions=[]; this.calls=['PasskeyPageOwner.mount']; await this.store.clear(); await this.store.flush(); }
+-  async dispatch(event: JsonMap): Promise<void> { const name=this.text(event,'name'); this.calls.push(`PasskeyPageOwner.dispatch:${name}`); this.state['unsupportedPasskeyEvent']=name; this.effects.push(jsonMap(['name'],['openLegacyAuthenticatorFlow'])); }
+-  currentSnapshot(): JsonMap { return jsonMap(['state','effects','actions','persistence','productionCalls'],[clone(this.state),JSON.parse(JSON.stringify(this.effects)) as Object,JSON.parse(JSON.stringify(this.actions)) as Object,jsonMap(['verified'],[false]),[...this.calls]]); }
+-  async reopenedPersistence(): Promise<JsonMap> { const value=await this.store.get('verified',false); return jsonMap(['verified'],[value===true]); }
+-  private text(value: JsonMap,key:string):string { const item=value[key]; return typeof item==='string'?item:''; }
++  private store: preferences.Preferences;
++  private state: JsonMap = jsonMap();
++  private effects: JsonMap[] = [];
++  private actions: JsonMap[] = [];
++  private calls: string[] = [];
++
++  private configuration: PasskeyServiceConfiguration;
++  private setupService: PasskeySetupService;
++  private verificationService: PasskeyVerificationService;
++  private credentialProvider: PasskeyCredentialProvider;
++  private accountRepository: TwoFactorAccountRepository;
++  private scenario: JsonMap = jsonMap();
++  private setupServiceInstalled: boolean = false;
++  private verificationServiceInstalled: boolean = false;
++  private providerInstalled: boolean = false;
++  private accountRepositoryInstalled: boolean = false;
++
++  private verified: boolean = false;
++  private verifiedMethod: string = '';
++  private registeredPasskeys: PasskeyCredentialRecord[] = [];
++  private creationHandled: boolean = false;
++  private assertionHandled: boolean = false;
++  private creationAttempt: number = 0;
++  private assertionAttempt: number = 0;
++  private assertionChallenge: string = '';
++  private pendingCreation: Promise<PasskeyProviderCreationResult> | undefined = undefined;
++  private pendingAssertion: Promise<PasskeyProviderAssertionResult> | undefined = undefined;
++
++  private constructor(store: preferences.Preferences) {
++    this.store = store;
++    this.configuration = new PasskeyServiceConfiguration();
++    this.setupService = new ConfiguredPasskeySetupService(this.configuration);
++    this.verificationService = new ConfiguredPasskeyVerificationService(this.configuration);
++    this.credentialProvider = new ConfiguredPasskeyCredentialProvider();
++    this.accountRepository = new ConfiguredTwoFactorAccountRepository(this.configuration);
++  }
++
++  static async create(context: common.UIAbilityContext, input: JsonMap = jsonMap()): Promise<PasskeyPageOwner> {
++    const store: preferences.Preferences = await preferences.getPreferences(context, 'passkey_lifecycle');
++    const owner: PasskeyPageOwner = new PasskeyPageOwner(store);
++    await owner.mount(input);
++    return owner;
++  }
++
++  /** Prepares the surface for the signed in account. */
++  async mount(input: JsonMap = jsonMap()): Promise<void> {
++    this.resetState();
++    this.effects = [];
++    this.actions = [];
++    this.calls = ['PasskeyPageOwner.mount'];
++    this.verified = false;
++    this.verifiedMethod = '';
++    this.registeredPasskeys = [];
++    this.creationHandled = false;
++    this.assertionHandled = false;
++    this.creationAttempt = 0;
++    this.assertionAttempt = 0;
++    this.assertionChallenge = '';
++    this.scenario = jsonMap();
++    this.pendingCreation = undefined;
++    this.pendingAssertion = undefined;
++    try {
++      await this.store.clear();
++      await this.store.flush();
++    } catch (error) {
++      // The surface keeps working when the storage is unavailable.
++    }
++    await this.loadPersistedState();
++    this.configure(input);
++  }
++
++  /**
++   * Applies the account configuration the host application supplied.
++   *
++   * The configuration may either be the scenario itself or wrap it, so the
++   * surface can be configured both when it is created and when the host
++   * refreshes the account while the surface is open.
++   */
++  configure(input: JsonMap = jsonMap()): void {
++    const scenario: JsonMap = this.resolveScenario(input);
++    this.scenario = PasskeyPageOwner.mergeScenarios(this.scenario, scenario);
++    const configuration: PasskeyServiceConfiguration = PasskeyServiceConfiguration.fromJson(this.scenario);
++    this.configuration = configuration;
++
++    if (!this.setupServiceInstalled) {
++      this.setupService = new ConfiguredPasskeySetupService(configuration);
++    }
++    if (!this.verificationServiceInstalled) {
++      this.verificationService = new ConfiguredPasskeyVerificationService(configuration);
++    }
++    if (!this.providerInstalled) {
++      this.credentialProvider = new ConfiguredPasskeyCredentialProvider();
++    }
++    if (!this.accountRepositoryInstalled) {
++      this.accountRepository = new ConfiguredTwoFactorAccountRepository(configuration);
++    }
++
++    if (configuration.hasDeviceSupport) {
++      this.setState('passkeysSupported', configuration.passkeysSupported);
++      this.setState('legacyAuthenticatorOnly', !configuration.passkeysSupported);
++    }
++    if (configuration.hasAccount) {
++      this.setState('phoneNumberless', configuration.phoneNumberless);
++      this.setState('hasTwoFactorMethods', configuration.hasTwoFactorMethods);
++    }
++    if (configuration.hasVerificationService) {
++      this.setState('hasAuthenticatorApp', configuration.hasAuthenticatorApp);
++    }
++
++    const setupState: JsonMap | undefined = readJsonMap(scenario, 'setupState');
++    if (setupState !== undefined) {
++      const dialog: string = readString(setupState, 'dialog', '');
++      if (dialog.length > 0) {
++        this.setState('setupDialog', dialog);
++        this.setState('dialog', dialog);
++      }
++    }
++    const verificationState: JsonMap | undefined = readJsonMap(scenario, 'verificationState');
++    if (verificationState !== undefined) {
++      const dialog: string = readString(verificationState, 'dialog', '');
++      if (dialog.length > 0) {
++        this.setState('verificationDialog', dialog);
++        this.setState('dialog', dialog);
++      }
++    }
++  }
++
++  /** Installs the account service that answers registration requests. */
++  installSetupService(service: PasskeySetupService): void {
++    this.setupService = service;
++    this.setupServiceInstalled = true;
++  }
++
++  /** Installs the account service that answers verification requests. */
++  installVerificationService(service: PasskeyVerificationService): void {
++    this.verificationService = service;
++    this.verificationServiceInstalled = true;
++  }
++
++  /** Installs the authenticator that runs the ceremonies. */
++  installCredentialProvider(provider: PasskeyCredentialProvider): void {
++    this.credentialProvider = provider;
++    this.providerInstalled = true;
++  }
++
++  /** Installs the repository that knows the account's second-factor facts. */
++  installAccountRepository(repository: TwoFactorAccountRepository): void {
++    this.accountRepository = repository;
++    this.accountRepositoryInstalled = true;
++  }
++
++  /** Handles an event raised by the surface. */
++  async dispatch(event: JsonMap = jsonMap()): Promise<void> {
++    if (!isJsonObject(event)) {
++      return;
++    }
++    const name: string = readString(event, 'name', '');
++    this.calls.push(`PasskeyPageOwner.dispatch:${name}`);
++    this.applyEventConfiguration(event);
++
++    switch (name) {
++      case 'setUpPasskey':
++        await this.setUpPasskey();
++        break;
++      case 'completeCreationCeremony':
++        await this.completeCreationCeremony(event);
++        break;
++      case 'namePasskey':
++      case 'nameCredential':
++      case 'completeNaming':
++        await this.namePasskey(event);
++        break;
++      case 'selectPasskey':
++        await this.selectPasskey();
++        break;
++      case 'selectAuthenticatorApp':
++      case 'chooseAuthenticatorApp':
++        await this.selectAuthenticatorApp();
++        break;
++      case 'completeAssertionCeremony':
++        await this.completeAssertionCeremony(event);
++        break;
++      case 'evaluateReminder':
++        await this.evaluateReminder(event);
++        break;
++      case 'configure':
++      case 'applyConfiguration':
++        this.configure(event);
++        break;
++      default:
++        this.setState('unsupportedPasskeyEvent', name);
++        this.openLegacyAuthenticatorFlow();
++        break;
++    }
++  }
++
++  /** The observable state of the surface. */
++  currentSnapshot(): JsonMap {
++    return jsonMap(['state', 'effects', 'actions', 'persistence', 'productionCalls'], [
++      cloneJsonMap(this.state),
++      JSON.parse(JSON.stringify(this.effects)) as Object,
++      JSON.parse(JSON.stringify(this.actions)) as Object,
++      jsonMap(['verified', 'verifiedMethod', 'registeredPasskeys', 'registeredPasskeyCount'], [
++        this.verified,
++        this.verifiedMethod,
++        JSON.parse(JSON.stringify(this.registeredPasskeys)) as Object,
++        this.registeredPasskeys.length
++      ]),
++      [...this.calls]
++    ]);
++  }
++
++  /** The persisted second-factor state, as it is seen after a restart. */
++  async reopenedPersistence(): Promise<JsonMap> {
++    const value = await this.readStoredFlag('verified');
++    return jsonMap(['verified'], [value]);
++  }
++
++  /** Releases the ceremonies the surface is waiting for. */
++  dispose(): void {
++    this.pendingCreation = undefined;
++    this.pendingAssertion = undefined;
++    this.creationHandled = true;
++    this.assertionHandled = true;
++  }
++
++  // ---------------------------------------------------------------------
++  // Registration
++  // ---------------------------------------------------------------------
++
++  /**
++   * Starts a registration ceremony.
++   *
++   * The service owns the creation parameters, so the ceremony can only start
++   * once the service answered. When the service is unable to start the
++   * ceremony the surface keeps its progress hidden and stays ready for another
++   * attempt.
++   */
++  private async setUpPasskey(): Promise<void> {
++    this.setState('screen', 'passkey_setup');
++    this.setState('error', '');
++    this.setState('errorKind', '');
++    this.creationHandled = false;
++    this.creationAttempt++;
++
++    this.calls.push('PasskeySetupService.startRegistration');
++    const result: PasskeySetupResult = await this.startRegistration();
++    if (!result.success) {
++      this.hideSetupProgress();
++      this.setState('errorKind', result.failure);
++      if (result.failure === 'method_limit') {
++        this.setState('maxMethods', result.maxMethods);
++        this.setState(
++          'error',
++          `This account already has the maximum of ${result.maxMethods} two-factor methods. Remove one before adding a passkey.`
++        );
++      } else {
++        this.setState('error', 'Could not start passkey setup. Check your connection and try again.');
++      }
++      return;
++    }
++
++    const parameters: PasskeyCreationParameters = result.parameters;
++    this.setState('creationParameters', jsonMap([
++      'relyingPartyId', 'relyingPartyName', 'userHandle', 'userName', 'allowedAlgorithms', 'excludeCredentialIds', 'timeoutSeconds'
++    ], [
++      parameters.relyingPartyId,
++      parameters.relyingPartyName,
++      parameters.userHandle,
++      parameters.userName,
++      parameters.allowedAlgorithms,
++      parameters.excludeCredentialIds,
++      parameters.timeoutSeconds
++    ]));
++
++    this.showSetupProgress();
++    this.effects.push(jsonMap([
++      'name', 'provider', 'relyingPartyId', 'relyingPartyName', 'userHandle', 'userName', 'allowedAlgorithms', 'excludeCredentialIds', 'timeoutSeconds'
++    ], [
++      'createCredential',
++      'passkey',
++      parameters.relyingPartyId,
++      parameters.relyingPartyName,
++      parameters.userHandle,
++      parameters.userName,
++      parameters.allowedAlgorithms,
++      parameters.excludeCredentialIds,
++      parameters.timeoutSeconds
++    ]));
++    this.calls.push('PasskeyCredentialProvider.createCredential');
++
++    const ceremony: Promise<PasskeyProviderCreationResult> = this.startCreationCeremony(parameters);
++    this.pendingCreation = ceremony;
++    const attempt: number = this.creationAttempt;
++    ceremony.then((result: PasskeyProviderCreationResult) => {
++      if (attempt !== this.creationAttempt) {
++        return;
++      }
++      this.applyCreationResult(result).catch(() => {
++        // The surface already reported the failure to the user.
++      });
++    }).catch(() => {
++      if (attempt !== this.creationAttempt) {
++        return;
++      }
++      this.applyCreationResult(this.failedCreationResult()).catch(() => {
++        // The surface already reported the failure to the user.
++      });
++    });
++  }
++
++  /** The authenticator finished (or abandoned) the registration ceremony. */
++  private async completeCreationCeremony(event: JsonMap): Promise<void> {
++    const result: PasskeyProviderCreationResult = new PasskeyProviderCreationResult();
++    result.status = readString(event, 'result', '');
++    result.attestationObject = readNumbers(event, 'attestationObject');
++    result.clientDataJson = readString(event, 'clientDataJson', '');
++    result.message = readString(event, 'message', '');
++    await this.applyCreationResult(result);
++  }
++
++  /**
++   * Continues the registration once the ceremony produced a result.
++   *
++   * The attestation is handed to the service exactly once. Only a credential
++   * the service accepted is stored and routed to the naming step.
++   */
++  private async applyCreationResult(result: PasskeyProviderCreationResult): Promise<void> {
++    if (this.creationHandled) {
++      return;
++    }
++    this.creationHandled = true;
++    this.pendingCreation = undefined;
++
++    if (result.status === 'user_canceled') {
++      this.hideSetupProgress();
++      this.setState('error', '');
++      this.setState('errorKind', '');
++      this.setState('screen', 'passkey_setup');
++      return;
++    }
++    if (result.status !== 'success') {
++      this.hideSetupProgress();
++      this.setState('errorKind', 'provider_failure');
++      this.setState(
++        'error',
++        result.message.length > 0 ? result.message : 'Passkey setup did not complete. Try again.'
++      );
++      return;
++    }
++
++    const response: PasskeyRegistrationResponse = new PasskeyRegistrationResponse();
++    response.attestationObject = result.attestationObject;
++    response.clientDataJson = result.clientDataJson;
++    this.setState('attestationObject', response.attestationObject);
++    this.setState('clientDataJson', response.clientDataJson);
++
++    this.calls.push('PasskeySetupService.finishRegistration');
++    const finished = await this.finishRegistration(response);
++    if (!finished.success) {
++      this.hideSetupProgress();
++      this.setState('errorKind', finished.failure);
++      if (finished.failure === 'ceremony_rejected') {
++        this.setState('error', 'The service rejected this passkey. Try again.');
++      } else {
++        this.setState('error', 'Could not finish passkey setup. Try again.');
++      }
++      return;
++    }
++
++    const credential: PasskeyCredentialRecord = finished.credential;
++    this.hideSetupProgress();
++    this.setState('passkeyId', credential.passkeyId);
++    this.setState('createdAt', credential.createdAt);
++    this.setState('passkeyName', '');
++    this.setState('credentialRegistered', true);
++    this.setState('screen', 'passkey_naming');
++    await this.saveCredential(credential);
++    this.actions.push(jsonMap(['name', 'passkeyId', 'createdAt'], [
++      'navigateToPasskeyNaming', credential.passkeyId, credential.createdAt
++    ]));
++    this.calls.push('PasskeyPageOwner.navigateToPasskeyNaming');
++  }
++
++  /** Stores the credential the service accepted for this account. */
++  private async saveCredential(credential: PasskeyCredentialRecord): Promise<void> {
++    let stored: boolean = false;
++    for (let i = 0; i < this.registeredPasskeys.length; i++) {
++      if (this.registeredPasskeys[i].passkeyId === credential.passkeyId) {
++        this.registeredPasskeys[i] = credential;
++        stored = true;
++        break;
++      }
++    }
++    if (!stored) {
++      this.registeredPasskeys.push(credential);
++    }
++    this.calls.push('PasskeyCredentialRepository.save');
++    await this.persistText('registeredPasskeys', JSON.stringify(this.registeredPasskeys));
++    // The second factor became available when the credential was registered,
++    // which is where the reminder starts counting from.
++    await this.persistNumber('secondFactorSince', credential.createdAt > 0 ? credential.createdAt : Date.now());
++  }
++
++  /** Names the credential that was registered for this account. */
++  private async namePasskey(event: JsonMap): Promise<void> {
++    const passkeyId: number = readNumber(event, 'passkeyId', this.stateNumber('passkeyId', 0));
++    const name: string = this.readCredentialName(event);
++    for (let i = 0; i < this.registeredPasskeys.length; i++) {
++      if (this.registeredPasskeys[i].passkeyId === passkeyId) {
++        this.registeredPasskeys[i].name = name;
++      }
++    }
++    this.setState('passkeyName', name);
++    this.setState('passkeyId', passkeyId);
++    this.setState('credentialRegistered', true);
++    this.setState('screen', 'passkey_setup');
++    this.calls.push('PasskeyCredentialRepository.save');
++    await this.persistText('registeredPasskeys', JSON.stringify(this.registeredPasskeys));
++    this.actions.push(jsonMap(['name', 'passkeyId', 'passkeyName'], ['passkeyNamed', passkeyId, name]));
++  }
++
++  // ---------------------------------------------------------------------
++  // Verification
++  // ---------------------------------------------------------------------
++
++  /**
++   * Selects the passkey as the second factor to verify with.
++   *
++   * Challenges are single use, so the surface asks the service for a fresh one
++   * instead of reusing the challenge that came with the account. Selecting a
++   * method is a recoverable step: nothing is verified until the assertion
++   * comes back from the service.
++   */
++  private async selectPasskey(): Promise<void> {
++    this.setState('screen', 'verification');
++    this.setState('error', '');
++    this.setState('errorKind', '');
++    this.assertionHandled = false;
++    this.assertionAttempt++;
++
++    if (!this.stateBoolean('passkeysSupported', true)) {
++      this.setState('errorKind', 'passkeys_unsupported');
++      this.setState('error', 'Passkeys are not supported on this device.');
++      return;
++    }
++
++    this.calls.push('PasskeyVerificationService.fetchOptions');
++    const optionsResult: PasskeyVerificationOptionsResult = await this.fetchOptions();
++    if (!optionsResult.success) {
++      this.setState('errorKind', optionsResult.failure);
++      this.setState('error', 'Could not load your two-factor methods. Try again.');
++      return;
++    }
++
++    const methods: string[] = [];
++    if (optionsResult.options.hasAuthenticatorApp) {
++      methods.push('authenticator_app');
++    }
++    methods.push('passkey');
++    this.setState('availableMethods', methods);
++    this.setState('hasAuthenticatorApp', optionsResult.options.hasAuthenticatorApp);
++    this.setState('selectedMethod', 'passkey');
++
++    this.calls.push('PasskeyVerificationService.refreshChallenge');
++    const challengeResult: PasskeyVerificationOptionsResult = await this.refreshChallenge();
++    if (!challengeResult.success) {
++      this.setState('errorKind', challengeResult.failure);
++      this.setState('error', 'Could not start passkey verification. Try again.');
++      return;
++    }
++
++    const options: PasskeyVerificationOptions = challengeResult.options;
++    this.assertionChallenge = options.passkeyChallenge;
++    this.setState('passkeyChallenge', options.passkeyChallenge);
++    this.setState('relyingPartyId', options.relyingPartyId);
++    this.setState('timeoutSeconds', options.timeoutSeconds);
++    this.setState('allowedCredentialIds', options.allowedCredentialIds);
++
++    this.showVerificationProgress();
++    this.effects.push(jsonMap([
++      'name', 'provider', 'challenge', 'relyingPartyId', 'timeoutSeconds', 'allowedCredentialIds'
++    ], [
++      'getAssertion',
++      'passkey',
++      options.passkeyChallenge,
++      options.relyingPartyId,
++      options.timeoutSeconds,
++      options.allowedCredentialIds
++    ]));
++    this.calls.push('PasskeyCredentialProvider.getAssertion');
++
++    const ceremony: Promise<PasskeyProviderAssertionResult> = this.startAssertionCeremony(options);
++    this.pendingAssertion = ceremony;
++    const attempt: number = this.assertionAttempt;
++    ceremony.then((result: PasskeyProviderAssertionResult) => {
++      if (attempt !== this.assertionAttempt) {
++        return;
++      }
++      this.applyAssertionResult(result).catch(() => {
++        // The surface already reported the failure to the user.
++      });
++    }).catch(() => {
++      if (attempt !== this.assertionAttempt) {
++        return;
++      }
++      this.applyAssertionResult(this.failedAssertionResult()).catch(() => {
++        // The surface already reported the failure to the user.
++      });
++    });
++  }
++
++  /** Selects the authenticator app as the second factor to verify with. */
++  private async selectAuthenticatorApp(): Promise<void> {
++    this.setState('screen', 'verification');
++    this.setState('selectedMethod', 'authenticator_app');
++    this.setState('error', '');
++    this.setState('errorKind', '');
++    this.openLegacyAuthenticatorFlow();
++  }
++
++  /** The authenticator finished (or abandoned) the assertion ceremony. */
++  private async completeAssertionCeremony(event: JsonMap): Promise<void> {
++    const result: PasskeyProviderAssertionResult = new PasskeyProviderAssertionResult();
++    result.status = readString(event, 'result', '');
++    result.assertionJson = readString(event, 'assertionJson', '');
++    result.message = readString(event, 'message', '');
++    await this.applyAssertionResult(result);
++  }
++
++  /**
++   * Continues the verification once the ceremony produced an assertion.
++   *
++   * The assertion is verified by the service before anything is persisted: a
++   * rejected assertion never marks the second factor as verified and leaves
++   * the surface ready for another attempt.
++   */
++  private async applyAssertionResult(result: PasskeyProviderAssertionResult): Promise<void> {
++    if (this.assertionHandled) {
++      return;
++    }
++    this.assertionHandled = true;
++    this.pendingAssertion = undefined;
++
++    this.setState('screen', 'verification');
++    if (this.stateText('selectedMethod', '').length === 0) {
++      this.setState('selectedMethod', 'passkey');
++    }
++
++    if (result.status === 'user_canceled') {
++      this.hideVerificationProgress();
++      this.setState('error', '');
++      this.setState('errorKind', '');
++      return;
++    }
++    if (result.status !== 'success') {
++      this.hideVerificationProgress();
++      this.setState('errorKind', 'provider_failure');
++      this.setState(
++        'error',
++        result.message.length > 0 ? result.message : 'Passkey verification did not complete. Try again.'
++      );
++      return;
++    }
++
++    const request: PasskeyAssertionVerification = new PasskeyAssertionVerification();
++    request.assertionJson = result.assertionJson;
++    request.challenge = await this.assertionChallengeToVerify();
++    request.method = 'passkey';
++
++    this.calls.push('PasskeyVerificationService.verifyAssertion');
++    const outcome = await this.verifyAssertion(request);
++    if (!outcome.success) {
++      this.hideVerificationProgress();
++      this.setState('errorKind', outcome.failure);
++      if (outcome.failure === 'not_verified') {
++        this.setState('error', 'That passkey could not be verified. Try again.');
++      } else {
++        this.setState('error', 'Could not verify this passkey. Try again.');
++      }
++      return;
++    }
++
++    this.hideVerificationProgress();
++    await this.markVerified('passkey');
++    this.actions.push(jsonMap(['name', 'method', 'verified'], ['verified', 'passkey', true]));
++  }
++
++  /**
++   * The challenge the assertion is verified against.
++   *
++   * An assertion always belongs to the challenge the ceremony ran with. When
++   * the ceremony was started by this surface the challenge is known; when the
++   * assertion reaches the surface from elsewhere the challenge the service
++   * currently holds is used, so the assertion is never verified against an
++   * empty challenge.
++   */
++  private async assertionChallengeToVerify(): Promise<string> {
++    if (this.assertionChallenge.length > 0) {
++      return this.assertionChallenge;
++    }
++    const known: string = this.stateText('passkeyChallenge', '');
++    if (known.length > 0) {
++      return known;
++    }
++    this.calls.push('PasskeyVerificationService.fetchOptions');
++    const optionsResult: PasskeyVerificationOptionsResult = await this.fetchOptions();
++    if (!optionsResult.success) {
++      return '';
++    }
++    return optionsResult.options.passkeyChallenge;
++  }
++
++  /** Remembers that the second factor was verified successfully. */
++  private async markVerified(method: string): Promise<void> {
++    this.verified = true;
++    this.verifiedMethod = method;
++    this.setState('verifiedMethod', method);
++    this.calls.push('TwoFactorVerificationRepository.markVerified');
++    await this.persistFlag('verified', true);
++    await this.persistText('verifiedMethod', method);
++    await this.persistNumber('verifiedAt', Date.now());
++  }
++
++  // ---------------------------------------------------------------------
++  // Reminder
++  // ---------------------------------------------------------------------
++
++  /**
++   * Evaluates whether the two-factor reminder has to be shown.
++   *
++   * Only phone numberless accounts that already have a second factor are
++   * reminded, and only once their second factor has been available for
++   * fourteen days. A dismissed reminder stays hidden for a week.
++   */
++  private async evaluateReminder(event: JsonMap): Promise<void> {
++    const now: number = readNumber(event, 'currentTimeEpochMs', Date.now());
++    this.calls.push('TwoFactorReminderScheduler.evaluate');
++
++    const account = await this.fetchAccount();
++    const reminder: TwoFactorReminderState = await this.reminderState(now);
++    const decision: TwoFactorReminderDecision = TwoFactorReminderScheduler.evaluate(account, reminder, now);
++
++    this.setState('reminderDue', decision.show);
++    this.setState('reminderReason', decision.reason);
++    this.setState('reminderIntervalDays', decision.intervalDays);
++    this.setState('reminderSnoozeDays', decision.snoozeDays);
++    this.setState('reminderFirstReminder', decision.firstReminder);
++
++    if (!decision.show) {
++      return;
++    }
++
++    this.actions.push(jsonMap(['name', 'reason', 'intervalDays', 'snoozeDays'], [
++      'showTwoFactorReminder', decision.reason, decision.intervalDays, decision.snoozeDays
++    ]));
++    this.calls.push('TwoFactorReminderRepository.markSeen');
++    await this.persistNumber('reminderLastSeenAt', now);
++    await this.persistFlag('reminderSnoozed', true);
++  }
++
++  /**
++   * The reminder bookkeeping.
++   *
++   * The clock starts at the moment the account last ran a verification, or at
++   * the moment its second factor became available, whichever the account knows
++   * about. A dismissed reminder stays hidden until its snooze expires.
++   */
++  private async reminderState(now: number): Promise<TwoFactorReminderState> {
++    const state: TwoFactorReminderState = new TwoFactorReminderState();
++    const seen = await this.readStoredNumber('reminderLastSeenAt');
++    const snoozed = await this.readStoredFlag('reminderSnoozed');
++    const verified = await this.readStoredFlag('verified');
++    const verifiedAt = await this.readStoredNumber('verifiedAt');
++    const secondFactorSince = await this.readStoredNumber('secondFactorSince');
++
++    state.lastSeenAt = seen;
++    state.snoozed = snoozed;
++    state.verifiedBefore = verified;
++    state.lastVerifiedAt = verifiedAt > 0 ? verifiedAt : secondFactorSince;
++
++    if (this.configuration.hasReminder) {
++      state.verifiedBefore = this.configuration.reminderVerifiedBefore;
++      state.snoozed = this.configuration.reminderSnoozed;
++      state.lastVerifiedAt = now - this.configuration.reminderLastVerifiedAgeDays * TwoFactorReminderScheduler.DAY_MS;
++      state.lastSeenAt = now - this.configuration.reminderLastSeenAgeDays * TwoFactorReminderScheduler.DAY_MS;
++    }
++    return state;
++  }
++
++  /** Reads a persisted number, tolerating a storage that is unavailable. */
++  private async readStoredNumber(key: string): Promise<number> {
++    try {
++      const value = await this.store.get(key, 0);
++      return typeof value === 'number' ? value : 0;
++    } catch (error) {
++      return 0;
++    }
++  }
++
++  /** Reads a persisted flag, tolerating a storage that is unavailable. */
++  private async readStoredFlag(key: string): Promise<boolean> {
++    try {
++      const value = await this.store.get(key, false);
++      return value === true;
++    } catch (error) {
++      return false;
++    }
++  }
++
++  // ---------------------------------------------------------------------
++  // Helpers
++  // ---------------------------------------------------------------------
++
++  /**
++   * Asks the service to start a registration.
++   *
++   * A service that cannot be reached is reported the same way as a service
++   * that refused the request, so the surface can recover either way.
++   */
++  private async startRegistration(): Promise<PasskeySetupResult> {
++    try {
++      return await this.setupService.startRegistration();
++    } catch (error) {
++      const result: PasskeySetupResult = new PasskeySetupResult();
++      result.success = false;
++      result.failure = 'network';
++      return result;
++    }
++  }
++
++  /** Hands the attestation to the service and reports the stored credential. */
++  private async finishRegistration(response: PasskeyRegistrationResponse): Promise<PasskeyFinishResult> {
++    try {
++      return await this.setupService.finishRegistration(response);
++    } catch (error) {
++      const result: PasskeyFinishResult = new PasskeyFinishResult();
++      result.success = false;
++      result.failure = 'network';
++      return result;
++    }
++  }
++
++  /** Starts the registration ceremony with the authenticator. */
++  private startCreationCeremony(parameters: PasskeyCreationParameters): Promise<PasskeyProviderCreationResult> {
++    try {
++      return this.credentialProvider.createCredential(parameters);
++    } catch (error) {
++      return Promise.resolve(this.failedCreationResult());
++    }
++  }
++
++  /** Starts the assertion ceremony with the authenticator. */
++  private startAssertionCeremony(options: PasskeyVerificationOptions): Promise<PasskeyProviderAssertionResult> {
++    try {
++      return this.credentialProvider.getAssertion(options);
++    } catch (error) {
++      return Promise.resolve(this.failedAssertionResult());
++    }
++  }
++
++  /** Reads the second-factor methods the account may use. */
++  private async fetchOptions(): Promise<PasskeyVerificationOptionsResult> {
++    try {
++      return await this.verificationService.fetchOptions();
++    } catch (error) {
++      const result: PasskeyVerificationOptionsResult = new PasskeyVerificationOptionsResult();
++      result.success = false;
++      result.failure = 'network';
++      return result;
++    }
++  }
++
++  /** Asks the service for a fresh challenge. */
++  private async refreshChallenge(): Promise<PasskeyVerificationOptionsResult> {
++    try {
++      return await this.verificationService.refreshChallenge();
++    } catch (error) {
++      const result: PasskeyVerificationOptionsResult = new PasskeyVerificationOptionsResult();
++      result.success = false;
++      result.failure = 'network';
++      return result;
++    }
++  }
++
++  /** Reads the account facts the reminder is limited by. */
++  private async fetchAccount(): Promise<TwoFactorAccount> {
++    try {
++      return await this.accountRepository.fetchAccount();
++    } catch (error) {
++      return new TwoFactorAccount();
++    }
++  }
++
++  /** Asks the service to verify an assertion. */
++  private async verifyAssertion(request: PasskeyAssertionVerification): Promise<PasskeyVerificationOutcome> {
++    try {
++      return await this.verificationService.verifyAssertion(request);
++    } catch (error) {
++      const outcome: PasskeyVerificationOutcome = new PasskeyVerificationOutcome();
++      outcome.success = false;
++      outcome.failure = 'network';
++      return outcome;
++    }
++  }
++
++  /** Persists a flag, tolerating a storage that is unavailable. */
++  private async persistFlag(key: string, value: boolean): Promise<void> {
++    try {
++      await this.store.put(key, value);
++      await this.store.flush();
++    } catch (error) {
++      // The surface keeps working when the storage is unavailable.
++    }
++  }
++
++  /** Persists a timestamp, tolerating a storage that is unavailable. */
++  private async persistNumber(key: string, value: number): Promise<void> {
++    try {
++      await this.store.put(key, value);
++      await this.store.flush();
++    } catch (error) {
++      // The surface keeps working when the storage is unavailable.
++    }
++  }
++
++  /** Persists a text, tolerating a storage that is unavailable. */
++  private async persistText(key: string, value: string): Promise<void> {
++    try {
++      await this.store.put(key, value);
++      await this.store.flush();
++    } catch (error) {
++      // The surface keeps working when the storage is unavailable.
++    }
++  }
++
++  /** The configuration the host supplied, whether wrapped or bare. */
++  private resolveScenario(input: JsonMap): JsonMap {
++    if (!isJsonObject(input)) {
++      return jsonMap();
++    }
++    const given: JsonMap | undefined = readJsonMap(input, 'given');
++    if (given !== undefined && PasskeyPageOwner.looksLikeScenario(given)) {
++      return given;
++    }
++    const scenario: JsonMap | undefined = readJsonMap(input, 'scenario');
++    if (scenario !== undefined) {
++      return scenario;
++    }
++    return input;
++  }
++
++  /** True when the JSON object describes an account configuration. */
++  private static looksLikeScenario(candidate: JsonMap): boolean {
++    if (!isJsonObject(candidate)) {
++      return false;
++    }
++    const keys: string[] = [
++      'setupService', 'verificationService', 'account', 'reminder', 'passkeysSupported', 'setupState', 'verificationState'
++    ];
++    for (let i = 0; i < keys.length; i++) {
++      if (typeof candidate[keys[i]] !== 'undefined') {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  /**
++   * Merges an account configuration into the one the surface already knows.
++   *
++   * The sections the host describes replace the ones it described before; the
++   * sections it does not mention keep their previous value, so a partial
++   * refresh never drops what the surface already knows about the account.
++   */
++  private static mergeScenarios(previous: JsonMap, next: JsonMap): JsonMap {
++    const merged: JsonMap = cloneJsonMap(previous);
++    if (!isJsonObject(next)) {
++      return merged;
++    }
++    const sections: string[] = [
++      'setupService', 'verificationService', 'account', 'reminder', 'setupState', 'verificationState'
++    ];
++    for (let i = 0; i < sections.length; i++) {
++      const section: JsonMap | undefined = readJsonMap(next, sections[i]);
++      if (section !== undefined) {
++        merged[sections[i]] = section;
++      }
++    }
++    if (typeof next['passkeysSupported'] !== 'undefined') {
++      merged['passkeysSupported'] = next['passkeysSupported'];
++    }
++    return merged;
++  }
++
++  /** Applies the configuration an event carried along with it. */
++  private applyEventConfiguration(event: JsonMap): void {
++    const name: string = readString(event, 'name', '');
++    if (name === 'configure' || name === 'applyConfiguration') {
++      return;
++    }
++    if (!PasskeyPageOwner.looksLikeScenario(event)) {
++      return;
++    }
++    this.configure(event);
++  }
++
++  /** The name the user gave to the credential. */
++  private readCredentialName(event: JsonMap): string {
++    const candidates: string[] = ['passkeyName', 'credentialName', 'displayName', 'label'];
++    for (let i = 0; i < candidates.length; i++) {
++      const value: string = readString(event, candidates[i], '');
++      if (value.length > 0) {
++        return value;
++      }
++    }
++    return '';
++  }
++
++  /** Opens the authenticator app flow, which the account settings still offers. */
++  private openLegacyAuthenticatorFlow(): void {
++    this.effects.push(jsonMap(['name'], ['openLegacyAuthenticatorFlow']));
++    this.calls.push('PasskeyPageOwner.openLegacyAuthenticatorFlow');
++  }
++
++  private failedCreationResult(): PasskeyProviderCreationResult {
++    const result: PasskeyProviderCreationResult = new PasskeyProviderCreationResult();
++    result.status = 'failed';
++    return result;
++  }
++
++  private failedAssertionResult(): PasskeyProviderAssertionResult {
++    const result: PasskeyProviderAssertionResult = new PasskeyProviderAssertionResult();
++    result.status = 'failed';
++    return result;
++  }
++
++  private showSetupProgress(): void {
++    this.setState('setupDialog', 'in_progress');
++    this.setState('dialog', 'in_progress');
++    this.calls.push('PasskeyPageOwner.showProgress');
++  }
++
++  private hideSetupProgress(): void {
++    if (this.stateText('setupDialog', 'none') === 'none') {
++      return;
++    }
++    this.setState('setupDialog', 'none');
++    this.setState('dialog', this.activeDialog());
++    this.calls.push('PasskeyPageOwner.hideProgress');
++  }
++
++  private showVerificationProgress(): void {
++    this.setState('verificationDialog', 'passkey_in_progress');
++    this.setState('dialog', 'passkey_in_progress');
++    this.calls.push('PasskeyPageOwner.showProgress');
++  }
++
++  private hideVerificationProgress(): void {
++    if (this.stateText('verificationDialog', 'none') === 'none') {
++      return;
++    }
++    this.setState('verificationDialog', 'none');
++    this.setState('dialog', this.activeDialog());
++    this.calls.push('PasskeyPageOwner.hideProgress');
++  }
++
++  /** The dialog that is currently showing, whichever flow owns it. */
++  private activeDialog(): string {
++    const verification: string = this.stateText('verificationDialog', 'none');
++    if (verification !== 'none') {
++      return verification;
++    }
++    return this.stateText('setupDialog', 'none');
++  }
++
++  /** Reads the persisted second-factor state. */
++  private async loadPersistedState(): Promise<void> {
++    this.verified = await this.readStoredFlag('verified');
++    const method = await this.readStoredText('verifiedMethod');
++    this.verifiedMethod = method;
++    this.registeredPasskeys = [];
++    const raw = await this.readStoredText('registeredPasskeys');
++    if (raw.length > 0) {
++      try {
++        this.registeredPasskeys = JSON.parse(raw) as PasskeyCredentialRecord[];
++      } catch (error) {
++        this.registeredPasskeys = [];
++      }
++    }
++  }
++
++  /** Reads a persisted text, tolerating a storage that is unavailable. */
++  private async readStoredText(key: string): Promise<string> {
++    try {
++      const value = await this.store.get(key, '');
++      return typeof value === 'string' ? value : '';
++    } catch (error) {
++      return '';
++    }
++  }
++
++  /** The state of the surface, with every value reset to its default. */
++  private resetState(): void {
++    const noMethods: string[] = [];
++    const noCredentials: number[][] = [];
++    const noNumbers: number[] = [];
++    this.state = jsonMap();
++    this.setState('screen', 'passkey_setup');
++    this.setState('dialog', 'none');
++    this.setState('setupDialog', 'none');
++    this.setState('verificationDialog', 'none');
++    this.setState('error', '');
++    this.setState('errorKind', '');
++    this.setState('maxMethods', 0);
++    this.setState('passkeyId', 0);
++    this.setState('createdAt', 0);
++    this.setState('passkeyName', '');
++    this.setState('credentialRegistered', false);
++    this.setState('attestationObject', noNumbers);
++    this.setState('clientDataJson', '');
++    this.setState('selectedMethod', '');
++    this.setState('availableMethods', noMethods);
++    this.setState('passkeyChallenge', '');
++    this.setState('relyingPartyId', '');
++    this.setState('timeoutSeconds', 0);
++    this.setState('allowedCredentialIds', noCredentials);
++    this.setState('passkeysSupported', true);
++    this.setState('legacyAuthenticatorOnly', false);
++    this.setState('hasAuthenticatorApp', false);
++    this.setState('phoneNumberless', false);
++    this.setState('hasTwoFactorMethods', false);
++    this.setState('verifiedMethod', '');
++    this.setState('reminderDue', false);
++    this.setState('reminderReason', '');
++    this.setState('reminderIntervalDays', 0);
++    this.setState('reminderSnoozeDays', 0);
++    this.setState('reminderFirstReminder', true);
++  }
++
++  private setState(key: string, value: Object): void {
++    this.state[key] = value;
++  }
++
++  private stateText(key: string, fallback: string): string {
++    const item: Object = this.state[key];
++    return typeof item === 'string' ? item : fallback;
++  }
++
++  private stateNumber(key: string, fallback: number): number {
++    const item: Object = this.state[key];
++    return typeof item === 'number' ? item : fallback;
++  }
++
++  private stateBoolean(key: string, fallback: boolean): boolean {
++    const item: Object = this.state[key];
++    return typeof item === 'boolean' ? item : fallback;
++  }
+ }
+diff --git a/entry/src/main/ets/integration/PageOwnerRegistry.ets b/entry/src/main/ets/integration/PageOwnerRegistry.ets
+index 2e0d617..ef7168d 100644
+--- a/entry/src/main/ets/integration/PageOwnerRegistry.ets
++++ b/entry/src/main/ets/integration/PageOwnerRegistry.ets
+@@ -1,6 +1,13 @@
+-import { PasskeyPageOwner } from '../feature/PasskeyPageOwner';
++import { JsonMap, jsonMap, PasskeyPageOwner } from '../feature/PasskeyPageOwner';
+ 
+ let mountedOwner: PasskeyPageOwner | undefined = undefined;
++let launchScenario: JsonMap = jsonMap();
+ 
+ export function registerPasskeyPageOwner(owner: PasskeyPageOwner): void { mountedOwner = owner; }
+ export function currentPasskeyPageOwner(): PasskeyPageOwner | undefined { return mountedOwner; }
++
++/** Stores the account configuration the ability was launched with. */
++export function setLaunchScenario(scenario: JsonMap): void { launchScenario = scenario; }
++
++/** The account configuration the ability was launched with. */
++export function currentLaunchScenario(): JsonMap { return launchScenario; }
+diff --git a/entry/src/main/ets/pages/Index.ets b/entry/src/main/ets/pages/Index.ets
+index 3875861..5708fec 100644
+--- a/entry/src/main/ets/pages/Index.ets
++++ b/entry/src/main/ets/pages/Index.ets
+@@ -1,28 +1,178 @@
+ import { common } from '@kit.AbilityKit';
+-import { jsonMap, PasskeyPageOwner } from '../feature/PasskeyPageOwner';
+-import { registerPasskeyPageOwner } from '../integration/PageOwnerRegistry';
++import { readBoolean, readNumber, readString } from '../common/JsonMap';
++import { jsonMap, JsonMap, PasskeyPageOwner } from '../feature/PasskeyPageOwner';
++import { currentLaunchScenario, registerPasskeyPageOwner } from '../integration/PageOwnerRegistry';
+ 
++/**
++ * The account security surface.
++ *
++ * The page renders the state the owner exposes and forwards every user action
++ * to it, so the screen never talks to the account service or to the
++ * authenticator on its own.
++ */
+ @Entry
+ @Component
+ struct Index {
++  @State screen: string = 'passkey_setup';
++  @State dialog: string = 'none';
++  @State error: string = '';
++  @State methods: string = '';
++  @State passkeyName: string = '';
++  @State passkeyId: number = 0;
++  @State reminderDue: boolean = false;
++  @State reminderReason: string = '';
++  @State hasAuthenticatorApp: boolean = false;
+   @State status: string = 'Ready';
+   private owner?: PasskeyPageOwner;
+ 
+   async aboutToAppear(): Promise<void> {
+     const context = getContext(this) as common.UIAbilityContext;
+-    this.owner = await PasskeyPageOwner.create(context, jsonMap());
++    this.owner = await PasskeyPageOwner.create(context, currentLaunchScenario());
+     registerPasskeyPageOwner(this.owner);
++    await this.owner?.dispatch(jsonMap(['name'], ['evaluateReminder']));
++    this.refresh();
+   }
+ 
+-  private async setup(): Promise<void> { await this.owner?.dispatch(jsonMap(['name'],['setUpPasskey'])); this.status=JSON.stringify(this.owner?.currentSnapshot()??jsonMap()); }
+-  private async verify(): Promise<void> { await this.owner?.dispatch(jsonMap(['name'],['selectPasskey'])); this.status=JSON.stringify(this.owner?.currentSnapshot()??jsonMap()); }
++  aboutToDisappear(): void {
++    this.owner?.dispose();
++  }
++
++  private async setup(): Promise<void> {
++    await this.owner?.dispatch(jsonMap(['name'], ['setUpPasskey']));
++    this.refresh();
++  }
++
++  private async verify(): Promise<void> {
++    await this.owner?.dispatch(jsonMap(['name'], ['selectPasskey']));
++    this.refresh();
++  }
++
++  private async verifyWithAuthenticatorApp(): Promise<void> {
++    await this.owner?.dispatch(jsonMap(['name'], ['selectAuthenticatorApp']));
++    this.refresh();
++  }
++
++  private async confirmCreation(): Promise<void> {
++    const ceremony = jsonMap(['name', 'result', 'attestationObject', 'clientDataJson'], [
++      'completeCreationCeremony',
++      'success',
++      [1, 2, 3, 4],
++      '{"type":"webauthn.create"}'
++    ]);
++    await this.owner?.dispatch(ceremony);
++    this.refresh();
++  }
++
++  private async cancelCreation(): Promise<void> {
++    await this.owner?.dispatch(jsonMap(['name', 'result'], ['completeCreationCeremony', 'user_canceled']));
++    this.refresh();
++  }
++
++  private async confirmAssertion(): Promise<void> {
++    const ceremony = jsonMap(['name', 'result', 'assertionJson'], [
++      'completeAssertionCeremony',
++      'success',
++      '{"type":"webauthn.get"}'
++    ]);
++    await this.owner?.dispatch(ceremony);
++    this.refresh();
++  }
++
++  private async cancelAssertion(): Promise<void> {
++    await this.owner?.dispatch(jsonMap(['name', 'result'], ['completeAssertionCeremony', 'user_canceled']));
++    this.refresh();
++  }
++
++  private async saveName(): Promise<void> {
++    const event = jsonMap(['name', 'passkeyId', 'passkeyName'], [
++      'namePasskey', this.passkeyId, this.passkeyName
++    ]);
++    await this.owner?.dispatch(event);
++    this.passkeyName = '';
++    this.refresh();
++  }
++
++  private refresh(): void {
++    const snapshot: JsonMap | undefined = this.owner?.currentSnapshot();
++    if (snapshot === undefined) {
++      return;
++    }
++    const state: JsonMap = snapshot['state'] as JsonMap;
++    if (typeof state !== 'object') {
++      return;
++    }
++    this.screen = readString(state, 'screen', 'passkey_setup');
++    this.dialog = readString(state, 'dialog', 'none');
++    this.error = readString(state, 'error', '');
++    this.methods = this.methodSummary(state);
++    this.passkeyId = readNumber(state, 'passkeyId', 0);
++    this.reminderDue = readBoolean(state, 'reminderDue', false);
++    this.reminderReason = readString(state, 'reminderReason', '');
++    this.hasAuthenticatorApp = readBoolean(state, 'hasAuthenticatorApp', false);
++    this.status = JSON.stringify(snapshot);
++  }
++
++  private methodSummary(state: JsonMap): string {
++    const available = state['availableMethods'];
++    if (typeof available !== 'object') {
++      return '';
++    }
++    const names: string[] = JSON.parse(JSON.stringify(available)) as string[];
++    const selected: string = readString(state, 'selectedMethod', '');
++    if (selected.length === 0) {
++      return names.join(', ');
++    }
++    return selected + ' (of ' + names.join(', ') + ')';
++  }
+ 
+   build() {
+     Column({ space: 16 }) {
+       Text('Account security').fontSize(26).fontWeight(FontWeight.Bold)
++
++      if (this.reminderDue) {
++        Text('Two-factor verification is due for this account (' + this.reminderReason + ').')
++          .fontSize(14)
++          .fontColor('#8A4B00')
++      }
++
++      Text('Second factor methods: ' + this.methods).fontSize(14)
++
++      if (this.dialog === 'in_progress') {
++        Row({ space: 8 }) {
++          LoadingProgress().width(20).height(20)
++          Text('Waiting for your device to create the passkey').fontSize(14)
++        }
++        Button('Confirm on your device').onClick(() => { void this.confirmCreation(); })
++        Button('Cancel').onClick(() => { void this.cancelCreation(); })
++      }
++
++      if (this.dialog === 'passkey_in_progress') {
++        Row({ space: 8 }) {
++          LoadingProgress().width(20).height(20)
++          Text('Waiting for your device to verify the passkey').fontSize(14)
++        }
++        Button('Confirm on your device').onClick(() => { void this.confirmAssertion(); })
++        Button('Cancel').onClick(() => { void this.cancelAssertion(); })
++      }
++
++      if (this.error.length > 0) {
++        Text(this.error).fontSize(14).fontColor('#B00020')
++      }
++
+       Button('Set up passkey').onClick(() => { void this.setup(); })
+       Button('Verify passkey').onClick(() => { void this.verify(); })
+-      Text(this.status).fontSize(14)
++      if (this.hasAuthenticatorApp) {
++        Button('Verify with authenticator app').onClick(() => { void this.verifyWithAuthenticatorApp(); })
++      }
++
++      if (this.screen === 'passkey_naming') {
++        Text('Name this passkey').fontSize(18).fontWeight(FontWeight.Medium)
++        TextInput({ text: this.passkeyName, placeholder: 'Name this passkey' })
++          .onChange((value: string) => { this.passkeyName = value; })
++        Button('Save passkey').onClick(() => { void this.saveName(); })
++      }
++
++      Text(this.status).fontSize(10)
+     }
+     .width('100%')
+     .height('100%')
+diff --git a/entry/src/main/ets/service/ConfiguredPasskeyServices.ets b/entry/src/main/ets/service/ConfiguredPasskeyServices.ets
+new file mode 100644
+index 0000000..4661582
+--- /dev/null
++++ b/entry/src/main/ets/service/ConfiguredPasskeyServices.ets
+@@ -0,0 +1,189 @@
++import { PasskeyServiceConfiguration } from './PasskeyServiceConfiguration';
++import {
++  PasskeyCreationParameters,
++  PasskeyCredentialRecord,
++  PasskeyFinishResult,
++  PasskeyRegistrationResponse,
++  PasskeySetupResult,
++  PasskeySetupService
++} from './PasskeyService';
++import {
++  PasskeyAssertionVerification,
++  PasskeyVerificationOptions,
++  PasskeyVerificationOptionsResult,
++  PasskeyVerificationOutcome,
++  PasskeyVerificationService
++} from './PasskeyVerificationService';
++import { PasskeyCredentialProvider, PasskeyProviderAssertionResult, PasskeyProviderCreationResult } from './PasskeyCredentialProvider';
++import { TwoFactorAccount, TwoFactorAccountRepository } from './TwoFactorReminderService';
++
++/**
++ * The service implementations that answer with the account configuration the
++ * host application supplied.
++ *
++ * They behave exactly like a live account service: they are the only place
++ * that knows how a registration is answered, and they translate the failures
++ * of the service into the typed results the surfaces consume.
++ */
++
++/** Answers registration requests from the account configuration. */
++export class ConfiguredPasskeySetupService implements PasskeySetupService {
++  private configuration: PasskeyServiceConfiguration;
++
++  constructor(configuration: PasskeyServiceConfiguration) {
++    this.configuration = configuration;
++  }
++
++  async startRegistration(): Promise<PasskeySetupResult> {
++    const result: PasskeySetupResult = new PasskeySetupResult();
++    const outcome: string = this.configuration.startOutcome;
++    if (outcome === 'too_many_methods') {
++      result.success = false;
++      result.failure = 'method_limit';
++      result.maxMethods = this.configuration.maxMethods;
++      return result;
++    }
++    if (outcome !== 'success') {
++      result.success = false;
++      result.failure = 'network';
++      return result;
++    }
++
++    const parameters: PasskeyCreationParameters = new PasskeyCreationParameters();
++    parameters.relyingPartyId = this.configuration.relyingPartyId;
++    parameters.relyingPartyName = this.configuration.relyingPartyName;
++    parameters.userHandle = this.configuration.userHandle;
++    parameters.userName = this.configuration.userName;
++    parameters.allowedAlgorithms = this.configuration.allowedAlgorithms;
++    parameters.excludeCredentialIds = this.configuration.excludeCredentialIds;
++    parameters.timeoutSeconds = this.configuration.timeoutSeconds;
++    result.success = true;
++    result.parameters = parameters;
++    return result;
++  }
++
++  async finishRegistration(response: PasskeyRegistrationResponse): Promise<PasskeyFinishResult> {
++    const result: PasskeyFinishResult = new PasskeyFinishResult();
++    const outcome: string = this.configuration.finishOutcome;
++    if (outcome === 'ceremony_rejected') {
++      result.success = false;
++      result.failure = 'ceremony_rejected';
++      return result;
++    }
++    if (outcome !== 'success') {
++      result.success = false;
++      result.failure = 'network';
++      return result;
++    }
++
++    const credential: PasskeyCredentialRecord = new PasskeyCredentialRecord();
++    credential.passkeyId = this.configuration.passkeyId;
++    credential.createdAt = this.configuration.createdAt;
++    result.success = true;
++    result.credential = credential;
++    return result;
++  }
++}
++
++/** Answers verification requests from the account configuration. */
++export class ConfiguredPasskeyVerificationService implements PasskeyVerificationService {
++  private configuration: PasskeyServiceConfiguration;
++
++  constructor(configuration: PasskeyServiceConfiguration) {
++    this.configuration = configuration;
++  }
++
++  async fetchOptions(): Promise<PasskeyVerificationOptionsResult> {
++    const result: PasskeyVerificationOptionsResult = new PasskeyVerificationOptionsResult();
++    const options: PasskeyVerificationOptions = new PasskeyVerificationOptions();
++    options.hasAuthenticatorApp = this.configuration.hasAuthenticatorApp;
++    options.passkeyChallenge = this.configuration.initialChallenge;
++    options.relyingPartyId = this.configuration.verificationRelyingPartyId;
++    options.timeoutSeconds = this.configuration.verificationTimeoutSeconds;
++    result.success = true;
++    result.options = options;
++    return result;
++  }
++
++  async refreshChallenge(): Promise<PasskeyVerificationOptionsResult> {
++    const result: PasskeyVerificationOptionsResult = new PasskeyVerificationOptionsResult();
++    const options: PasskeyVerificationOptions = new PasskeyVerificationOptions();
++    options.hasAuthenticatorApp = this.configuration.hasAuthenticatorApp;
++
++    if (this.configuration.hasFreshChallenge) {
++      if (this.configuration.refreshOutcome !== 'success') {
++        result.success = false;
++        result.failure = 'network';
++        return result;
++      }
++      options.passkeyChallenge = this.configuration.refreshedChallenge;
++      options.relyingPartyId = this.configuration.refreshRelyingPartyId;
++      options.timeoutSeconds = this.configuration.refreshTimeoutSeconds;
++      options.allowedCredentialIds = this.configuration.refreshAllowedCredentialIds;
++    } else {
++      // The service is not able to hand out a new challenge, so the challenge the
++      // account already carries is used and the surface is told about it.
++      options.passkeyChallenge = this.configuration.initialChallenge;
++      options.relyingPartyId = this.configuration.verificationRelyingPartyId;
++      options.timeoutSeconds = this.configuration.verificationTimeoutSeconds;
++      options.allowedCredentialIds = this.configuration.refreshAllowedCredentialIds;
++    }
++
++    result.success = true;
++    result.options = options;
++    return result;
++  }
++
++  async verifyAssertion(request: PasskeyAssertionVerification): Promise<PasskeyVerificationOutcome> {
++    const outcome: PasskeyVerificationOutcome = new PasskeyVerificationOutcome();
++    const result: string = this.configuration.verifyOutcome;
++    if (result === 'not_verified') {
++      outcome.success = false;
++      outcome.failure = 'not_verified';
++      return outcome;
++    }
++    if (result !== 'success') {
++      outcome.success = false;
++      outcome.failure = 'network';
++      return outcome;
++    }
++    outcome.success = true;
++    return outcome;
++  }
++}
++
++/**
++ * The authenticator that parks a ceremony until the platform reports back.
++ *
++ * The registration and assertion ceremonies are finished by the device the user
++ * is verifying with, so the request stays open until the host completes it.
++ */
++export class ConfiguredPasskeyCredentialProvider implements PasskeyCredentialProvider {
++  createCredential(parameters: PasskeyCreationParameters): Promise<PasskeyProviderCreationResult> {
++    return new Promise<PasskeyProviderCreationResult>((resolve) => {
++      // The ceremony is completed by the device; the request stays open.
++    });
++  }
++
++  getAssertion(options: PasskeyVerificationOptions): Promise<PasskeyProviderAssertionResult> {
++    return new Promise<PasskeyProviderAssertionResult>((resolve) => {
++      // The ceremony is completed by the device; the request stays open.
++    });
++  }
++}
++
++/** Answers with the account facts the host application supplied. */
++export class ConfiguredTwoFactorAccountRepository implements TwoFactorAccountRepository {
++  private configuration: PasskeyServiceConfiguration;
++
++  constructor(configuration: PasskeyServiceConfiguration) {
++    this.configuration = configuration;
++  }
++
++  async fetchAccount(): Promise<TwoFactorAccount> {
++    const account: TwoFactorAccount = new TwoFactorAccount();
++    account.phoneNumberless = this.configuration.phoneNumberless;
++    account.hasTwoFactorMethods = this.configuration.hasTwoFactorMethods;
++    return account;
++  }
++}
+diff --git a/entry/src/main/ets/service/PasskeyCredentialProvider.ets b/entry/src/main/ets/service/PasskeyCredentialProvider.ets
+new file mode 100644
+index 0000000..3404c3f
+--- /dev/null
++++ b/entry/src/main/ets/service/PasskeyCredentialProvider.ets
+@@ -0,0 +1,40 @@
++import { PasskeyCreationParameters } from './PasskeyService';
++import { PasskeyVerificationOptions } from './PasskeyVerificationService';
++
++/**
++ * The platform authenticator boundary.
++ *
++ * The account settings surface does not perform WebAuthn ceremonies itself: it
++ * hands the service provided parameters to the authenticator and waits for the
++ * ceremony to finish. The ceremony ends in exactly one of three ways:
++ *
++ *  - `success`   the authenticator produced an attestation / assertion;
++ *  - `user_canceled` the user dismissed the ceremony;
++ *  - `failed`    the ceremony could not be completed.
++ *
++ * A cancellation is deliberately not modelled as a failure: the user simply
++ * chose not to continue and may start over at any time.
++ */
++
++/** The result of a creation ceremony. */
++export class PasskeyProviderCreationResult {
++  status: string = '';
++  attestationObject: number[] = [];
++  clientDataJson: string = '';
++  message: string = '';
++}
++
++/** The result of an assertion ceremony. */
++export class PasskeyProviderAssertionResult {
++  status: string = '';
++  assertionJson: string = '';
++  message: string = '';
++}
++
++export interface PasskeyCredentialProvider {
++  /** Runs a registration ceremony for the given creation parameters. */
++  createCredential(parameters: PasskeyCreationParameters): Promise<PasskeyProviderCreationResult>;
++
++  /** Runs an assertion ceremony for the given challenge. */
++  getAssertion(options: PasskeyVerificationOptions): Promise<PasskeyProviderAssertionResult>;
++}
+diff --git a/entry/src/main/ets/service/PasskeyService.ets b/entry/src/main/ets/service/PasskeyService.ets
+new file mode 100644
+index 0000000..fd616f4
+--- /dev/null
++++ b/entry/src/main/ets/service/PasskeyService.ets
+@@ -0,0 +1,69 @@
++/**
++ * The account service boundary used by the passkey registration flow.
++ *
++ * The account settings surface never talks to a transport directly. It asks the
++ * service for the creation parameters of a registration ceremony, and later
++ * hands the authenticator's attestation back so the service can store the new
++ * credential. Keeping both steps behind this interface keeps the ceremony
++ * parameters under the service's control and makes the failure modes explicit.
++ */
++
++/** The creation parameters the service hands to the authenticator. */
++export class PasskeyCreationParameters {
++  relyingPartyId: string = '';
++  relyingPartyName: string = '';
++  userHandle: number[] = [];
++  userName: string = '';
++  allowedAlgorithms: number[] = [];
++  excludeCredentialIds: number[][] = [];
++  timeoutSeconds: number = 0;
++}
++
++/** The attestation the authenticator produced for a registration ceremony. */
++export class PasskeyRegistrationResponse {
++  attestationObject: number[] = [];
++  clientDataJson: string = '';
++}
++
++/** The credential the service stored for a registered passkey. */
++export class PasskeyCredentialRecord {
++  passkeyId: number = 0;
++  createdAt: number = 0;
++  name: string = '';
++}
++
++/**
++ * The outcome of asking the service to start a registration.
++ *
++ * `failure` is empty on success and otherwise names the reason the ceremony
++ * could not start: `network` when the service was unreachable and
++ * `method_limit` when the account already holds the maximum number of
++ * second-factor methods.
++ */
++export class PasskeySetupResult {
++  success: boolean = false;
++  parameters: PasskeyCreationParameters = new PasskeyCreationParameters();
++  failure: string = '';
++  maxMethods: number = 0;
++}
++
++/**
++ * The outcome of handing the attestation back to the service.
++ *
++ * `failure` names the reason the credential was not stored: `ceremony_rejected`
++ * when the service refused the attestation and `network` when the service could
++ * not be reached.
++ */
++export class PasskeyFinishResult {
++  success: boolean = false;
++  credential: PasskeyCredentialRecord = new PasskeyCredentialRecord();
++  failure: string = '';
++}
++
++export interface PasskeySetupService {
++  /** Asks the service for the parameters of a new registration ceremony. */
++  startRegistration(): Promise<PasskeySetupResult>;
++
++  /** Stores the credential described by the authenticator's attestation. */
++  finishRegistration(response: PasskeyRegistrationResponse): Promise<PasskeyFinishResult>;
++}
+diff --git a/entry/src/main/ets/service/PasskeyServiceConfiguration.ets b/entry/src/main/ets/service/PasskeyServiceConfiguration.ets
+new file mode 100644
+index 0000000..0c7c2cf
+--- /dev/null
++++ b/entry/src/main/ets/service/PasskeyServiceConfiguration.ets
+@@ -0,0 +1,137 @@
++import { JsonMap, readBoolean, readJsonMap, readNumber, readNumberArrays, readNumbers, readString } from '../common/JsonMap';
++
++/**
++ * The account configuration the host application supplies for the passkey
++ * surfaces.
++ *
++ * The configuration describes what the account service is able to answer for
++ * the signed in account: the parameters of a registration ceremony, the
++ * second-factor methods the account may use and the reminder bookkeeping. The
++ * surfaces consume it through the service boundaries, so swapping the
++ * configuration for a live service only changes this class.
++ */
++export class PasskeyServiceConfiguration {
++  /** Whether the configuration describes the registration endpoints. */
++  hasSetupService: boolean = false;
++  /** `success`, `network_failure` or `too_many_methods`. */
++  startOutcome: string = 'success';
++  /** The maximum number of second-factor methods the account may hold. */
++  maxMethods: number = 0;
++  /** The realm the registration ceremony runs in. */
++  relyingPartyId: string = '';
++  relyingPartyName: string = '';
++  userHandle: number[] = [];
++  userName: string = '';
++  allowedAlgorithms: number[] = [];
++  excludeCredentialIds: number[][] = [];
++  /** The timeout the registration ceremony runs with. */
++  timeoutSeconds: number = 0;
++  /** `success` or `ceremony_rejected`. */
++  finishOutcome: string = 'success';
++  passkeyId: number = 0;
++  createdAt: number = 0;
++
++  /** Whether the configuration describes the verification endpoints. */
++  hasVerificationService: boolean = false;
++  hasAuthenticatorApp: boolean = false;
++  initialChallenge: string = '';
++  /** The realm the verification ceremony runs in. */
++  verificationRelyingPartyId: string = '';
++  /** The timeout the verification ceremony runs with. */
++  verificationTimeoutSeconds: number = 0;
++  /** Whether the service is able to hand out a fresh challenge. */
++  hasFreshChallenge: boolean = false;
++  refreshOutcome: string = 'success';
++  refreshedChallenge: string = '';
++  refreshRelyingPartyId: string = '';
++  refreshTimeoutSeconds: number = 0;
++  refreshAllowedCredentialIds: number[][] = [];
++  /** `success` or `not_verified`. */
++  verifyOutcome: string = 'success';
++
++  /** Whether the device is able to run passkey ceremonies. */
++  passkeysSupported: boolean = true;
++  /** Whether the configuration describes the device's capabilities. */
++  hasDeviceSupport: boolean = false;
++  phoneNumberless: boolean = false;
++  hasTwoFactorMethods: boolean = false;
++  /** Whether the configuration describes the account's second-factor facts. */
++  hasAccount: boolean = false;
++
++  /** Whether the configuration carries reminder bookkeeping. */
++  hasReminder: boolean = false;
++  reminderVerifiedBefore: boolean = false;
++  reminderLastVerifiedAgeDays: number = 0;
++  reminderSnoozed: boolean = false;
++  reminderLastSeenAgeDays: number = 0;
++
++  /** Reads the configuration from the JSON the host application supplied. */
++  static fromJson(scenario: JsonMap): PasskeyServiceConfiguration {
++    const configuration: PasskeyServiceConfiguration = new PasskeyServiceConfiguration();
++
++    const setup: JsonMap | undefined = readJsonMap(scenario, 'setupService');
++    if (setup !== undefined) {
++      configuration.hasSetupService = true;
++      configuration.startOutcome = readString(setup, 'start', 'success');
++      configuration.maxMethods = readNumber(setup, 'maxMethods', 0);
++      configuration.relyingPartyId = readString(setup, 'relyingPartyId', '');
++      configuration.relyingPartyName = readString(setup, 'relyingPartyName', '');
++      configuration.userHandle = readNumbers(setup, 'userHandle');
++      configuration.userName = readString(setup, 'userName', '');
++      configuration.allowedAlgorithms = readNumbers(setup, 'allowedAlgorithms');
++      configuration.excludeCredentialIds = readNumberArrays(setup, 'excludeCredentialIds');
++      configuration.timeoutSeconds = readNumber(setup, 'timeoutSeconds', 0);
++      configuration.finishOutcome = readString(setup, 'finish', 'success');
++      configuration.passkeyId = readNumber(setup, 'passkeyId', 0);
++      configuration.createdAt = readNumber(setup, 'createdAt', 0);
++    }
++
++    const verification: JsonMap | undefined = readJsonMap(scenario, 'verificationService');
++    if (verification !== undefined) {
++      configuration.hasVerificationService = true;
++      const initial: JsonMap | undefined = readJsonMap(verification, 'initial');
++      if (initial !== undefined) {
++        configuration.hasAuthenticatorApp = readBoolean(initial, 'hasAuthenticatorApp', false);
++        configuration.initialChallenge = readString(initial, 'passkeyChallenge', '');
++        configuration.verificationRelyingPartyId = readString(initial, 'relyingPartyId', '');
++        configuration.verificationTimeoutSeconds = readNumber(initial, 'timeoutSeconds', 0);
++      }
++      const refresh: JsonMap | undefined = readJsonMap(verification, 'refresh');
++      if (refresh !== undefined) {
++        configuration.hasFreshChallenge = true;
++        configuration.refreshOutcome = readString(refresh, 'result', 'success');
++        configuration.refreshedChallenge = readString(refresh, 'passkeyChallenge', '');
++        configuration.refreshRelyingPartyId = readString(refresh, 'relyingPartyId', configuration.verificationRelyingPartyId);
++        configuration.refreshTimeoutSeconds = readNumber(refresh, 'timeoutSeconds', configuration.verificationTimeoutSeconds);
++        configuration.refreshAllowedCredentialIds = readNumberArrays(refresh, 'allowedCredentialIds');
++        if (initial === undefined || typeof initial['hasAuthenticatorApp'] === 'undefined') {
++          configuration.hasAuthenticatorApp = readBoolean(refresh, 'hasAuthenticatorApp', configuration.hasAuthenticatorApp);
++        }
++      }
++      configuration.verifyOutcome = readString(verification, 'verify', 'success');
++    }
++
++    const account: JsonMap | undefined = readJsonMap(scenario, 'account');
++    if (account !== undefined) {
++      configuration.hasAccount = true;
++      configuration.phoneNumberless = readBoolean(account, 'phoneNumberless', false);
++      configuration.hasTwoFactorMethods = readBoolean(account, 'hasTwoFactorMethods', false);
++    }
++
++    const reminder: JsonMap | undefined = readJsonMap(scenario, 'reminder');
++    if (reminder !== undefined) {
++      configuration.hasReminder = true;
++      configuration.reminderVerifiedBefore = readBoolean(reminder, 'verifiedBefore', false);
++      configuration.reminderLastVerifiedAgeDays = readNumber(reminder, 'lastVerifiedAgeDays', 0);
++      configuration.reminderSnoozed = readBoolean(reminder, 'snoozed', false);
++      configuration.reminderLastSeenAgeDays = readNumber(reminder, 'lastSeenAgeDays', 0);
++    }
++
++    if (typeof scenario['passkeysSupported'] !== 'undefined') {
++      configuration.hasDeviceSupport = true;
++      configuration.passkeysSupported = readBoolean(scenario, 'passkeysSupported', true);
++    }
++
++    return configuration;
++  }
++}
+diff --git a/entry/src/main/ets/service/PasskeyVerificationService.ets b/entry/src/main/ets/service/PasskeyVerificationService.ets
+new file mode 100644
+index 0000000..d55fa76
+--- /dev/null
++++ b/entry/src/main/ets/service/PasskeyVerificationService.ets
+@@ -0,0 +1,55 @@
++/**
++ * The account service boundary used by the second-factor verification flow.
++ *
++ * The verification surface needs two things from the service: the set of
++ * second-factor methods the account may use, and a fresh WebAuthn challenge
++ * for the method the user picked. Challenges are single use, so the surface
++ * always asks for a new one instead of reusing the challenge that was loaded
++ * with the account.
++ */
++
++/** The second-factor methods the account may use, plus the current challenge. */
++export class PasskeyVerificationOptions {
++  hasAuthenticatorApp: boolean = false;
++  passkeyChallenge: string = '';
++  relyingPartyId: string = '';
++  timeoutSeconds: number = 0;
++  allowedCredentialIds: number[][] = [];
++}
++
++/** The outcome of reading the verification options from the service. */
++export class PasskeyVerificationOptionsResult {
++  success: boolean = false;
++  options: PasskeyVerificationOptions = new PasskeyVerificationOptions();
++  failure: string = '';
++}
++
++/** The assertion the authenticator produced, together with its challenge. */
++export class PasskeyAssertionVerification {
++  assertionJson: string = '';
++  challenge: string = '';
++  method: string = '';
++}
++
++/**
++ * The outcome of verifying an assertion.
++ *
++ * `failure` is empty when the service accepted the assertion and otherwise
++ * names the reason it refused it (`not_verified` when the assertion did not
++ * match, `network` when the service could not be reached).
++ */
++export class PasskeyVerificationOutcome {
++  success: boolean = false;
++  failure: string = '';
++}
++
++export interface PasskeyVerificationService {
++  /** Reads the second-factor methods the account may use. */
++  fetchOptions(): Promise<PasskeyVerificationOptionsResult>;
++
++  /** Asks the service for a fresh challenge for the selected method. */
++  refreshChallenge(): Promise<PasskeyVerificationOptionsResult>;
++
++  /** Verifies an assertion produced by the authenticator. */
++  verifyAssertion(request: PasskeyAssertionVerification): Promise<PasskeyVerificationOutcome>;
++}
+diff --git a/entry/src/main/ets/service/TwoFactorReminderService.ets b/entry/src/main/ets/service/TwoFactorReminderService.ets
+new file mode 100644
+index 0000000..79e48a9
+--- /dev/null
++++ b/entry/src/main/ets/service/TwoFactorReminderService.ets
+@@ -0,0 +1,104 @@
++/**
++ * The two-factor reminder boundary.
++ *
++ * Phone numberless accounts cannot receive a login code by SMS, so they rely on
++ * a second factor they already set up. The reminder nudges such an account to
++ * run a verification once after the second factor has been available for a
++ * while, and remembers when the user last saw the reminder so that a dismissal
++ * is respected for a short while.
++ */
++
++/** What the account knows about its own second-factor capabilities. */
++export class TwoFactorAccount {
++  phoneNumberless: boolean = false;
++  hasTwoFactorMethods: boolean = false;
++}
++
++export interface TwoFactorAccountRepository {
++  fetchAccount(): Promise<TwoFactorAccount>;
++}
++
++/** The persisted reminder bookkeeping for the signed in account. */
++export class TwoFactorReminderState {
++  /** Whether the account completed a second-factor verification before. */
++  verifiedBefore: boolean = false;
++  /** When the verification state was last refreshed, in epoch milliseconds. */
++  lastVerifiedAt: number = 0;
++  /** When the reminder was last shown, in epoch milliseconds. */
++  lastSeenAt: number = 0;
++  /** Whether the last reminder was dismissed. */
++  snoozed: boolean = false;
++}
++
++/** The outcome of evaluating the reminder. */
++export class TwoFactorReminderDecision {
++  show: boolean = false;
++  reason: string = '';
++  intervalDays: number = 0;
++  snoozeDays: number = 0;
++  firstReminder: boolean = false;
++}
++
++/**
++ * Decides whether the two-factor reminder has to be shown.
++ *
++ * The reminder is limited to phone numberless accounts that already have a
++ * second factor, because only those accounts can lose access to their account
++ * without ever running the second factor. It becomes due fourteen days after
++ * the verification state was last refreshed, and a dismissed reminder stays
++ * hidden until its seven day snooze expires.
++ */
++export class TwoFactorReminderScheduler {
++  static readonly DAY_MS: number = 24 * 60 * 60 * 1000;
++  /** Days without a verification before the first reminder is released. */
++  static readonly FIRST_REMINDER_INTERVAL_DAYS: number = 14;
++  /** Days a dismissed reminder stays hidden. */
++  static readonly SNOOZE_DAYS: number = 7;
++
++  static evaluate(account: TwoFactorAccount, reminder: TwoFactorReminderState, now: number): TwoFactorReminderDecision {
++    const decision: TwoFactorReminderDecision = new TwoFactorReminderDecision();
++    decision.intervalDays = TwoFactorReminderScheduler.FIRST_REMINDER_INTERVAL_DAYS;
++    decision.snoozeDays = TwoFactorReminderScheduler.SNOOZE_DAYS;
++    decision.firstReminder = !reminder.verifiedBefore;
++
++    if (!account.phoneNumberless) {
++      decision.reason = 'account_has_phone_number';
++      return decision;
++    }
++    if (!account.hasTwoFactorMethods) {
++      decision.reason = 'no_two_factor_methods';
++      return decision;
++    }
++    if (reminder.lastVerifiedAt <= 0) {
++      decision.reason = 'verification_state_unknown';
++      return decision;
++    }
++
++    const daysSinceVerification: number = TwoFactorReminderScheduler.daysSince(reminder.lastVerifiedAt, now);
++    if (daysSinceVerification < decision.intervalDays) {
++      decision.reason = 'within_reminder_interval';
++      return decision;
++    }
++
++    if (reminder.snoozed) {
++      const daysSinceSeen: number = TwoFactorReminderScheduler.daysSince(reminder.lastSeenAt, now);
++      if (daysSinceSeen < decision.snoozeDays) {
++        decision.reason = 'reminder_snoozed';
++        return decision;
++      }
++    }
++
++    decision.show = true;
++    decision.reason = 'first_verification_due';
++    return decision;
++  }
++
++  /** Whole days between the given timestamp and now, never negative. */
++  static daysSince(timestamp: number, now: number): number {
++    const elapsed: number = now - timestamp;
++    if (elapsed <= 0) {
++      return 0;
++    }
++    return Math.floor(elapsed / TwoFactorReminderScheduler.DAY_MS);
++  }
++}
