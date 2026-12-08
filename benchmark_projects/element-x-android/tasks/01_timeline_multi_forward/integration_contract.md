@@ -77,6 +77,25 @@ The effect log is written by the existing leaves only: `send` (SDK room timeline
 `asyncIndicator` (`AsyncIndicatorState`, fields `text` and `quantity`). Use the string keys
 named in the requirement.
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render real interactive controls bound directly to `ForwardFeatureOwner` (`contentDescription` + `tag` on Android / `.id(...)` on ArkTS) so the evaluator drives every user UI action via real on-screen touch and text input events:
+
+| Control ID | Action | Platform visibility |
+|---|---|---|
+| `message_action_forward_{eventId}` | Tap Forward action on a forwardable message (`messageActionForward`) | `base` & `final` when `screen == "messages"` and `timeline.selection.mode != "active"` |
+| `timeline_message_{eventId}` | Tap message row to toggle selection (`toggleSelection`) | `final` (`v26.10.1`) when `screen == "messages"` and `timeline.selection.mode == "active"` |
+| `selection_exit_btn` | Exit selection mode (`exitSelectionMode`) | `final` (`v26.10.1`) when `screen == "messages"` and `timeline.selection.mode == "active"` |
+| `selection_confirm_btn` | Confirm selection to forward (`confirmSelectionAction`) | `final` (`v26.10.1`) when `screen == "messages"` and `timeline.selection.mode == "active"` |
+| `room_select_search_input` | Room picker search query field (`roomSelectSearch`) | `base` & `final` when `screen == "forward"` |
+| `room_select_search_clear_btn` | Clear room picker search query (`roomSelectSearch` with empty query) | `base` & `final` when `screen == "forward"` |
+| `room_select_row_{roomId}` | Toggle room selection (`roomSelectToggleRoom`) | `base` & `final` when `screen == "forward"` (displayed suggestions and results) |
+| `room_select_confirm_btn` | Confirm picked destination rooms (`roomSelectConfirm`) | `base` & `final` when `screen == "forward"` |
+| `room_select_cancel_btn` | Cancel / leave room picker (`roomSelectCancel`) | `base` & `final` when `screen == "forward"` |
+| `forward_error_clear_btn` | Dismiss forward error dialog (`clearForwardError`) | `base` & `final` when `screen == "forward"` and `forward.action.status == "failure"` |
+
+External environment / SDK callbacks (`timelineUpdated`, `featureFlagChanged`) remain at the Fixture boundary (`owner.dispatch`).
+
 ## Build
 
 Run only the build command given in the prompt. The evaluator builds and runs its own

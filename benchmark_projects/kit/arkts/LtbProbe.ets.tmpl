@@ -15,7 +15,139 @@ function pause(ms: number): Promise<void> {
   });
 }
 
+function bumpUiRevision(): void {
+  const cur = AppStorage.get<number>('appUiRevision') ?? 0;
+  AppStorage.setOrCreate('appUiRevision', cur + 1);
+}
+
 export class LtbProbe {
+  private static activeOwner: __OWNER_CLASS__ | undefined = undefined;
+  private static activeKey: string = '';
+  private static activeBefore: Record<string, Object> | undefined = undefined;
+  private static activeSteps: Record<string, Object>[] = [];
+  private static activeFrames: number = 0;
+  private static activeError: string | undefined = undefined;
+
+  private static async resolveOwner(context: common.UIAbilityContext): Promise<__OWNER_CLASS__> {
+    let owner: __OWNER_CLASS__ | undefined = undefined;
+    for (let i = 0; i < 40; i++) {
+      owner = AppStorage.get<__OWNER_CLASS__>('appScreenOwner');
+      if (owner !== undefined) {
+        break;
+      }
+      await pause(50);
+    }
+    if (owner === undefined) {
+      owner = new __OWNER_CLASS__(context);
+      AppStorage.setOrCreate('appScreenOwner', owner);
+    }
+    return owner;
+  }
+
+  private static emitChunked(key: string, payload: Record<string, Object>): void {
+    const encoded = encodeURIComponent(JSON.stringify(payload));
+    const size = 900;
+    const total = Math.max(1, Math.ceil(encoded.length / size));
+    for (let index = 0; index < total; index++) {
+      const chunk = encoded.substring(index * size, (index + 1) * size);
+      hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_RUNTIME_CHUNK:${key}:${index}:${total}:${chunk}`);
+    }
+  }
+
+  static async mountStep(context: common.UIAbilityContext, key: string, token: string): Promise<void> {
+    try {
+      const table = JSON.parse(CASES) as Record<string, Record<string, Object>>;
+      const selected = table[key];
+      const given = selected['given'] as Record<string, Object>;
+      const event = selected['event'] as Record<string, Object>;
+      const steps: Record<string, Object>[] = event['steps'] !== undefined ? event['steps'] as Record<string, Object>[] : [event];
+
+      const owner = await LtbProbe.resolveOwner(context);
+      LtbProbe.activeOwner = owner;
+      LtbProbe.activeKey = key;
+      LtbProbe.activeSteps = steps;
+      LtbProbe.activeFrames = 0;
+      LtbProbe.activeError = undefined;
+
+      owner.mount(given);
+      const snap = owner.snapshot();
+      AppStorage.setOrCreate('appLiveHeadline', `${key} · mounted given`);
+      AppStorage.setOrCreate('appLiveStep', 'mounted given');
+      AppStorage.setOrCreate('appLiveSummary', JSON.stringify(snap, null, 2));
+      bumpUiRevision();
+      await pause(60);
+      LtbProbe.activeFrames = 1;
+      const beforeObj: Record<string, Object> = { 'state': clone(snap) };
+      LtbProbe.activeBefore = beforeObj;
+      hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_ACK:${token}:OK`);
+    } catch (error) {
+      const failure = error as Error;
+      hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_ACK:${token}:ERR:${failure.message}`);
+    }
+  }
+
+  static async dispatchExternalStep(key: string, stepIdx: number, token: string): Promise<void> {
+    try {
+      const owner = LtbProbe.activeOwner;
+      if (owner === undefined || LtbProbe.activeKey !== key) {
+        throw new Error(`active owner mismatch for ${key}`);
+      }
+      const step = LtbProbe.activeSteps[stepIdx];
+      const stepName = String(step['name']);
+      // A throwing production owner is a scored failure (as in run()), not a harness error; stop dispatching after it.
+      if (LtbProbe.activeError === undefined) {
+        try {
+          await owner.dispatch(step);
+        } catch (dispatchError) {
+          const failure = dispatchError as Error;
+          LtbProbe.activeError = `${failure.name}: ${failure.message}\n${failure.stack ?? ''}`;
+        }
+      }
+      const snap = owner.snapshot();
+      AppStorage.setOrCreate('appLiveHeadline', `${key} · ${stepName}`);
+      AppStorage.setOrCreate('appLiveStep', `step ${stepIdx + 1}/${LtbProbe.activeSteps.length}: ${stepName}`);
+      AppStorage.setOrCreate('appLiveSummary', JSON.stringify(snap, null, 2));
+      bumpUiRevision();
+      await pause(60);
+      LtbProbe.activeFrames += 1;
+      hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_ACK:${token}:OK`);
+    } catch (error) {
+      const failure = error as Error;
+      hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_ACK:${token}:ERR:${failure.message}`);
+    }
+  }
+
+  static async finishStep(key: string, token: string): Promise<void> {
+    const episode: Record<string, Object> = {
+      'mounted': LtbProbe.activeOwner !== undefined,
+      'uiRendered': true,
+      'renderedFrames': LtbProbe.activeFrames + 1,
+    };
+    try {
+      const owner = LtbProbe.activeOwner;
+      if (owner === undefined || LtbProbe.activeKey !== key) {
+        throw new Error(`active owner missing in finishStep for ${key}`);
+      }
+      await pause(30);
+      const snap = owner.snapshot();
+      const afterObj: Record<string, Object> = { 'state': clone(snap) };
+      if (LtbProbe.activeBefore !== undefined) {
+        episode['before'] = LtbProbe.activeBefore;
+      }
+      episode['after'] = afterObj;
+      episode['effects'] = clone(owner.effects());
+      episode['invokedMethods'] = clone(owner.invokedMethods());
+    } catch (error) {
+      const failure = error as Error;
+      episode['error'] = `${failure.name}: ${failure.message}\n${failure.stack ?? ''}`;
+    }
+    if (LtbProbe.activeError !== undefined) {
+      episode['error'] = LtbProbe.activeError;
+    }
+    LtbProbe.emitChunked(key, episode);
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_ACK:${token}:OK`);
+  }
+
   static async run(context: common.UIAbilityContext, key: string): Promise<void> {
     const dispatched: Record<string, Object>[] = [];
     const episode: Record<string, Object> = {
@@ -29,26 +161,15 @@ export class LtbProbe {
       const selected = table[key];
       const given = selected['given'] as Record<string, Object>;
       const event = selected['event'] as Record<string, Object>;
-
-      let owner: __OWNER_CLASS__ | undefined = undefined;
-      for (let i = 0; i < 40; i++) {
-        owner = AppStorage.get<__OWNER_CLASS__>('appScreenOwner');
-        if (owner !== undefined) {
-          break;
-        }
-        await pause(50);
-      }
-      if (owner === undefined) {
-        owner = new __OWNER_CLASS__(context);
-        AppStorage.setOrCreate('appScreenOwner', owner);
-      }
+      const owner = await LtbProbe.resolveOwner(context);
 
       let renderedFrames = 0;
       const updateUi = async (stepLabel: string, settleMs: number): Promise<Object> => {
-        const snap = owner!.snapshot();
+        const snap = owner.snapshot();
         AppStorage.setOrCreate('appLiveHeadline', `${key} · ${stepLabel}`);
         AppStorage.setOrCreate('appLiveStep', stepLabel);
         AppStorage.setOrCreate('appLiveSummary', JSON.stringify(snap, null, 2));
+        bumpUiRevision();
         await pause(settleMs);
         renderedFrames += 1;
         episode['uiRendered'] = true;
@@ -83,12 +204,6 @@ export class LtbProbe {
       const failure = error as Error;
       episode['error'] = `${failure.name}: ${failure.message}\n${failure.stack ?? ''}`;
     }
-    const encoded = encodeURIComponent(JSON.stringify(episode));
-    const size = 900;
-    const total = Math.max(1, Math.ceil(encoded.length / size));
-    for (let index = 0; index < total; index++) {
-      const chunk = encoded.substring(index * size, (index + 1) * size);
-      hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_RUNTIME_CHUNK:${key}:${index}:${total}:${chunk}`);
-    }
+    LtbProbe.emitChunked(key, episode);
   }
 }

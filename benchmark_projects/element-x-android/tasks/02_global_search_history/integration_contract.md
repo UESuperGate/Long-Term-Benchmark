@@ -64,6 +64,25 @@ The session file directory is `MatrixClient.sessionPaths.fileDirectory`.
 The effect log is written by the existing leaves only: `startSearchBackfill` (field `strategy`),
 `closeSearchBackfill` (closing a backfill handle) and `navigateToRoom` (field `roomId`).
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render real interactive controls bound directly to `GlobalSearchOwner` (`contentDescription` + `tag` on Android / `.id(...)` on ArkTS) so the evaluator drives every user action via real on-screen touch/input events:
+
+| Control ID | Action | Platform visibility |
+|---|---|---|
+| `search_visibility_toggle` | Toggle search visibility (`toggleSearchVisibility`) | `base` & `final` |
+| `search_query_input` | Query text field (`typeQuery`) | `base` & `final` when `isSearchActive == true` |
+| `search_query_clear_btn` | Clear query button (`clearQuery`) | `base` & `final` when `isSearchActive == true` |
+| `search_submit_btn` | Keyboard/submit search action (`submitSearch`) | `final` (`v26.10.0`) when `isSearchActive == true` |
+| `search_target_{target}` | Search target selector `ROOMS` / `MESSAGES` (`selectTarget`) | `base` & `final` when `isSearchActive == true` |
+| `search_room_result_{roomId}` | Open room result (`openRoomResult`) | `base` & `final` when `results.type == "rooms"` |
+| `search_message_result_{roomId}_{eventId}` | Open message result (`openMessageResult`) | `final` (`v26.10.0`) when `results.type == "messages"` |
+| `search_history_select_{kind}_{roomId}_{term}` | Select recent search entry (`selectHistoryItem`, e.g. `query__<term>` or `room_<roomId>_`) | `final` (`v26.10.0`) when `history.items` is non-empty |
+| `search_history_remove_{kind}_{roomId}_{term}` | Remove recent search entry (`removeHistoryItem`) | `final` (`v26.10.0`) when `history.items` is non-empty |
+| `search_history_clear_btn` | Clear all recent searches (`clearHistory`) | `final` (`v26.10.0`) when `history.items` is non-empty |
+
+External environment callback `sdkBackfillFinished` remains at the Fixture boundary (`owner.dispatch`).
+
 ## Build
 
 Run only the build command given in the prompt. The evaluator builds and runs its own instrumentation

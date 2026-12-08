@@ -251,6 +251,7 @@ def main() -> int:
     finally:
         if installed and bundle:
             run([args.hdc, "-t", args.target, "shell", "aa", "force-stop", bundle], check=False)
+            run([args.hdc, "-t", args.target, "uninstall", bundle], check=False)
         fcntl.flock(target_lock.fileno(), fcntl.LOCK_UN)
         fcntl.flock(legacy.fileno(), fcntl.LOCK_UN)
         target_lock.close(); legacy.close()

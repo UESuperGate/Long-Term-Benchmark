@@ -79,3 +79,7 @@ Lossless compressed JSON with verified restoration is suitable for large payload
 Missing raw evidence makes a retained result incomplete, not reconstructable from
 its reported verdict. Binary build artifacts and raw semantic evidence have
 different retention requirements.
+
+## Post-Test Emulator App Cleanup
+
+Every semantic runner and top-level evaluation loop must uninstall the installed Android debug/test packages (`am force-stop` + `adb uninstall` for both `<appId>.test` and `<appId>`) and OpenHarmony HAP bundles (`aa force-stop` + `hdc uninstall`) in a `finally:` block after scoring—even when a run fails, times out, or raises partway through. `scripts/run_multi_project_eval.py` also invokes `scripts/cleanup_emulator_apps.py` inside `execute_role()`'s `finally:` block as defense-in-depth, and `python3 scripts/cleanup_emulator_apps.py` can sweep all discovered benchmark apps on both emulators on demand.

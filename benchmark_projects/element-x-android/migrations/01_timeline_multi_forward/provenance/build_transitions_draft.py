@@ -297,9 +297,28 @@ CASES += [
 ]
 
 
+UI_ACTIONS = {
+    "messageActionForward": {"type": "click", "targetId": "message_action_forward_{eventId}"},
+    "toggleSelection": {"type": "click", "targetId": "timeline_message_{eventId}"},
+    "exitSelectionMode": {"type": "click", "targetId": "selection_exit_btn"},
+    "confirmSelectionAction": {"type": "click", "targetId": "selection_confirm_btn"},
+    "roomSelectToggleRoom": {"type": "click", "targetId": "room_select_row_{roomId}"},
+    "roomSelectSearch": {
+        "type": "inputText",
+        "targetId": "room_select_search_input",
+        "field": "query",
+        "clearButtonId": "room_select_search_clear_btn",
+    },
+    "roomSelectConfirm": {"type": "click", "targetId": "room_select_confirm_btn"},
+    "roomSelectCancel": {"type": "click", "targetId": "room_select_cancel_btn"},
+    "clearForwardError": {"type": "click", "targetId": "forward_error_clear_btn"},
+}
+
+
 def main() -> int:
     draft = {"schemaVersion": 1, "taskId": TASK, "owner": "evaluator",
-             "description": "Element X timeline multi-select forwarding, v26.09.4 -> v26.10.1", "cases": CASES}
+             "description": "Element X timeline multi-select forwarding, v26.09.4 -> v26.10.1",
+             "uiInteractionMode": "real_ui", "uiActions": UI_ACTIONS, "cases": CASES}
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("transitions.draft.json")
     out.write_text(json.dumps(draft, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0

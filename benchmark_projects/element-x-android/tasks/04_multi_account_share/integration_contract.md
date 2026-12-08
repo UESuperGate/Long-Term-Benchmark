@@ -67,6 +67,21 @@ store. Do not change them. Production code must reach them through the `librarie
 
 The effect log is written by the existing SDK leaf only: `send` (fields `sessionId`, `roomId`, `body`, `result`).
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render interactive controls bound directly to `AppRootOwner` (using `contentDescription` + `tag` on Android and `.id(...)` on ArkTS) so the evaluator can drive every user action via real on-screen touch and text-input events:
+
+| Control ID | Action | Platform visibility |
+|---|---|---|
+| `room_select_account_toggle` | Expand or collapse account switch (`roomSelectToggleAccountList`) | `final` (`v26.10.1`) when `roomSelect != null && showAccountSwitch == true` |
+| `room_select_account_row_{sessionId}` | Select account (`roomSelectSelectAccount`) | `final` (`v26.10.1`) when `roomSelect != null && showAccountSwitch == true` |
+| `room_select_search_input` | Search query (`roomSelectSearch`) | `base` & `final` `EditText` / `TextInput` when `roomSelect != null` |
+| `room_select_search_clear_btn` | Clear search query (`roomSelectSearch` `""`) | `base` & `final` when `roomSelect != null` |
+| `room_select_room_row_{roomId}` | Toggle room selection (`roomSelectToggleRoom`) | `base` & `final` when `roomSelect != null` |
+| `room_select_confirm_btn` | Confirm share (`roomSelectConfirm`) | `base` & `final` when `roomSelect != null` |
+| `room_select_cancel_btn` | Cancel share (`roomSelectCancel`) | `base` & `final` when `roomSelect != null` |
+| `share_clear_error_btn` | Dismiss share failure (`shareClearError`) | `base` & `final` when `share != null && share.status == "failure"` |
+
 ## Build
 
 Run only the build command given in the prompt. The evaluator builds and runs its own instrumentation

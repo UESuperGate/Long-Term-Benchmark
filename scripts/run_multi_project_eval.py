@@ -21,6 +21,7 @@ from typing import Any
 
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+from cleanup_emulator_apps import cleanup_task_apps  # noqa: E402
 from ltb_checkpoints import score_checkpoints  # noqa: E402
 
 
@@ -591,46 +592,56 @@ def execute_role(
     build_environment = dict(config.get("environment", {}))
     if platform == "android":
         build_environment["LTB_ANDROID_BUILD_LOCK_HELD"] = "1"
-    slot = nullcontext() if command_owns_android_build_lock(platform, build_command) else build_slot(platform, project)
-    with slot:
-        build_exit = run_logged(
-            build_command,
-            project,
-            out / f"{platform}-{role}-build.log",
-            timeout,
-            build_environment,
-        )
+    build_exit = 1
     semantic_exit = None
     validation: dict[str, Any] = {"valid": False, "errors": ["build failed"]}
-    if build_exit == 0:
-        semantic_exit = run_logged(
-            semantic_command,
-            migration,
-            out / f"{platform}-{role}-semantic.log",
-            timeout,
-            config.get("environment"),
-        )
-        report_path = Path(values["output"])
-        if semantic_exit == 0 and report_path.is_file():
-            if role == "agent":
-                report = load(report_path)
-                report["codeGeneration"] = {
-                    "passed": bool(generated_files),
-                    "changedProductionFiles": generated_files or [],
-                }
-                report["compile"] = {"passed": True, "command": shlex.join(build_command)}
-                report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            validation = validate_report(
-                report_path,
-                task_id,
-                platform,
-                role,
-                load(migration / "canonical" / "transitions.json"),
+    device_cleanup: dict[str, Any] = {"platform": platform, "available": False}
+    slot = nullcontext() if command_owns_android_build_lock(platform, build_command) else build_slot(platform, project)
+    try:
+        with slot:
+            build_exit = run_logged(
+                build_command,
+                project,
+                out / f"{platform}-{role}-build.log",
+                timeout,
+                build_environment,
             )
-        else:
-            validation = {"valid": False, "errors": ["semantic command failed or report missing"]}
-    cleanup_builds(project, out / f"{platform}-{role}-artifacts.json")
-    return {"buildExit": build_exit, "semanticExit": semantic_exit, "validation": validation}
+        if build_exit == 0:
+            semantic_exit = run_logged(
+                semantic_command,
+                migration,
+                out / f"{platform}-{role}-semantic.log",
+                timeout,
+                config.get("environment"),
+            )
+            report_path = Path(values["output"])
+            if semantic_exit == 0 and report_path.is_file():
+                if role == "agent":
+                    report = load(report_path)
+                    report["codeGeneration"] = {
+                        "passed": bool(generated_files),
+                        "changedProductionFiles": generated_files or [],
+                    }
+                    report["compile"] = {"passed": True, "command": shlex.join(build_command)}
+                    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                validation = validate_report(
+                    report_path,
+                    task_id,
+                    platform,
+                    role,
+                    load(migration / "canonical" / "transitions.json"),
+                )
+            else:
+                validation = {"valid": False, "errors": ["semantic command failed or report missing"]}
+    finally:
+        device_cleanup = cleanup_task_apps(migration, platform, project, config.get("environment"))
+        cleanup_builds(project, out / f"{platform}-{role}-artifacts.json")
+    return {
+        "buildExit": build_exit,
+        "semanticExit": semantic_exit,
+        "validation": validation,
+        "deviceCleanup": device_cleanup,
+    }
 
 
 def main() -> int:
@@ -657,6 +668,11 @@ def main() -> int:
     run_root = ROOT / "eval_runs" / args.run_id / args.project
     candidate_root = ROOT.parent / f"{ROOT.name}-multi-project-eval" / args.run_id / args.project
     summary: dict[str, Any] = {"projectId": args.project, "model": args.model, "tasks": {}}
+    summary_path = run_root / "summary.json"
+    if summary_path.is_file():
+        previous = load(summary_path)
+        if previous.get("projectId") == args.project and isinstance(previous.get("tasks"), dict):
+            summary["tasks"] = previous["tasks"]
     overall_ok = True
 
     for task_id in tasks:
@@ -862,9 +878,11 @@ def main() -> int:
                     overall_ok = False
                 finally:
                     remove_candidate(candidate, candidate_root)
-        summary["tasks"][task_id] = task_result
+        summary["tasks"].setdefault(task_id, {}).update(task_result)
+        run_root.mkdir(parents=True, exist_ok=True)
+        summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     run_root.mkdir(parents=True, exist_ok=True)
-    (run_root / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps({"runRoot": str(run_root), "valid": overall_ok}, ensure_ascii=False))
     return 0 if overall_ok else 2
 

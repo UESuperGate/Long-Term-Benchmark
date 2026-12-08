@@ -173,13 +173,19 @@ export class AppRootOwner {
   private roomSelectJson(screen: ShareScreen): Record<string, Object> {
     const state = screen.roomSelectPresenter.state;
     const resultJson: Record<string, Object> = { 'type': state.resultState.type as string };
+    const roomsArr: Record<string, Object>[] = [];
     if (state.resultState.type === SearchBarResultType.Results) {
       resultJson['roomIds'] = state.resultState.results.map((room: SelectRoomInfo) => room.roomId);
+      for (const room of state.resultState.results) {
+        const row: Record<string, Object> = { 'roomId': room.roomId, 'name': room.name };
+        roomsArr.push(row);
+      }
     }
     const json: Record<string, Object> = {
       'selectedRoomIds': state.selectedRooms.map((room: SelectRoomInfo) => room.roomId),
       'query': state.searchQuery,
       'result': resultJson,
+      'rooms': roomsArr,
       'selectedAccount': state.selectedAccount,
       'otherAccounts': state.otherAccounts,
       'showAccountSwitch': state.showAccountSwitch,

@@ -121,8 +121,18 @@ class GlobalSearchOwner(private val context: Context) {
         is AsyncData.Success -> when (val data = results.data) {
             is GlobalSearchResults.RoomListResults -> JSONObject().put("status", "success").put("type", "rooms")
                 .put("roomIds", JSONArray(data.results.map { it.id.value }))
+                .put("roomItems", JSONArray(data.results.map { room ->
+                    JSONObject().put("roomId", room.id.value).put("name", room.name)
+                }))
             is GlobalSearchResults.MessageSearchResults -> JSONObject().put("status", "success").put("type", "messages")
                 .put("eventIds", JSONArray(data.results.map { it.eventId.value }))
+                .put("messageItems", JSONArray(data.results.map { msg ->
+                    JSONObject()
+                        .put("roomId", msg.roomId.value)
+                        .put("eventId", msg.eventId.value)
+                        .put("body", msg.body)
+                        .put("roomName", msg.roomInfo.name)
+                }))
         }
     }
 

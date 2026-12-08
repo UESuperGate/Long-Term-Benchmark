@@ -120,3 +120,32 @@ the main-thread clock (`MainScheduler`). Do not change them. Production code mus
   }
 }
 ```
+
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render real interactive controls bound directly to `PrepublishTagsOwner` (`contentDescription` on Android / `.id(...)` on ArkTS) so the evaluator drives every user action via real on-screen touch/input/key events:
+
+| Control ID | Action | Notes |
+|---|---|---|
+| `wp_open_prepublish` | Open Prepublish sheet (`openPrepublish`) | Always available |
+| `prepublish_tags_row` | Open Prepublish Tags (`prepublishOpenTags`) | Shown on Prepublish `HOME` |
+| `prepublish_publish_btn` | Publish post (`prepublishPublish`) | Shown on Prepublish `HOME` |
+| `prepublish_sheet_dismiss` | Drag/close dismiss (`prepublishDragDismiss`) | Shown on Prepublish `HOME` & `TAGS` |
+| `prepublish_tags_toolbar_back` | Toolbar back (`prepublishTagsToolbarBack`) | Shown on Prepublish `TAGS` |
+| `prepublish_tags_input` | Text input (`prepublishTagsTypeInput`) & empty DEL (`prepublishTagsBackspace`) | `EditText` / `TextArea` on Prepublish `TAGS` |
+| `prepublish_tags_add_btn` | Add typed tag (`prepublishTagsAddTag`) | Shown on Prepublish `TAGS` |
+| `prepublish_tag_chip_remove_{tag}` | Remove chip (`prepublishTagsRemoveTag`) | `final` (`27.6`) rendered tag chips |
+| `prepublish_tag_suggestion_{tag}` | Tap suggestion (`prepublishTagsAddTag`) | `final` (`27.6`) suggestion rows |
+| `picker_search_input` | Search query (`pickerSearch`) | `EditText` / `TextInput` in Term Picker |
+| `picker_search_clear_btn` | Clear search (`pickerSearch` `""`) | Term Picker header |
+| `picker_term_row_{termId}` | Toggle term (`pickerToggleTerm`) | Each visible term row |
+| `picker_retry_btn` | Retry fetch (`pickerRetry`) | Shown on picker error |
+| `picker_add_term_btn` | Open add-term dialog (`pickerOpenAddDialog`) | Term Picker header |
+| `picker_add_name_input` | New term name input | Add-term panel when open |
+| `picker_add_parent_{parentId}` | Choose parent category | Hierarchical Add-term panel |
+| `picker_add_confirm_btn` | Confirm new term (`pickerConfirmAddTerm`) | Add-term panel |
+| `picker_save_btn` | Save picker selection (`pickerSave`) | Term Picker header |
+| `category_delete_btn` | Delete active category (`deleteCategory`) | Category Detail panel |
+| `tag_delete_btn_{remoteTermId}` | Delete tag (`deleteTag`) | Tags Settings list |
+
+System Back on Prepublish must invoke `prepublishDeviceBack` without finishing the Activity/Ability.

@@ -16,6 +16,8 @@ import io.element.android.features.messages.impl.MessagesFlowCallback
 import io.element.android.features.messages.impl.timeline.SelectionState
 import io.element.android.features.messages.impl.timeline.Timeline
 import io.element.android.features.messages.impl.timeline.TimelineEvent
+import io.element.android.features.messages.impl.timeline.TimelineItem
+import io.element.android.features.messages.impl.timeline.canBeForwarded
 import io.element.android.features.messages.impl.timeline.selectedCount
 import io.element.android.features.messages.impl.MessagesEvent
 import io.element.android.features.messages.impl.TimelineItemAction
@@ -23,6 +25,7 @@ import io.element.android.libraries.designsystem.AsyncIndicator
 import io.element.android.libraries.designsystem.AsyncIndicatorState
 import io.element.android.libraries.designsystem.SnackbarDispatcher
 import io.element.android.libraries.designsystem.SnackbarMessage
+import io.element.android.libraries.matrix.api.EventContent
 import io.element.android.libraries.matrix.api.EventId
 import io.element.android.libraries.matrix.api.ForwardEventException
 import io.element.android.libraries.matrix.api.RoomId
@@ -99,6 +102,7 @@ class ForwardFeatureOwner(@Suppress("unused") private val context: Context) {
             .put("currentRoomId", flow.roomId.value)
             .put("timeline", JSONObject()
                 .put("itemCount", timelineState.timelineItems.size)
+                .put("items", timelineItemsJson(timelineState.timelineItems))
                 .put("selection", selectionJson(timelineState.selectionState))
                 .put("selectedCount", timelineState.selectedCount))
         val forward = flow.forwardFlow
@@ -106,10 +110,16 @@ class ForwardFeatureOwner(@Suppress("unused") private val context: Context) {
             result.put("forward", JSONObject.NULL)
         } else {
             val select = forward.roomSelectPresenter.state
+            val roomNames = JSONObject()
+            select.suggestions.forEach { roomNames.put(it.roomId.value, it.name) }
+            select.selectedRooms.forEach { roomNames.put(it.roomId.value, it.name) }
             val resultJson = when (val r = select.resultState) {
                 SearchBarResultState.Initial -> JSONObject().put("type", "Initial")
                 SearchBarResultState.NoResultsFound -> JSONObject().put("type", "NoResultsFound")
-                is SearchBarResultState.Results -> JSONObject().put("type", "Results").put("roomIds", JSONArray(r.results.map { it.roomId.value }))
+                is SearchBarResultState.Results -> {
+                    r.results.forEach { roomNames.put(it.roomId.value, it.name) }
+                    JSONObject().put("type", "Results").put("roomIds", JSONArray(r.results.map { it.roomId.value }))
+                }
             }
             result.put("forward", JSONObject()
                 .put("eventIds", JSONArray(forward.eventIds.map { it.value }))
@@ -118,11 +128,51 @@ class ForwardFeatureOwner(@Suppress("unused") private val context: Context) {
                     .put("canSelectMoreRooms", select.canSelectMoreRooms)
                     .put("selectedRoomIds", JSONArray(select.selectedRooms.map { it.roomId.value }))
                     .put("suggestionRoomIds", JSONArray(select.suggestions.map { it.roomId.value }))
+                    .put("roomNames", roomNames)
                     .put("query", select.searchQuery)
                     .put("result", resultJson))
                 .put("action", actionJson(forward.forwardPresenter.state.forwardAction)))
         }
         return result
+    }
+
+    private fun timelineItemsJson(items: List<TimelineItem>): JSONArray {
+        val array = JSONArray()
+        items.forEach { item ->
+            val row = JSONObject().put("identifier", item.identifier)
+            when (item) {
+                is TimelineItem.Event -> {
+                    row.put("kind", "event")
+                        .put("eventId", item.eventId?.value ?: JSONObject.NULL)
+                        .put("canBeForwarded", item.content.canBeForwarded())
+                        .put("label", eventLabel(item.content))
+                }
+                is TimelineItem.GroupedEvents -> {
+                    row.put("kind", "group")
+                        .put("eventId", JSONObject.NULL)
+                        .put("canBeForwarded", false)
+                        .put("label", "Group (${item.events.size} events)")
+                }
+                is TimelineItem.Virtual -> {
+                    row.put("kind", "virtual")
+                        .put("eventId", JSONObject.NULL)
+                        .put("canBeForwarded", false)
+                        .put("label", item.id)
+                }
+            }
+            array.put(row)
+        }
+        return array
+    }
+
+    private fun eventLabel(content: EventContent): String = when (content) {
+        is EventContent.Text -> content.body
+        is EventContent.Image -> "[image] ${content.filename}"
+        is EventContent.File -> "[file] ${content.filename}"
+        is EventContent.Location -> "[location] ${content.geoUri}"
+        is EventContent.Poll -> "[poll] ${content.question}"
+        EventContent.Redacted -> "[deleted]"
+        is EventContent.State -> content.text
     }
 
     private fun selectionJson(selection: SelectionState): JSONObject = when (selection) {

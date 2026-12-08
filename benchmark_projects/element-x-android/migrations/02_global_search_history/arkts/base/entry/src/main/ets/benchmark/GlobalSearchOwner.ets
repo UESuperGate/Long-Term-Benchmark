@@ -125,8 +125,21 @@ export class GlobalSearchOwner {
       json['type'] = results.data.type as string;
       if (results.data.type === GlobalSearchResultsType.Rooms) {
         json['roomIds'] = results.data.rooms.map((room: RoomInfo) => room.id);
+        json['roomItems'] = results.data.rooms.map((room: RoomInfo) => {
+          const item: Record<string, Object> = { 'roomId': room.id, 'name': room.name };
+          return item;
+        });
       } else {
         json['eventIds'] = results.data.messages.map((message: MessageSearchListItem) => message.eventId);
+        json['messageItems'] = results.data.messages.map((message: MessageSearchListItem) => {
+          const item: Record<string, Object> = {
+            'roomId': message.roomId,
+            'eventId': message.eventId,
+            'body': message.body,
+            'roomName': message.roomInfo.name
+          };
+          return item;
+        });
       }
     }
     return json;

@@ -553,17 +553,21 @@ export class PrepublishTagsOwner {
     catsJson['status'] = this.categoriesListVm !== null ? this.categoriesListVm.status : 'IDLE';
     catsJson['categoryIds'] = catIds;
     catsJson['categoryNames'] = catNames;
+    catsJson['detailActive'] = this.categoryDetailVm !== null;
     catsJson['deleteStatus'] = this.categoryDetailVm !== null ? this.categoryDetailVm.deleteStatus : 'IDLE';
     catsJson['deleteMessage'] = this.categoryDetailVm !== null ? this.categoryDetailVm.deleteMessage : null;
 
     const tagsSettingsJson: Record<string, Object | null> = {};
+    const settingsTagIds: number[] = [];
     const settingsTagNames: string[] = [];
     if (this.tagsSettingsCtrl !== null) {
       for (let i = 0; i < this.tagsSettingsCtrl.tags.length; i++) {
+        settingsTagIds.push(this.tagsSettingsCtrl.tags[i].remoteTermId);
         settingsTagNames.push(this.tagsSettingsCtrl.tags[i].name);
       }
     }
     tagsSettingsJson['isDeleting'] = this.tagsSettingsCtrl !== null ? this.tagsSettingsCtrl.isDeleting : false;
+    tagsSettingsJson['tagIds'] = settingsTagIds;
     tagsSettingsJson['tagNames'] = settingsTagNames;
     tagsSettingsJson['lastError'] = this.tagsSettingsCtrl !== null ? this.tagsSettingsCtrl.lastError : null;
 
@@ -580,10 +584,20 @@ export class PrepublishTagsOwner {
         row['isSelected'] = it.isSelected;
         itemsArr.push(row);
       }
+      const parentsArr: Record<string, Object | null>[] = [];
+      for (let i = 0; i < st.parentOptions.length; i++) {
+        const opt = st.parentOptions[i];
+        const prow: Record<string, Object | null> = {};
+        prow['id'] = opt.id;
+        prow['name'] = opt.name;
+        parentsArr.push(prow);
+      }
       pickerJson = {};
       pickerJson['isLoading'] = st.isLoading;
       pickerJson['isSearching'] = st.isSearching;
       pickerJson['isCreating'] = st.isCreating;
+      pickerJson['showAddDialog'] = st.showAddDialog;
+      pickerJson['parentOptions'] = parentsArr;
       pickerJson['error'] = st.error;
       pickerJson['searchQuery'] = st.searchQuery;
       pickerJson['hasChanges'] = st.hasChanges;

@@ -354,11 +354,13 @@ class PrepublishTagsOwner(@Suppress("unused") private val context: Context) {
             .put("status", (categoriesListVm?.status?.name ?: "IDLE"))
             .put("categoryIds", JSONArray(categoriesListVm?.categories?.map { it.remoteTermId } ?: emptyList<Long>()))
             .put("categoryNames", JSONArray(categoriesListVm?.categories?.map { it.name } ?: emptyList<String>()))
+            .put("detailActive", categoryDetailVm != null)
             .put("deleteStatus", (categoryDetailVm?.deleteStatus?.name ?: "IDLE"))
             .put("deleteMessage", categoryDetailVm?.deleteMessage ?: JSONObject.NULL)
 
         val tagsSettingsJson = JSONObject()
             .put("isDeleting", tagsSettingsCtrl?.isDeleting ?: false)
+            .put("tagIds", JSONArray(tagsSettingsCtrl?.tags?.map { it.remoteTermId } ?: emptyList<Long>()))
             .put("tagNames", JSONArray(tagsSettingsCtrl?.tags?.map { it.name } ?: emptyList<String>()))
             .put("lastError", tagsSettingsCtrl?.lastError ?: JSONObject.NULL)
 
@@ -373,10 +375,16 @@ class PrepublishTagsOwner(@Suppress("unused") private val context: Context) {
                         .put("isSelected", item.isSelected)
                 )
             }
+            val parentsArr = JSONArray()
+            st.parentOptions.forEach { opt ->
+                parentsArr.put(JSONObject().put("id", opt.id).put("name", opt.name))
+            }
             JSONObject()
                 .put("isLoading", st.isLoading)
                 .put("isSearching", st.isSearching)
                 .put("isCreating", st.isCreating)
+                .put("showAddDialog", st.showAddDialog)
+                .put("parentOptions", parentsArr)
                 .put("error", st.error ?: JSONObject.NULL)
                 .put("searchQuery", st.searchQuery)
                 .put("hasChanges", st.hasChanges)

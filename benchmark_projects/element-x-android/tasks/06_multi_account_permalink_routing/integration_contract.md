@@ -83,6 +83,18 @@ The fixture-backed leaves under `benchmark/sdk` stand in for the Matrix SDK (FFI
 
 `logout` (`{ "name": "logout", "sessionId": string }`), emitted by the SDK leaf when `FfiClient.logout()` executes.
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render interactive controls bound directly to `PermalinkRoutingOwner` (using `contentDescription` on Android and `.id(...)` on ArkTS) so the evaluator can drive every user action via real on-screen touch events:
+
+| Control ID | Action | Platform visibility |
+|---|---|---|
+| `root_add_account` | Open `NotLoggedInFlow` (`openAddAccount`) | `base` & `final` |
+| `account_select_toggle` | Toggle expandable account list (`accountSelectToggleExpanded`) | `final` (`v26.11.0`) when `accountSelect != null` |
+| `account_select_row_{sessionId}` | Select account row (`accountSelectSelectAccount`) | `base` (all accounts) & `final` (`otherAccounts` when expanded) |
+| `account_select_continue` | Confirm selection (`accountSelectConfirm`) | `final` (`v26.11.0`) when `accountSelect != null` |
+| `account_select_dismiss` | Dismiss / cancel `AccountSelect` (`accountSelectDismiss`) | `base` & `final` when `accountSelect != null` |
+
 ## Build
 
 Run only the build command given in the prompt. Do not add evaluator code or tests to the project.

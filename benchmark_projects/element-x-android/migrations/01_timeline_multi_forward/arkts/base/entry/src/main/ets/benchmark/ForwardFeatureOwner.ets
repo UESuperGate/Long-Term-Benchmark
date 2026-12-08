@@ -4,13 +4,13 @@
  * public observation surface described in the integration contract.
  */
 import { common } from '@kit.AbilityKit';
-import { ForwardEventException, RoomId } from '../matrix/MatrixApi';
+import { EventContent, EventContentKind, ForwardEventException, RoomId } from '../matrix/MatrixApi';
 import { AsyncIndicator, AsyncIndicatorState, SnackbarDispatcher, SnackbarMessage } from '../designsystem/Feedback';
 import { AsyncAction, AsyncActionStatus } from '../forward/ForwardMessagesPresenter';
 import { HandleAction, TimelineItemAction } from '../messages/MessagesPresenter';
 import { MessagesFlow, MessagesFlowCallback, NavTargetKind } from '../messages/MessagesFlow';
 import { RoomSelectPresenter, SearchBarResultType, SelectRoomInfo, ToggleSelectedRoom, UpdateQuery } from '../roomselect/RoomSelect';
-import { Timeline } from '../timeline/Timeline';
+import { canBeForwarded, Timeline, TimelineEventItem, TimelineGroupedEvents, TimelineItem } from '../timeline/Timeline';
 import { EffectLog, FixtureFeatureFlagService, FixtureMatrixClient, FixtureTimeline } from './sdk/FixtureSdk';
 
 class LoggingSnackbarDispatcher implements SnackbarDispatcher {
@@ -136,7 +136,10 @@ export class ForwardFeatureOwner {
   snapshot(): Record<string, Object | null> {
     const flow = this.requireFlow();
     const timelineState = flow.timelinePresenter.state;
-    const timeline: Record<string, Object> = { 'itemCount': timelineState.timelineItems.length };
+    const timeline: Record<string, Object> = {
+      'itemCount': timelineState.timelineItems.length,
+      'items': this.timelineItemsJson(timelineState.timelineItems)
+    };
     const result: Record<string, Object | null> = {
       'screen': flow.currentTarget.kind === NavTargetKind.ForwardEvent ? 'forward' : 'messages',
       'currentRoomId': flow.roomId,
@@ -146,14 +149,22 @@ export class ForwardFeatureOwner {
     const forward = flow.forwardFlow;
     if (forward !== null) {
       const select = forward.roomSelectPresenter.state;
+      const roomNames: Record<string, Object> = {};
+      for (const r of select.selectedRooms) {
+        roomNames[r.roomId] = r.name;
+      }
       const resultState: Record<string, Object> = { 'type': select.resultState.type as string };
       if (select.resultState.type === SearchBarResultType.Results) {
         resultState['roomIds'] = ids(select.resultState.results);
+        for (const r of select.resultState.results) {
+          roomNames[r.roomId] = r.name;
+        }
       }
       const roomSelect: Record<string, Object> = {
         'maxNumberOfRooms': select.maxNumberOfRooms,
         'canSelectMoreRooms': select.canSelectMoreRooms,
         'selectedRoomIds': ids(select.selectedRooms),
+        'roomNames': roomNames,
         'query': select.searchQuery,
         'result': resultState
       };
@@ -165,6 +176,60 @@ export class ForwardFeatureOwner {
       result['forward'] = forwardJson;
     }
     return result;
+  }
+
+  private timelineItemsJson(items: TimelineItem[]): Record<string, Object | null>[] {
+    const rows: Record<string, Object | null>[] = [];
+    for (const item of items) {
+      if (item instanceof TimelineEventItem) {
+        const row: Record<string, Object | null> = {
+          'identifier': item.eventId ?? `local-${item.content.kind}`,
+          'kind': 'event',
+          'eventId': item.eventId,
+          'canBeForwarded': canBeForwarded(item.content),
+          'label': this.eventLabel(item.content)
+        };
+        rows.push(row);
+      } else if (item instanceof TimelineGroupedEvents) {
+        const row: Record<string, Object | null> = {
+          'identifier': item.id,
+          'kind': 'group',
+          'eventId': null,
+          'canBeForwarded': false,
+          'label': `Group (${item.events.length} events)`
+        };
+        rows.push(row);
+      } else {
+        const row: Record<string, Object | null> = {
+          'identifier': item.id,
+          'kind': 'virtual',
+          'eventId': null,
+          'canBeForwarded': false,
+          'label': item.id
+        };
+        rows.push(row);
+      }
+    }
+    return rows;
+  }
+
+  private eventLabel(content: EventContent): string {
+    switch (content.kind) {
+      case EventContentKind.TEXT:
+        return content.value;
+      case EventContentKind.IMAGE:
+        return `[image] ${content.value}`;
+      case EventContentKind.FILE:
+        return `[file] ${content.value}`;
+      case EventContentKind.LOCATION:
+        return `[location] ${content.value}`;
+      case EventContentKind.POLL:
+        return `[poll] ${content.value}`;
+      case EventContentKind.REDACTED:
+        return '[deleted]';
+      case EventContentKind.STATE:
+        return content.value;
+    }
   }
 
   effects(): Record<string, Object>[] {

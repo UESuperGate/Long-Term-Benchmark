@@ -74,8 +74,16 @@ def score_case(case: dict[str, Any], episode: dict[str, Any]) -> dict[str, Any]:
         ("observed effects match the expected ordered effects", effects_match(effects, expected)),
         ("prohibited effects were not emitted", not (set(expected.get("absentEffects", [])) & effect_names(effects))),
     ]
+    ui_mode = episode.get("uiInteractionMode")
+    ui_rows = episode.get("uiInteractions") if isinstance(episode.get("uiInteractions"), list) else []
+    if ui_mode == "real_ui":
+        ui_ok = all(
+            isinstance(r, dict) and r.get("found") is True and r.get("performed") is True
+            for r in ui_rows
+        )
+        checks.append(("every user UI step executed via real on-screen control interaction", ui_ok))
     rows = [{"check": name, "passed": bool(ok)} for name, ok in checks]
-    return {
+    scored = {
         "status": "pass" if all(r["passed"] for r in rows) else "fail",
         "invariantChecks": rows,
         "observed": {"state": observed_state, "effects": effects},
@@ -85,6 +93,10 @@ def score_case(case: dict[str, Any], episode: dict[str, Any]) -> dict[str, Any]:
         ],
         "productionTrace": trace,
     }
+    if ui_mode == "real_ui":
+        scored["uiInteractionMode"] = "real_ui"
+        scored["uiInteractions"] = ui_rows
+    return scored
 
 
 def score_checkpoints(

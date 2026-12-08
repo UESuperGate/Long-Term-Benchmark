@@ -30,12 +30,20 @@ def main() -> int:
     p.add_argument("--role", required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL", "emulator-5554"))
+    p.add_argument("--visual-delay-ms", type=int, default=None)
     a = p.parse_args()
     migration = a.migration.resolve()
     project = a.project.resolve()
     contract = json.loads((migration / "canonical/transitions.json").read_text())
     bindings = json.loads((migration / "android/bindings.json").read_text())
     app_id, owner = bindings["applicationId"], bindings["ownerClass"]
+    ui_mode = bindings.get("uiInteractionMode")
+    ui_actions = bindings.get("uiActions", {})
+    visual_delay_ms = (
+        a.visual_delay_ms
+        if a.visual_delay_ms is not None
+        else (int(os.environ.get("LTB_VISUAL_DELAY_MS", "120")) if ui_mode == "real_ui" else 0)
+    )
     test_pkg = app_id + ".test"
     apks = list((project / "app/build/outputs/apk/debug").glob("*-debug.apk"))
     tests = list((project / "app/build/outputs/apk/androidTest/debug").glob("*-androidTest.apk"))
@@ -49,13 +57,17 @@ def main() -> int:
             api = sh([ADB, "-s", a.serial, "shell", "getprop", "ro.build.version.sdk"]).stdout.strip()
             if api != "37":
                 raise RuntimeError(f"Android API37 device unavailable: {api!r}")
-            for apk in (apks[0], tests[0]):
+            for apk, pkg_name in ((apks[0], app_id), (tests[0], test_pkg)):
+                installed.append(pkg_name)
                 q = sh([ADB, "-s", a.serial, "install", "--no-streaming", "-r", "-t", str(apk)])
                 if q.returncode or "Success" not in q.stdout:
                     raise RuntimeError(q.stderr or q.stdout)
-            installed = [test_pkg, app_id]
             for case in contract["cases"]:
                 payload = {"given": case["given"], "event": case["event"]}
+                if ui_mode == "real_ui":
+                    payload["uiInteractionMode"] = "real_ui"
+                    payload["uiActions"] = ui_actions
+                    payload["visualDelayMs"] = visual_delay_ms
                 enc = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
                 sh([ADB, "-s", a.serial, "shell", "pm", "clear", app_id])
                 q = sh([ADB, "-s", a.serial, "shell", "am", "instrument", "-w", "-r", "-e", "case_b64", enc,
@@ -80,8 +92,12 @@ def main() -> int:
             setup = str(error)
             rows = [scoring.not_scored(c, setup) for c in contract["cases"]]
         finally:
-            for pkg in installed:
-                sh([ADB, "-s", a.serial, "uninstall", pkg])
+            for pkg in reversed(installed):
+                try:
+                    sh([ADB, "-s", a.serial, "shell", "am", "force-stop", pkg])
+                    sh([ADB, "-s", a.serial, "uninstall", pkg])
+                except Exception:
+                    pass
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
     rep = scoring.report(contract, "android", a.role, "Android API37 owner instrumentation (kit-v2)",
                          "adb_instrumentation", project, rows, setup, bool(apks))

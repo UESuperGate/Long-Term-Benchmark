@@ -77,6 +77,30 @@ The fixture-backed leaves under `benchmark/sdk` stand in for the Matrix SDK (FFI
 
 `logout` (`{ "name": "logout", "sessionId": string }`), emitted by the SDK leaf when `FfiClient.logout()` executes.
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render interactive controls bound directly to `AppRootOwner` (`contentDescription` + `tag` on Android and `.id(...)` on ArkTS) so the evaluator can drive every user action via real on-screen touch events:
+
+| Control ID | Action | Platform visibility |
+|---|---|---|
+| `home_open_add_account` | Open `NotLoggedInFlow` (`openAddAccount`) | `base` & `final` when on Home (`LoggedInFlow`) |
+| `home_open_settings` | Open Settings (`openSettings`) | `base` & `final` when on Home (`LoggedInFlow`) |
+| `home_open_identity_confirmation` | Open identity confirmation (`openIdentityConfirmation`) | `base` & `final` when on Home (`LoggedInFlow`) |
+| `home_avatar_page_{page}` | Settle avatar pager on `page` (`homeSwipeAvatar`) | `base` & `final` when on Home (`currentUserAndNeighbors` pages `0..N-1`) |
+| `home_announcement_add_account` | Tap Add account CTA on announcement sheet (`homeClickAddAccountFromAnnouncement`) | `final` (`v26.10.1`) when `home.showMultiAccountAnnouncement == true` |
+| `home_announcement_dismiss` | Dismiss multi-account announcement sheet (`homeDismissMultiAccountAnnouncement`) | `final` (`v26.10.1`) when `home.showMultiAccountAnnouncement == true` |
+| `home_dismiss_swipe_avatar_banner` | Dismiss swipe avatar banner (`homeDismissSwipeAvatarBanner`) | `final` (`v26.10.1`) when `roomList.banner == "SwipeAvatar"` |
+| `room_list_dismiss_banner` | Dismiss security banner (`roomListDismissBanner`) | `base` & `final` when `roomList.banner` is `"SetUpRecovery"` or `"RecoveryKeyConfirmation"` |
+| `room_list_dismiss_full_screen_intent_banner` | Dismiss full-screen intent banner (`roomListDismissFullScreenIntentBanner`) | `base` & `final` when `roomList.banner == "FullScreenIntentPermission"` |
+| `room_list_dismiss_battery_optimization_banner` | Dismiss battery optimization banner (`roomListDismissBatteryOptimizationBanner`) | `base` & `final` when `roomList.banner == "BatteryOptimization"` |
+| `room_list_dismiss_new_notification_sound_banner` | Dismiss new notification sound banner (`roomListDismissNewNotificationSoundBanner`) | `base` & `final` when `roomList.banner == "NewNotificationSound"` |
+| `login_cancel_btn` | Cancel adding account on `ConfirmAccountProvider` (`loginCancel`) | `final` (`v26.10.1`) when on `NotLoggedInFlow` |
+| `settings_toggle_other_accounts` | Toggle other accounts section (`settingsToggleOtherAccountsExpanded`) | `base` & `final` on `Settings` when `isMultiAccountEnabled == true` |
+| `settings_account_row_{sessionId}` | Switch to another account in Settings (`settingsSwitchToSession`) | `base` & `final` on `Settings` when `isMultiAccountEnabled && isOtherAccountsSectionExpanded` |
+| `settings_sign_out_btn` | Tap Sign out in Settings (`settingsSignOutClick`) | `base` & `final` when on `Settings` |
+| `logout_cancel_btn` | Cancel sign-out on Logout screen (`logoutCancel`) | `base` & `final` when on `Logout` |
+| `logout_confirm_btn` | Confirm sign-out on Logout screen (`logoutConfirm`) | `base` & `final` when on `Logout` |
+
 ## Build
 
 Run only the build command given in the prompt. Do not add evaluator code or tests to the project.

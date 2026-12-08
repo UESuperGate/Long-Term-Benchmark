@@ -1,35 +1,224 @@
 import { common } from '@kit.AbilityKit';
 import { AppRootOwner } from '../benchmark/AppRootOwner';
 
-/** Screen entry: registers the screen owner and renders reactive live state updates. */
+class BaseRoomRow {
+  roomId: string = '';
+  name: string = '';
+  selected: boolean = false;
+}
+
+/** Screen entry for Element X base (v26.09.4): renders interactive share room-select UI bound to AppRootOwner. */
 @Entry
 @Component
 struct Index {
   @StorageProp('appManagedByHarness') managedByHarness: boolean = false;
   @StorageProp('appLiveStep') liveStep: string = 'Ready';
-  @StorageProp('appLiveSummary') summary: string = 'Loading';
+  @StorageProp('appLiveSummary') @Watch('onSnapshotChanged') summary: string = '{}';
+  @StorageProp('appUiRevision') @Watch('onSnapshotChanged') uiRevision: number = 0;
+
+  @State latestSessionLabel: string = 'none';
+  @State routeSummary: string = 'empty';
+  @State hasShareFailure: boolean = false;
+  @State hasRoomSelect: boolean = false;
+  @State noResultsFound: boolean = false;
+  @State rooms: BaseRoomRow[] = [];
+  @State searchQueryText: string = '';
+
+  private owner: AppRootOwner | null = null;
+  private suppressTextSync: boolean = false;
 
   aboutToAppear(): void {
     const owner = new AppRootOwner(getContext(this) as common.UIAbilityContext);
+    this.owner = owner;
     AppStorage.setOrCreate('appScreenOwner', owner);
     if (!this.managedByHarness) {
       const given: Record<string, Object> = {};
       owner.mount(given);
       const initialEvent: Record<string, Object> = { 'name': 'appStarted' };
       owner.dispatch(initialEvent).then(() => {
-        AppStorage.setOrCreate('appLiveStep', 'preview');
-        AppStorage.setOrCreate('appLiveSummary', JSON.stringify(owner.snapshot(), null, 2));
+        this.syncFromOwner('preview');
       });
+    } else {
+      this.parseSummary(this.summary);
     }
   }
 
+  onSnapshotChanged(): void {
+    this.parseSummary(this.summary);
+  }
+
+  private syncFromOwner(step: string): void {
+    if (this.owner === null) {
+      return;
+    }
+    const text = JSON.stringify(this.owner.snapshot());
+    AppStorage.setOrCreate('appLiveStep', step);
+    AppStorage.setOrCreate('appLiveSummary', text);
+    AppStorage.setOrCreate('appUiRevision', (AppStorage.get<number>('appUiRevision') ?? 0) + 1);
+    this.parseSummary(text);
+  }
+
+  private parseSummary(raw: string): void {
+    if (!raw || raw[0] !== '{') {
+      return;
+    }
+    try {
+      const snap = JSON.parse(raw) as Record<string, Object | null>;
+      const latest = snap['latestSessionId'];
+      this.latestSessionLabel = typeof latest === 'string' && latest.length > 0 ? latest : 'none';
+
+      const backstack = Array.isArray(snap['backstack']) ? (snap['backstack'] as Record<string, Object | null>[]) : [];
+      const parts: string[] = [];
+      for (let i = 0; i < backstack.length; i++) {
+        const b = backstack[i];
+        let seg = String(b['target'] ?? '');
+        if (typeof b['sessionId'] === 'string') {
+          seg += `(${b['sessionId']})`;
+        }
+        if (typeof b['roomId'] === 'string') {
+          seg += `[${b['roomId']}]`;
+        }
+        parts.push(seg);
+      }
+      this.routeSummary = parts.length > 0 ? parts.join(' -> ') : 'empty';
+
+      const share = snap['share'] as Record<string, Object | null> | null;
+      this.hasShareFailure = share !== null && share !== undefined && share['status'] === 'failure';
+
+      const rs = snap['roomSelect'] as Record<string, Object | null> | null;
+      if (rs !== null && rs !== undefined) {
+        this.hasRoomSelect = true;
+        const nextQuery = typeof rs['query'] === 'string' ? (rs['query'] as string) : '';
+        if (nextQuery.length === 0 && this.searchQueryText.length > 0) {
+          this.suppressTextSync = true;
+          this.searchQueryText = '';
+          this.suppressTextSync = false;
+        }
+        const selectedArr = Array.isArray(rs['selectedRoomIds']) ? (rs['selectedRoomIds'] as string[]) : [];
+        const selectedSet = new Set<string>(selectedArr);
+        const resObj = rs['result'] as Record<string, Object | null> | null;
+        this.noResultsFound = resObj !== null && resObj !== undefined && resObj['type'] === 'NoResultsFound';
+
+        const rawRooms = Array.isArray(rs['rooms']) ? (rs['rooms'] as Record<string, Object | null>[]) : [];
+        const rows: BaseRoomRow[] = [];
+        for (let i = 0; i < rawRooms.length; i++) {
+          const r = new BaseRoomRow();
+          r.roomId = String(rawRooms[i]['roomId'] ?? '');
+          r.name = String(rawRooms[i]['name'] ?? r.roomId);
+          r.selected = selectedSet.has(r.roomId);
+          rows.push(r);
+        }
+        this.rooms = rows;
+      } else {
+        this.hasRoomSelect = false;
+        this.noResultsFound = false;
+        this.rooms = [];
+        if (this.searchQueryText.length > 0) {
+          this.suppressTextSync = true;
+          this.searchQueryText = '';
+          this.suppressTextSync = false;
+        }
+      }
+    } catch (_e) {
+    }
+  }
+
+  private dispatchUi(event: Record<string, Object>, label: string): void {
+    if (this.owner === null) {
+      return;
+    }
+    this.owner.dispatch(event).then(() => {
+      this.syncFromOwner(label);
+    });
+  }
+
   build() {
-    Column({ space: 10 }) {
-      Text('Element X share').fontSize(22).fontWeight(FontWeight.Bold)
-      Text(this.liveStep).fontSize(14).fontColor('#3366CC')
+    Column({ space: 8 }) {
+      Text('Element X share (v26.09.4 base)').fontSize(17).fontWeight(FontWeight.Bold)
+      Text(this.liveStep).fontSize(11).fontColor('#3366CC')
+      Text(`Active: ${this.latestSessionLabel}`).fontSize(13).width('100%')
+      Text(`Route: ${this.routeSummary}`)
+        .fontSize(12)
+        .width('100%')
+        .padding(8)
+        .backgroundColor('#EEF2F7')
+
       Scroll() {
-        Text(this.summary).fontSize(11)
-      }.layoutWeight(1).width('100%')
-    }.width('100%').height('100%').padding(20)
+        Column({ space: 10 }) {
+          if (this.hasShareFailure) {
+            Column({ space: 6 }) {
+              Text('Share failed').fontSize(13).fontColor('#B00020').width('100%')
+              Button('Dismiss Error')
+                .id('share_clear_error_btn')
+                .width('100%')
+                .onClick(() => {
+                  const ev: Record<string, Object> = { 'name': 'shareClearError' };
+                  this.dispatchUi(ev, 'ui: shareClearError');
+                })
+            }.width('100%').padding(10).backgroundColor('#FDECEC')
+          }
+
+          if (this.hasRoomSelect) {
+            Column({ space: 8 }) {
+              Text('Share to rooms').fontSize(14).fontWeight(FontWeight.Medium).width('100%')
+
+              Row({ space: 8 }) {
+                Button('Cancel')
+                  .id('room_select_cancel_btn')
+                  .layoutWeight(1)
+                  .onClick(() => {
+                    const ev: Record<string, Object> = { 'name': 'roomSelectCancel' };
+                    this.dispatchUi(ev, 'ui: roomSelectCancel');
+                  })
+                Button('Confirm')
+                  .id('room_select_confirm_btn')
+                  .layoutWeight(1)
+                  .onClick(() => {
+                    const ev: Record<string, Object> = { 'name': 'roomSelectConfirm' };
+                    this.dispatchUi(ev, 'ui: roomSelectConfirm');
+                  })
+              }.width('100%')
+
+              Row({ space: 6 }) {
+                TextInput({ placeholder: 'Search rooms...', text: this.searchQueryText })
+                  .id('room_select_search_input')
+                  .layoutWeight(1)
+                  .onChange((val: string) => {
+                    this.searchQueryText = val;
+                    if (this.suppressTextSync) {
+                      return;
+                    }
+                    const ev: Record<string, Object> = { 'name': 'roomSelectSearch', 'query': val };
+                    this.dispatchUi(ev, 'ui: roomSelectSearch');
+                  })
+                Button('Clear')
+                  .id('room_select_search_clear_btn')
+                  .onClick(() => {
+                    this.suppressTextSync = true;
+                    this.searchQueryText = '';
+                    this.suppressTextSync = false;
+                    const ev: Record<string, Object> = { 'name': 'roomSelectSearch', 'query': '' };
+                    this.dispatchUi(ev, 'ui: roomSelectSearch clear');
+                  })
+              }.width('100%')
+
+              if (this.noResultsFound) {
+                Text('No results found').fontSize(13).width('100%').padding(8)
+              } else {
+                ForEach(this.rooms, (room: BaseRoomRow) => {
+                  Button(`${room.selected ? '[x]' : '[ ]'} ${room.name} (${room.roomId})`)
+                    .id(`room_select_room_row_${room.roomId}`)
+                    .width('100%')
+                    .onClick(() => {
+                      const ev: Record<string, Object> = { 'name': 'roomSelectToggleRoom', 'roomId': room.roomId };
+                      this.dispatchUi(ev, `ui: toggle ${room.roomId}`);
+                    })
+                }, (room: BaseRoomRow) => `${room.roomId}:${room.selected}`)
+              }
+            }.width('100%').padding(10).backgroundColor('#FFF8EC')
+          }
+        }.width('100%')
+      }.align(Alignment.TopStart).layoutWeight(1).width('100%')
+    }.width('100%').height('100%').padding(12)
   }
 }

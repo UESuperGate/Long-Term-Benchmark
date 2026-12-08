@@ -1,11 +1,16 @@
 // Evaluator-owned runtime EntryAbility (kit-v2). Replaces the candidate's EntryAbility in the
-// runtime build copy only; it loads the candidate's own pages/Index and drives its mounted owner.
+// runtime build copy only; loads the candidate's own pages/Index and drives either single-shot
+// or interactive step-by-step episodes.
 import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { LtbProbe } from '../ltbprobe/LtbProbe';
 
 export default class EntryAbility extends UIAbility {
-  private ltbCase: string = '';
+  private pendingAction: string = '';
+  private pendingCase: string = '';
+  private pendingStepIdx: number = -1;
+  private pendingToken: string = '';
+  private windowCreated: boolean = false;
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     this.capture(want);
@@ -13,28 +18,56 @@ export default class EntryAbility extends UIAbility {
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     this.capture(want);
-    this.runProbe();
+    if (this.windowCreated) {
+      this.runPending();
+    }
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     windowStage.loadContent('pages/Index');
-    this.runProbe();
+    this.windowCreated = true;
+    this.runPending();
   }
 
   private capture(want: Want): void {
     const parameters = want.parameters;
-    if (parameters !== undefined && parameters['ltbCase'] !== undefined) {
-      this.ltbCase = String(parameters['ltbCase']);
+    if (parameters === undefined) {
+      return;
+    }
+    if (parameters['ltbCase'] !== undefined) {
+      this.pendingCase = String(parameters['ltbCase']);
       AppStorage.setOrCreate('appManagedByHarness', true);
+    }
+    if (parameters['ltbAction'] !== undefined) {
+      this.pendingAction = String(parameters['ltbAction']);
+    } else if (parameters['ltbCase'] !== undefined) {
+      this.pendingAction = 'single';
+    }
+    if (parameters['ltbStepIdx'] !== undefined) {
+      this.pendingStepIdx = parseInt(String(parameters['ltbStepIdx']), 10);
+    }
+    if (parameters['ltbToken'] !== undefined) {
+      this.pendingToken = String(parameters['ltbToken']);
     }
   }
 
-  private runProbe(): void {
-    if (this.ltbCase.length === 0) {
+  private runPending(): void {
+    if (this.pendingAction.length === 0 || this.pendingCase.length === 0) {
       return;
     }
-    const key = this.ltbCase;
-    this.ltbCase = '';
-    LtbProbe.run(this.context, key);
+    const action = this.pendingAction;
+    const key = this.pendingCase;
+    const stepIdx = this.pendingStepIdx;
+    const token = this.pendingToken;
+    this.pendingAction = '';
+    if (action === 'mount') {
+      LtbProbe.mountStep(this.context, key, token);
+    } else if (action === 'dispatch') {
+      LtbProbe.dispatchExternalStep(key, stepIdx, token);
+    } else if (action === 'finish') {
+      LtbProbe.finishStep(key, token);
+    } else {
+      LtbProbe.run(this.context, key);
+    }
   }
 }

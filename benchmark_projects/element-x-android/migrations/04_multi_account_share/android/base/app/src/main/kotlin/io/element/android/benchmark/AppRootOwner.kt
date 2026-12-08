@@ -104,15 +104,22 @@ class AppRootOwner(@Suppress("unused") private val context: Context) {
 
     private fun roomSelectJson(screen: ShareScreen): JSONObject {
         val state = screen.roomSelectPresenter.state
+        val roomsArr = JSONArray()
         val result = when (val r = state.resultState) {
             SearchBarResultState.Initial -> JSONObject().put("type", "Initial")
             SearchBarResultState.NoResultsFound -> JSONObject().put("type", "NoResultsFound")
-            is SearchBarResultState.Results -> JSONObject().put("type", "Results").put("roomIds", JSONArray(r.results.map { it.roomId.value }))
+            is SearchBarResultState.Results -> {
+                r.results.forEach { room ->
+                    roomsArr.put(JSONObject().put("roomId", room.roomId.value).put("name", room.name))
+                }
+                JSONObject().put("type", "Results").put("roomIds", JSONArray(r.results.map { it.roomId.value }))
+            }
         }
         return JSONObject()
             .put("selectedRoomIds", JSONArray(state.selectedRooms.map { it.roomId.value }))
             .put("query", state.searchQuery)
             .put("result", result)
+            .put("rooms", roomsArr)
     }
 
     fun effects(): JSONArray = JSONArray(log.rows.toString())

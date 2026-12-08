@@ -175,59 +175,63 @@ def main() -> int:
         return 2
 
     rows: list[dict[str, Any]] = []
-    for case in contract["cases"]:
-        try:
-            payload = collect_payload(hdc, target, bundle, case["key"])
-            if payload.get("key") != case["key"]:
-                raise RuntimeError("runtime payload key does not match requested case")
-            observed = json.loads(payload["observedJson"])
-            checks = json.loads(payload["invariantChecksJson"])
-            runtime_evidence = json.loads(payload["runtimeEvidenceJson"])
-            if not runtime_evidence.get("pageOwnerId") or not runtime_evidence.get("controllerOwnerId"):
-                raise RuntimeError("page/controller ownership evidence is missing")
-            if contract["taskId"] == "02_unified_support":
-                expected_store_source = "LegacySupportPageOwner.controller.store" if args.role == "base" else "UnifiedSupportPageOwner.controller.store"
-            else:
-                expected_store_source = "LegacyPagesPageOwner.controller.store" if args.role == "base" else "PagesPageOwner.controller.store"
-            if runtime_evidence.get("storeSource") != expected_store_source:
-                raise RuntimeError("observation did not come from the mounted page owner")
-            if runtime_evidence.get("evaluatorStoreWrites") != 0 or runtime_evidence.get("detachedControllers") != 0:
-                raise RuntimeError("evaluator bypassed page ownership")
-            if not isinstance(runtime_evidence.get("leafCalls"), list):
-                raise RuntimeError("external leaf call log is missing")
-            if case["key"] == "draft_lifecycle":
-                if runtime_evidence.get("pageRecreated") is not True:
-                    raise RuntimeError("draft lifecycle did not recreate the production page")
-                if runtime_evidence.get("previousPageOwnerId") == runtime_evidence.get("pageOwnerId"):
-                    raise RuntimeError("draft lifecycle reused the old page owner")
-                same_controller = runtime_evidence.get("previousControllerOwnerId") == runtime_evidence.get("controllerOwnerId")
-                if args.role == "base" and same_controller:
-                    raise RuntimeError("base draft lifecycle unexpectedly retained the target controller")
-                if args.role == "final" and not same_controller:
-                    raise RuntimeError("draft lifecycle did not retain the production controller")
-            checks_by_name = {check["invariant"]: check for check in checks}
-            invariants_passed = all(
-                name in checks_by_name and checks_by_name[name].get("passed") is True
-                for name in case["invariants"]
-            )
-            status = "pass" if observed == case["expected"] and invariants_passed else "fail"
-            rows.append({
-                "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
-                "status": status, "productionSources": sources,
-                "productionBodies": payload["productionBodies"],
-                "checkpoints": [
-                    {"label": "before", "state": json.loads(payload["beforeJson"])},
-                    {"label": "after", "state": json.loads(payload["afterJson"])},
-                ],
-                "observed": observed, "effects": json.loads(payload["effectsJson"]),
-                "invariantChecks": checks, "runtimeEvidence": runtime_evidence,
-            })
-        except Exception as error:
-            rows.append({
-                "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
-                "status": "not_scored", "productionSources": sources, "observed": None,
-                "invariantChecks": [], "diagnostic": str(error),
-            })
+    try:
+        for case in contract["cases"]:
+            try:
+                payload = collect_payload(hdc, target, bundle, case["key"])
+                if payload.get("key") != case["key"]:
+                    raise RuntimeError("runtime payload key does not match requested case")
+                observed = json.loads(payload["observedJson"])
+                checks = json.loads(payload["invariantChecksJson"])
+                runtime_evidence = json.loads(payload["runtimeEvidenceJson"])
+                if not runtime_evidence.get("pageOwnerId") or not runtime_evidence.get("controllerOwnerId"):
+                    raise RuntimeError("page/controller ownership evidence is missing")
+                if contract["taskId"] == "02_unified_support":
+                    expected_store_source = "LegacySupportPageOwner.controller.store" if args.role == "base" else "UnifiedSupportPageOwner.controller.store"
+                else:
+                    expected_store_source = "LegacyPagesPageOwner.controller.store" if args.role == "base" else "PagesPageOwner.controller.store"
+                if runtime_evidence.get("storeSource") != expected_store_source:
+                    raise RuntimeError("observation did not come from the mounted page owner")
+                if runtime_evidence.get("evaluatorStoreWrites") != 0 or runtime_evidence.get("detachedControllers") != 0:
+                    raise RuntimeError("evaluator bypassed page ownership")
+                if not isinstance(runtime_evidence.get("leafCalls"), list):
+                    raise RuntimeError("external leaf call log is missing")
+                if case["key"] == "draft_lifecycle":
+                    if runtime_evidence.get("pageRecreated") is not True:
+                        raise RuntimeError("draft lifecycle did not recreate the production page")
+                    if runtime_evidence.get("previousPageOwnerId") == runtime_evidence.get("pageOwnerId"):
+                        raise RuntimeError("draft lifecycle reused the old page owner")
+                    same_controller = runtime_evidence.get("previousControllerOwnerId") == runtime_evidence.get("controllerOwnerId")
+                    if args.role == "base" and same_controller:
+                        raise RuntimeError("base draft lifecycle unexpectedly retained the target controller")
+                    if args.role == "final" and not same_controller:
+                        raise RuntimeError("draft lifecycle did not retain the production controller")
+                checks_by_name = {check["invariant"]: check for check in checks}
+                invariants_passed = all(
+                    name in checks_by_name and checks_by_name[name].get("passed") is True
+                    for name in case["invariants"]
+                )
+                status = "pass" if observed == case["expected"] and invariants_passed else "fail"
+                rows.append({
+                    "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
+                    "status": status, "productionSources": sources,
+                    "productionBodies": payload["productionBodies"],
+                    "checkpoints": [
+                        {"label": "before", "state": json.loads(payload["beforeJson"])},
+                        {"label": "after", "state": json.loads(payload["afterJson"])},
+                    ],
+                    "observed": observed, "effects": json.loads(payload["effectsJson"]),
+                    "invariantChecks": checks, "runtimeEvidence": runtime_evidence,
+                })
+            except Exception as error:
+                rows.append({
+                    "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
+                    "status": "not_scored", "productionSources": sources, "observed": None,
+                    "invariantChecks": [], "diagnostic": str(error),
+                })
+    finally:
+        run([hdc, "-t", target, "shell", "aa", "force-stop", bundle], check=False)
+        run([hdc, "-t", target, "uninstall", bundle], check=False)
 
     report = {
         "schemaVersion": 1, "taskId": contract["taskId"], "platform": "arkts", "role": args.role,

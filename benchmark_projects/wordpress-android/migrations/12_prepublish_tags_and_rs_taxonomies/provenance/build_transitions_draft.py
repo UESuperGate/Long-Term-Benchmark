@@ -1270,6 +1270,45 @@ def main() -> int:
     (task_dir / "transitions.json").write_text(contract_text, encoding="utf-8")
     (mig_dir / "canonical/transitions.json").write_text(contract_text, encoding="utf-8")
 
+    ui_actions = {
+        "openPrepublish": {"type": "click", "targetId": "wp_open_prepublish"},
+        "prepublishOpenTags": {"type": "click", "targetId": "prepublish_tags_row"},
+        "prepublishPublish": {"type": "click", "targetId": "prepublish_publish_btn"},
+        "prepublishDragDismiss": {"type": "click", "targetId": "prepublish_sheet_dismiss"},
+        "prepublishTagsToolbarBack": {"type": "click", "targetId": "prepublish_tags_toolbar_back"},
+        "prepublishDeviceBack": {"type": "key", "keyCode": "BACK"},
+        "prepublishTagsTypeInput": {"type": "inputText", "targetId": "prepublish_tags_input", "field": "text"},
+        "prepublishTagsAddTag": {
+            "type": "clickOrInputThenClick",
+            "targetId": "prepublish_tag_suggestion_{tag}",
+            "inputTargetId": "prepublish_tags_input",
+            "field": "tag",
+            "submitTargetId": "prepublish_tags_add_btn",
+        },
+        "prepublishTagsRemoveTag": {"type": "click", "targetId": "prepublish_tag_chip_remove_{tag}"},
+        "prepublishTagsBackspace": {"type": "key", "keyCode": "DEL", "focusTargetId": "prepublish_tags_input"},
+        "pickerToggleTerm": {"type": "click", "targetId": "picker_term_row_{termId}"},
+        "pickerSearch": {
+            "type": "inputText",
+            "targetId": "picker_search_input",
+            "field": "query",
+            "clearButtonId": "picker_search_clear_btn",
+        },
+        "pickerRetry": {"type": "click", "targetId": "picker_retry_btn"},
+        "pickerOpenAddDialog": {"type": "click", "targetId": "picker_add_term_btn"},
+        "pickerConfirmAddTerm": {
+            "type": "sequence",
+            "actions": [
+                {"type": "inputText", "targetId": "picker_add_name_input", "field": "termName"},
+                {"type": "optionalClick", "targetId": "picker_add_parent_{parentId}", "whenField": "parentId"},
+                {"type": "click", "targetId": "picker_add_confirm_btn"},
+            ],
+        },
+        "pickerSave": {"type": "click", "targetId": "picker_save_btn"},
+        "deleteCategory": {"type": "click", "targetId": "category_delete_btn"},
+        "deleteTag": {"type": "click", "targetId": "tag_delete_btn_{remoteTermId}"},
+    }
+
     android_bindings = {
         "schemaVersion": 1,
         "taskId": TASK_ID,
@@ -1279,6 +1318,8 @@ def main() -> int:
         "bindingVariant": "kit_v2_owner",
         "applicationId": APP_ID,
         "ownerClass": "org.wordpress.android.benchmark.PrepublishTagsOwner",
+        "uiInteractionMode": "real_ui",
+        "uiActions": ui_actions,
         "cases": CASES,
         "checkpoints": CHECKPOINTS,
     }
@@ -1296,6 +1337,8 @@ def main() -> int:
         "bundleName": APP_ID,
         "ownerClass": "PrepublishTagsOwner",
         "ownerImport": "../benchmark/PrepublishTagsOwner",
+        "uiInteractionMode": "real_ui",
+        "uiActions": ui_actions,
         "cases": CASES,
         "checkpoints": CHECKPOINTS,
     }
