@@ -28,7 +28,7 @@ object NativeHybridEpisode {
             page.openHybridSearch()
             invoked += "HybridSearchPageActionPrefix.openHybridSearch"
         }
-        if (key in setOf("retry_recovers", "feedback_mapping", "opt_out")) {
+        if (key in setOf("retry_recovers", "retry_partial_recovery", "feedback_mapping", "positive_feedback_second_item", "opt_out")) {
             page.submitSearch()
             invoked += "HybridSearchPageActionPrefix.submitSearch>SearchResultsViewModel.loadHybridSearchResults"
             awaitSettled(page)
@@ -55,21 +55,18 @@ object NativeHybridEpisode {
                 return@runBlocking episode(before, after, effects, invoked, effectLeaf)
             }
             "retry_recovers" -> {
-                RuntimeSearchLeaves.configure(
-                    prefix = listOf("Paris"),
-                    fullText = emptyList(),
-                    semantic = listOf("History_of_Paris#Origins"),
-                    lexicalError = false,
-                    semanticError = false,
-                    hold = false
-                )
-                page.retry()
-                invoked += "HybridSearchPageActionPrefix.retry>SearchResultsViewModel.loadHybridSearchResults"
-                awaitSettled(page)
-                effects = RuntimeSearchLeaves.attemptEffects()
+                effects = retrySearch(page, lexicalError = false, invoked = invoked)
+            }
+            "retry_partial_recovery" -> {
+                effects = retrySearch(page, lexicalError = true, invoked = invoked)
             }
             "feedback_mapping" -> {
                 page.rateSemanticResult(position = 0, positive = false)
+                invoked += "HybridSearchPageActionPrefix.rateSemanticResult"
+                effects = effectLeaf.snapshot()
+            }
+            "positive_feedback_second_item" -> {
+                page.rateSemanticResult(position = 1, positive = true)
                 invoked += "HybridSearchPageActionPrefix.rateSemanticResult"
                 effects = effectLeaf.snapshot()
             }
@@ -82,7 +79,9 @@ object NativeHybridEpisode {
                 page.submitSearch()
                 invoked += "HybridSearchPageActionPrefix.submitSearch>SearchResultsViewModel.loadHybridSearchResults"
                 awaitSettled(page)
-                effects = if (key.startsWith("both_sources")) {
+                effects = if (key.startsWith("both_sources") ||
+                    key in setOf("prefix_sufficient_skips_fulltext", "semantic_empty_response_notice")
+                ) {
                     RuntimeSearchLeaves.operationEffects()
                 } else {
                     RuntimeSearchLeaves.channelEffects()
@@ -138,14 +137,42 @@ object NativeHybridEpisode {
             "semantic_failure_fallback" -> RuntimeSearchLeaves.configure(
                 listOf("Paris"), emptyList(), emptyList(), false, true, false
             )
-            "both_fail", "retry_recovers" -> RuntimeSearchLeaves.configure(
+            "both_fail", "retry_recovers", "retry_partial_recovery" -> RuntimeSearchLeaves.configure(
                 emptyList(), emptyList(), emptyList(), true, true, false
             )
             "feedback_mapping", "opt_out" -> RuntimeSearchLeaves.configure(
                 emptyList(), emptyList(), listOf("History_of_Paris#Origins"), false, false, false
             )
+            "positive_feedback_second_item" -> RuntimeSearchLeaves.configure(
+                emptyList(), emptyList(), listOf("History_of_Paris#Origins", "Paris_agreement#Background"), false, false, false
+            )
+            "prefix_sufficient_skips_fulltext" -> RuntimeSearchLeaves.configure(
+                listOf("Paris", "Paris_commune", "Paris_Metro"), listOf("Should_Not_Run"), listOf("History_of_Paris#Origins"), false, false, false
+            )
+            "semantic_empty_response_notice" -> RuntimeSearchLeaves.configure(
+                listOf("Paris"), listOf("Paris,_Texas", "Paris_Commune"), emptyList(), false, false, false
+            )
             else -> error("unknown case $key")
         }
+    }
+
+    private suspend fun retrySearch(
+        page: HybridSearchPageActionPrefix,
+        lexicalError: Boolean,
+        invoked: MutableList<String>
+    ): List<Map<String, Any>> {
+        RuntimeSearchLeaves.configure(
+            prefix = listOf("Paris"),
+            fullText = emptyList(),
+            semantic = listOf("History_of_Paris#Origins"),
+            lexicalError = lexicalError,
+            semanticError = false,
+            hold = false
+        )
+        page.retry()
+        invoked += "HybridSearchPageActionPrefix.retry>SearchResultsViewModel.loadHybridSearchResults"
+        awaitSettled(page)
+        return RuntimeSearchLeaves.attemptEffects()
     }
 
     private suspend fun awaitSettled(page: HybridSearchPageActionPrefix) {

@@ -1,0 +1,40 @@
+// Evaluator-owned runtime EntryAbility (kit-v2). Replaces the candidate's EntryAbility in the
+// runtime build copy only; it loads the candidate's own pages/Index and drives its mounted owner.
+import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
+import { window } from '@kit.ArkUI';
+import { LtbProbe } from '../ltbprobe/LtbProbe';
+
+export default class EntryAbility extends UIAbility {
+  private ltbCase: string = '';
+
+  onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    this.capture(want);
+  }
+
+  onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
+    this.capture(want);
+    this.runProbe();
+  }
+
+  onWindowStageCreate(windowStage: window.WindowStage): void {
+    windowStage.loadContent('pages/Index');
+    this.runProbe();
+  }
+
+  private capture(want: Want): void {
+    const parameters = want.parameters;
+    if (parameters !== undefined && parameters['ltbCase'] !== undefined) {
+      this.ltbCase = String(parameters['ltbCase']);
+      AppStorage.setOrCreate('appManagedByHarness', true);
+    }
+  }
+
+  private runProbe(): void {
+    if (this.ltbCase.length === 0) {
+      return;
+    }
+    const key = this.ltbCase;
+    this.ltbCase = '';
+    LtbProbe.run(this.context, key);
+  }
+}

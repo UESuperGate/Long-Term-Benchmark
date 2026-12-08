@@ -84,6 +84,22 @@ def invariant_values(key: str, episode: dict[str, Any]) -> list[bool]:
     if key == "two_return_days_trigger_second_impression":
         return [all(day > "2026-08-30" for day in history), len(set(history)) == 2,
                 persistence.get("impressions") == 2 and persistence.get("lastImpressionDate") == "2026-09-02"]
+    if key == "too_recent_history_does_not_qualify":
+        return [history == ["2026-08-29", "2026-08-30"],
+                any(item.get("name") == "queryDistinctReadingDaysWithinHistoryCutoff" and item.get("qualifyingDays") == 2 for item in effects),
+                decision.get("shouldShow") is False and persistence.get("impressions") == 0]
+    if key == "same_day_as_impression_does_not_count_as_return_day":
+        return [persistence.get("impressions") == 1,
+                any(item.get("name") == "countDistinctReturnReadingDays" and item.get("count") == 0 for item in effects),
+                decision.get("shouldShow") is False and state.get("accountEncouragementVisible") is False]
+    if key == "maybe_later_dismisses_to_main_without_permanent_cap":
+        return [before.get("state", {}).get("visible") is True,
+                "finishAccountEncouragement" in names and persistence.get("impressions") == 1,
+                state.get("surface") == "main" and state.get("accountEncouragementVisible") is False]
+    if key == "create_account_cancelled_preserves_eligibility":
+        return ["launchRegistrationFirstAuthentication" in names and "finishAccountEncouragementAfterLoginResult" not in names,
+                state.get("account") != "registered" and persistence.get("impressions") == 1,
+                decision_after.get("evaluated") is True and decision_after.get("shouldShow") is False]
     return [persistence.get("impressions") == 2,
             "countDistinctReturnReadingDays" not in names and decision.get("shouldShow") is False,
             persistence.get("lastImpressionDate") == "2026-08-30"]
@@ -105,6 +121,8 @@ def score_case(case: dict[str, Any], episode: dict[str, Any]) -> dict[str, Any]:
     passed = core_matches(case, episode) and all(item["passed"] for item in checks + boundary)
     return {"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
             "status": "pass" if passed else "fail", "observed": observed,
+            "checkpoints": [{"label": "before", "state": episode.get("before", {})},
+                            {"label": "after", "state": episode.get("after", {})}],
             "invariantChecks": checks, "runtimeBoundaryChecks": boundary}
 
 
@@ -118,11 +136,21 @@ def source_inventory(root: Path, suffixes: tuple[str, ...]) -> list[dict[str, An
 
 def write_report(output: Path, task_id: str, platform: str, role: str, rows: list[dict[str, Any]],
                  sources: list[dict[str, Any]], runtime: dict[str, Any], episodes: list[dict[str, Any]]) -> None:
+    for row in rows:
+        if row.get("status") in {"pass", "fail"}:
+            row.setdefault("productionSources", sources)
     summary = {"total": len(rows), "pass": sum(row["status"] == "pass" for row in rows),
                "fail": sum(row["status"] == "fail" for row in rows),
                "notScored": sum(row["status"] == "not_scored" for row in rows)}
     report = {"schemaVersion": 2, "taskId": task_id, "platform": platform, "role": role,
               "observationMode": "runtime_state_transition", "summary": summary,
+              "semantic": {
+                  "passed": summary["pass"],
+                  "failed": summary["fail"],
+                  "notScored": summary["notScored"],
+                  "total": summary["total"],
+                  "cases": rows,
+              },
               "runtime": runtime, "sources": sources, "cases": rows}
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")

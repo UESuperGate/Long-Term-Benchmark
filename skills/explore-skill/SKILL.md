@@ -28,14 +28,16 @@ python3 scripts/collect_release_evidence.py \
 3. **Verify each candidate in code.** Trace the final implementation through state holders, event entrypoints, side effects, persistence or SDK boundaries, and rendered surfaces. Locate final tests, but do not treat test names alone as the requirement.
 4. **Check the base.** Confirm that the final behavior is absent or observably incomplete in the base. Record the exact failing semantic boundary; a renamed API or moved file is not a feature delta.
 5. **Apply the long-horizon filter.** Keep tasks that cross several implementation concerns and require multiple coherent state transitions, including at least one non-happy path. Reject dependency bumps, pure refactors, translations, formatting, one-line flags, isolated visual tweaks, and tasks whose only work is platform migration.
-6. **Write the public requirement.** Describe user-visible behavior, version boundary, functional areas, failure and recovery behavior, invariants, and explicit non-goals. Do not expose final patches, private oracle selectors, or expected implementation paths to the candidate agent.
-7. **Emit the handoff.** Store `task.json`, `requirement.md`, and `evidence.json` together. Hand them to `$testgen-skill`; do not generate semantic tests from release-note wording alone.
+6. **Decompose into subtask checkpoints.** Partition the task into **3 to 6 coherent functional subtasks (`checkpoints`)**, each identified by `checkpointId`, `order` (`1..M`), `title`, and `description`, representing an independently verifiable milestone of the long-horizon feature.
+7. **Write the public requirement.** Describe user-visible behavior, version boundary, functional areas, subtask checkpoints overview, failure and recovery behavior, invariants, and explicit non-goals. Do not expose final patches, private oracle selectors, or expected implementation paths to the candidate agent.
+8. **Emit the handoff.** Store `task.json`, `requirement.md`, and `evidence.json` together. Hand them to `$testgen-skill`; do not generate semantic tests from release-note wording alone.
 
 ## Acceptance Gates
 
 - Every requirement claim has release-note and code/test evidence.
 - `baseRef` and `finalRef` resolve and `baseRef` is an ancestor of `finalRef`, unless a documented branch exception exists.
 - The task has a coherent user outcome, at least three meaningful transitions, and at least one failure, cancellation, timeout, retry, or recovery path.
+- The task declares **3 to 6 coherent subtask `checkpoints`** (at least 2 for compact tasks) whose behavioral boundaries map cleanly to user-visible capabilities.
 - The task is implementable from the public requirement without access to the final source.
 - The task does not bundle unrelated release features merely to make it look longer.
 - A merged task has one connected state graph; otherwise preserve separate task IDs and use an optional suite manifest for grouping.

@@ -112,6 +112,7 @@ private class RepoLeaf : RegistrationRepository() {
   var availability = PaymentAvailability.Available
   var config = LoginConfiguration(playProductId = "service-signal-login-product")
   var receiptResult: CreateLoginReceiptCredentialResult = CreateLoginReceiptCredentialResult.Issued(ReceiptCredential())
+  var registrationResponse: RequestResult<RegisteredAccountData, org.signal.network.api.RegistrationApiV2.RegisterAccountError> = RequestResult.Success(account)
 
   override fun getPaymentAvailability(): PaymentAvailability {
     effects += "getPaymentAvailability"
@@ -135,7 +136,7 @@ private class RepoLeaf : RegistrationRepository() {
 
   override suspend fun registerAccountWithoutPhoneNumber(presentation: ReceiptCredentialPresentation): RequestResult<RegisteredAccountData, org.signal.network.api.RegistrationApiV2.RegisterAccountError> {
     effects += "registerAccount"
-    return RequestResult.Success(account)
+    return registrationResponse
   }
 }
 
@@ -271,5 +272,42 @@ fun main() = runBlocking {
     val navigated = events.filterIsInstance<RegistrationFlowEvent.NavigateToScreen>().lastOrNull()?.route
     val effects = "[{\"name\":\"normalizeAndComparePasswordManagerCredential\",\"accountId\":\"new numberless ACI\",\"accountEntropyPool\":\"new account entropy pool\",\"count\":${if (credential != null) 1 else 0}},{\"name\":\"navigateTo.AddUsername\",\"count\":${if (navigated == RegistrationRoute.AddUsername) 1 else 0}},{\"name\":\"passwordManagerSaveAction\",\"count\":${if (saveAction is SignalLoginInfoScreenActions.SaveCredentialWithPasswordManager) 1 else 0}},{\"name\":\"passwordManagerReadAction\",\"count\":${if (readAction is SignalLoginInfoScreenActions.ReadBackSavedCredential) 1 else 0}}]"
     emit("nr_010_password_manager_save_readback", "SignalLoginInfoViewModel.applyEvent(save/confirm/readback)", "{\"route\":\"RegistrationRoute.SignalLoginInfo\",\"showSpinner\":true,\"readbackRequest\":\"held\"}", "{\"route\":\"${if (navigated == RegistrationRoute.AddUsername) "RegistrationRoute.AddUsername" else "RegistrationRoute.SignalLoginInfo"}\",\"showSpinner\":${state.showSpinner},\"showConfirmSavedSheet\":${state.showConfirmSavedSheet},\"dialogs\":${if (state.dialogs == org.signal.registration.screens.signallogininfo.SignalLoginInfoState.Dialogs()) q("SignalLoginInfoState.Dialogs()") else "{\"saveNotConfirmed\":${state.dialogs.saveNotConfirmed}}"}}", effects)
+  }
+
+  run {
+    val repo = RepoLeaf().apply { availability = PaymentAvailability.ServiceInvalid }
+    val billing = BillingLeaf().apply { owned = null }
+    val vm = paymentVm(repo, billing, store("terminal"), mutableListOf())
+    var state = SignalLoginPaymentState()
+    vm.applyEvent(state, SignalLoginPaymentScreenEvents.Initialize, {}, { state = it })
+    val priceName = if (state.price is SignalLoginPaymentState.Price.Unavailable) "SignalLoginPaymentState.Price.Unavailable" else state.price.toString()
+    val effects = "[{\"name\":\"getPaymentAvailability\",\"count\":${repo.effects.count { it == "getPaymentAvailability" }}}${if (billing.effects.any { it.startsWith("queryOneTimeProduct:") }) ",{\"name\":\"queryOneTimeProduct\",\"count\":1}" else ""}]"
+    emit("nr_011_terminal_billing_falls_back_to_existing_login", "SignalLoginPaymentViewModel.applyEvent(Initialize)", "{\"paymentAvailability\":\"PaymentAvailability.ServiceInvalid\"}", "{\"selectedOption\":\"SignalLoginPaymentState.Option.${state.selectedOption}\",\"paymentAvailability\":\"PaymentAvailability.${state.paymentAvailability}\",\"price\":${q(priceName)},\"isActionEnabled\":${state.isActionEnabled},\"dialogs\":{\"paymentUnavailable\":${state.dialogs.paymentUnavailable}}}", effects)
+  }
+
+  run {
+    val repo = RepoLeaf().apply { registrationResponse = RequestResult.NonSuccess(org.signal.network.api.RegistrationApiV2.RegisterAccountError.InvalidRequest("boom")) }
+    val billing = BillingLeaf().apply { owned = OneTimePurchase("play-token-2") }
+    val events = mutableListOf<RegistrationFlowEvent>()
+    val vm = paymentVm(repo, billing, store("regfail"), events)
+    var state = SignalLoginPaymentState(hasUnredeemedPurchase = true, showSpinner = true)
+    vm.applyEvent(state, SignalLoginPaymentScreenEvents.PurchaseFlowCompleted(OneTimePurchaseResult.Success(OneTimePurchase("play-token-2"))), { events += it }, { state = it })
+    val consumeEffect = if (billing.effects.any { it.startsWith("consumePurchase") }) ",{\"name\":\"consumePurchase\",\"count\":1}" else ""
+    val regEventEffect = if (events.any { it is RegistrationFlowEvent.Registered }) ",{\"name\":\"emitRegistrationFlowEvent.Registered\",\"count\":1}" else ""
+    val navEffect = if (events.any { it is RegistrationFlowEvent.NavigateToScreen }) ",{\"name\":\"navigateTo.SignalLoginInfo\",\"count\":1}" else ""
+    emit("nr_012_registration_failure_preserves_purchase_without_consume", "SignalLoginPaymentViewModel.applyEvent(PurchaseFlowCompleted)", "{\"payment\":{\"showSpinner\":true,\"hasUnredeemedPurchase\":true}}", "{\"payment\":{\"showSpinner\":${state.showSpinner},\"hasUnredeemedPurchase\":${state.hasUnredeemedPurchase}},\"dialogs\":{\"unknownError\":${state.dialogs.unknownError}}}", "[{\"name\":\"completeSignalLoginPurchase\",\"count\":1},{\"name\":\"registerAccount\",\"count\":${repo.effects.count { it == "registerAccount" }}}$consumeEffect$regEventEffect$navEffect]")
+  }
+
+  run {
+    val manager = SignalCredentialManager(harnessContext)
+    val events = mutableListOf<RegistrationFlowEvent>()
+    val vm = SignalLoginInfoViewModel(FlowState(), manager) { events += it }
+    var state = vm.state.value.copy(isPasswordManagerAvailable = true, showSpinner = true)
+    manager.saveCredential(state.accountId, "b".repeat(64))
+    val credential = manager.getCredential(aci)
+    vm.applyEvent(state, SignalLoginInfoScreenEvents.SavedCredentialRetrieved(credential), { events += it }, { state = it })
+    val navigated = events.filterIsInstance<RegistrationFlowEvent.NavigateToScreen>().lastOrNull()?.route
+    val navEffect = if (navigated == RegistrationRoute.AddUsername) ",{\"name\":\"navigateTo.AddUsername\",\"count\":1}" else ""
+    emit("nr_013_password_manager_readback_mismatch", "SignalLoginInfoViewModel.applyEvent(SavedCredentialRetrieved)", "{\"route\":\"RegistrationRoute.SignalLoginInfo\",\"showSpinner\":true}", "{\"route\":\"${if (navigated == RegistrationRoute.AddUsername) "RegistrationRoute.AddUsername" else "RegistrationRoute.SignalLoginInfo"}\",\"showSpinner\":${state.showSpinner},\"showConfirmSavedSheet\":${state.showConfirmSavedSheet},\"dialogs\":{\"saveNotConfirmed\":${state.dialogs.saveNotConfirmed}}}", "[{\"name\":\"normalizeAndComparePasswordManagerCredential\",\"count\":${if (credential != null) 1 else 0}}$navEffect]")
   }
 }

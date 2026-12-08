@@ -121,7 +121,15 @@ def invariant_values(case: dict[str, Any], episode: dict[str, Any]) -> list[bool
         return ["domain" in given["checkout"], state.get("registrationOutcome") == "canceled" and state.get("purchaseScreenOpen") is False, effect_index(effects, "recordDomainPurchaseCompleted") < 0]
     if key == "checkout_success":
         return ["domain" in given["checkout"], effect_index(effects, "recordDomainPurchaseCompleted") == 0 and effect_index(effects, "openDomainManagement") == 1, calls.get("createCart") == 0]
-    return [effect_index(effects, "redirectToExternalBrowser") >= 0, state.get("requestedUrlLoadedInContainedWebView") is False, state.get("containedWebViewUrl") == given["detailsWebView"]["currentUrl"]]
+    if key == "error_add_domain_blocked":
+        return [state.get("listState") == "error" and state.get("retryVisible") is True, not state.get("addDomainEnabled") and effect_index(effects, "openNewDomainSearch") < 0, calls.get("fetchAllDomains") == 1 and calls.get("searchForDomains") == 0 and calls.get("createCart") == 0]
+    if key == "blank_query_suppressed":
+        return [state.get("normalizedQuery") == "", calls.get("searchForDomains") == 0 and effect_index(effects, "searchForDomains") < 0, state.get("searchState") == "waiting_for_debounce" and "visibleDomains" not in state]
+    if key == "pre_debounce_not_dispatched":
+        return [state.get("normalizedQuery") == "early" and state.get("searchState") == "waiting_for_debounce", calls.get("searchForDomains") == 0 and effect_index(effects, "searchForDomains") < 0, "visibleDomains" not in state]
+    if key in ("details_url_allowlist_rejection", "details_other_domain_rejected"):
+        return [effect_index(effects, "redirectToExternalBrowser") >= 0, state.get("requestedUrlLoadedInContainedWebView") is False, state.get("containedWebViewUrl") == given["detailsWebView"]["currentUrl"]]
+    raise RuntimeError(f"unknown invariant key: {key}")
 
 
 def collect_episode(hdc: str, target: str, bundle: str, key: str, case_id: str,
@@ -182,8 +190,8 @@ def main() -> int:
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--role", choices=("base", "final", "agent", "control"), required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--target", default=os.environ.get("HDC_TARGET", DEFAULT_TARGET))
-    parser.add_argument("--hdc", default=os.environ.get("HDC", DEFAULT_HDC))
+    parser.add_argument("--target", default=os.environ.get("HDC_TARGET") or os.environ.get("LTB_HDC_TARGET") or DEFAULT_TARGET)
+    parser.add_argument("--hdc", default=os.environ.get("HDC") or DEFAULT_HDC)
     parser.add_argument("--raw-dir", type=Path, help="Directory for per-case raw hilog and runtime episodes")
     args = parser.parse_args()
     project = args.project.resolve()

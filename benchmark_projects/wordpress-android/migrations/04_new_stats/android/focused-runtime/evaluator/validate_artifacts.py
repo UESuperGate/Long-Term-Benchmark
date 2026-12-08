@@ -7,12 +7,12 @@ import json
 from pathlib import Path
 
 
-EXPECTED = {
-    "results/android-base.json": {"passed": 0, "failed": 10, "notScored": 0, "total": 10},
-    "results/android-final.json": {"passed": 10, "failed": 0, "notScored": 0, "total": 10},
-    "provenance/android-no-change-control.json": {"passed": 0, "failed": 10, "notScored": 0, "total": 10},
-    "provenance/android-known-final-control.json": {"passed": 10, "failed": 0, "notScored": 0, "total": 10},
-}
+REPORT_EXPECTATIONS = (
+    ("results/android-base.json", False),
+    ("results/android-final.json", True),
+    ("provenance/android-no-change-control.json", False),
+    ("provenance/android-known-final-control.json", True),
+)
 
 
 def load(path: Path) -> dict:
@@ -66,10 +66,19 @@ def main() -> int:
             })
 
     calibration = []
-    for relative, expected in EXPECTED.items():
+    contract_total = len(load(canonical)["cases"])
+    for relative, expect_pass in REPORT_EXPECTATIONS:
         report = load(migration / relative)
         actual = report["semantic"]["summary"]
-        if actual != expected:
+        total = len(report["semantic"]["cases"])
+        if relative.startswith("results/") and total != contract_total:
+            errors.append(f"{relative}: expected {contract_total} cases, got {total}")
+        expected = (
+            {"passed": total, "failed": 0, "notScored": 0, "total": total}
+            if expect_pass
+            else {"passed": 0, "failed": total, "notScored": 0, "total": total}
+        )
+        if total < 10 or actual != expected:
             errors.append(f"{relative}: expected {expected}, got {actual}")
         if report["diagnostics"]["sourceIntegrity"] != "passed":
             errors.append(f"{relative}: source integrity did not pass")
@@ -84,8 +93,10 @@ def main() -> int:
 
     fail_closed = load(migration / "provenance/android-fail-closed-controls.json")
     for control in fail_closed["controls"]:
-        if control["scorerExit"] == 0 or control["semantic"] != {
-            "passed": 0, "failed": 0, "notScored": 10, "total": 10
+        sem = control["semantic"]
+        ctrl_total = sem.get("total", 0)
+        if control["scorerExit"] == 0 or ctrl_total < 10 or sem != {
+            "passed": 0, "failed": 0, "notScored": ctrl_total, "total": ctrl_total
         }:
             errors.append(f"fail-closed control did not fail closed: {control['name']}")
 

@@ -24,6 +24,10 @@ function inputFor(key: string): Record<string, Object> {
   if (key === 'invalid_persisted_date_fails_closed') return record('{"given":{"account":"logged_out","impressions":1,"lastImpressionDate":"not-a-date","distinctRecentReadingDays":["2026-08-31","2026-09-01"]},"event":{"name":"resumeApplication"}}');
   if (key === 'two_return_days_trigger_second_impression') return record('{"given":{"account":"logged_out","clockDate":"2026-09-02","impressions":1,"lastImpressionDate":"2026-08-30","distinctReadingDaysAfterLastImpression":["2026-08-31","2026-09-01"]},"event":{"name":"resumeApplication"}}');
   if (key === 'two_impressions_suppress_third') return record('{"given":{"account":"logged_out","impressions":2,"lastImpressionDate":"2026-08-30","distinctReadingDaysAfterLastImpression":["2026-08-31","2026-09-01"]},"event":{"name":"resumeApplication"}}');
+  if (key === 'too_recent_history_does_not_qualify') return record('{"given":{"account":"logged_out","clockDate":"2026-09-02","distinctReadingDays":["2026-08-29","2026-08-30"],"impressions":0,"lastImpressionDate":""},"event":{"name":"resumeApplication"}}');
+  if (key === 'same_day_as_impression_does_not_count_as_return_day') return record('{"given":{"account":"logged_out","clockDate":"2026-09-02","impressions":1,"lastImpressionDate":"2026-08-30","distinctReadingDaysAfterLastImpression":["2026-08-29","2026-08-30"]},"event":{"name":"resumeApplication"}}');
+  if (key === 'maybe_later_dismisses_to_main_without_permanent_cap') return record('{"given":{"account":"logged_out","surface":"account_encouragement","visible":true,"impressions":1,"lastImpressionDate":"2026-09-02"},"event":{"name":"maybeLater"}}');
+  if (key === 'create_account_cancelled_preserves_eligibility') return record('{"given":{"account":"logged_out","surface":"account_encouragement","visible":true,"impressions":1,"lastImpressionDate":"2026-09-02"},"event":{"name":"createAccountAndCompleteSuccessfully","authenticationLeafResult":"cancelled"}}');
   throw new Error('unknown runtime case: ' + key);
 }
 

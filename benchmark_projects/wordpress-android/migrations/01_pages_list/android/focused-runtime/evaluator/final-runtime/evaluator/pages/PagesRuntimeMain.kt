@@ -573,6 +573,95 @@ private suspend fun trash(instrumentation: Instrumentation, failureThenSuccess: 
     }
 }
 
+private suspend fun scheduledDateOrder(instrumentation: Instrumentation): Outcome =
+    OwnerSession(instrumentation) {
+        Fixture().apply {
+            collectionFactory = {
+                ControlledCollection(listOf(item(21, PostStatus.Future, parentId = 0), item(22, PostStatus.Future, parentId = 21)))
+            }
+        }
+    }.use { session ->
+        val owner = session.owner
+        val f = session.fixture
+        val before = mapOf("surface" to owner.surface, "rows" to rowIds(owner, PageRsListTab.SCHEDULED))
+        session.event { open(PageRsListTab.SCHEDULED) }
+        waitFor { rowIds(owner, PageRsListTab.SCHEDULED) == listOf(21L, 22L) }
+        val state = owner.viewModel.tabStates.value.getValue(PageRsListTab.SCHEDULED)
+        val request = f.capturedFilters.single()
+        val builtRows = rows(owner, PageRsListTab.SCHEDULED).map {
+            val real = it as PageRsListItem.Real
+            mapOf("id" to real.remotePageId, "indent" to real.indentLevel, "statusLabel" to statusName(real.page.status))
+        }
+        val observed = mapOf(
+            "surface" to owner.surface,
+            "selectedTab" to owner.selectedTab.name.lowercase(),
+            "rows" to builtRows,
+            "loading" to state.isLoading,
+            "request" to mapOf(
+                "entity" to f.capturedEndpoints.single().name.lowercase(),
+                "statuses" to request.status.map(::statusName),
+                "orderBy" to orderByName(request.orderby),
+                "order" to orderName(request.order),
+                "pageSize" to f.capturedPageSizes.single().toInt(),
+            ),
+        )
+        Outcome(
+            before, mapOf("rows" to rowIds(owner, PageRsListTab.SCHEDULED)), observed,
+            listOf(
+                Check("scheduled requests sort by date ascending", request.orderby == WpApiParamPostsOrderBy.DATE && request.order == WpApiParamOrder.ASC, observed["request"]),
+                Check("non-published tabs keep rows flat even when parentId is set", rows(owner, PageRsListTab.SCHEDULED).all { (it as PageRsListItem.Real).indentLevel == 0 }, builtRows),
+                Check("no posts request is dispatched", f.capturedEndpoints == listOf(PostEndpointType.Pages), f.capturedEndpoints),
+            ), calls(owner)
+        )
+    }
+
+private suspend fun blankSearchClearsResults(instrumentation: Instrumentation): Outcome =
+    OwnerSession(instrumentation) {
+        Fixture().apply {
+            collectionFactory = { filter -> ControlledCollection(if (filter.search != null) listOf(item(7, PostStatus.Future)) else listOf(item(3, PostStatus.Draft))) }
+        }
+    }.use { session ->
+        val owner = session.owner
+        session.event { open(PageRsListTab.DRAFTS) }
+        waitFor { rowIds(owner, PageRsListTab.DRAFTS) == listOf(3L) }
+        session.event { openSearch(); changeSearchQuery("hello") }
+        waitFor { rowIds(owner, PageRsListTab.DRAFTS) == listOf(7L) }
+        val before = mapOf("query" to owner.viewModel.searchQuery.value, "rows" to rowIds(owner, PageRsListTab.DRAFTS))
+        val baseline = session.fixture.capturedFilters.size
+        session.event { changeSearchQuery("") }
+        delay(300)
+        val observed = mapOf(
+            "surface" to owner.surface,
+            "searchActive" to owner.viewModel.isSearchActive.value,
+            "query" to owner.viewModel.searchQuery.value,
+            "selectedTab" to owner.selectedTab.name.lowercase(),
+            "rows" to rowIds(owner, PageRsListTab.DRAFTS),
+            "searchRequestCount" to (session.fixture.capturedFilters.size - baseline),
+        )
+        Outcome(
+            before, observed, observed,
+            listOf(
+                Check("blanking the search query clears prior search results without dispatching a request", rowIds(owner, PageRsListTab.DRAFTS).isEmpty() && session.fixture.capturedFilters.size == baseline, observed),
+                Check("search mode and the selected tab remain active", owner.viewModel.isSearchActive.value && owner.selectedTab == PageRsListTab.DRAFTS, observed),
+            ), calls(owner)
+        )
+    }
+
+private fun trashedPageMenu(instrumentation: Instrumentation): Outcome =
+    OwnerSession(instrumentation) { Fixture() }.use { session ->
+        session.event { renderMenu(PostStatus.Trash, false, false, false, true, true) }
+        val actions = session.owner.renderedMenuActions.map(::actionName)
+        val excluded = listOf("view", "set_parent", "trash", "duplicate").filterNot(actions::contains)
+        val observed = mapOf("surface" to session.owner.surface, "actions" to actions, "excludedActions" to excluded)
+        Outcome(
+            mapOf("pageId" to 14, "status" to "trashed"), observed, observed,
+            listOf(
+                Check("trashed pages expose only restore and permanent delete", actions == listOf("move_to_draft", "delete_permanently"), actions),
+                Check("standard editing actions are excluded for trashed pages", excluded == listOf("view", "set_parent", "trash", "duplicate"), excluded),
+            ), calls(session.owner)
+        )
+    }
+
 private fun statusName(status: PostStatus?): String = when (status) {
     PostStatus.Publish -> "published"; PostStatus.Private -> "private"; PostStatus.Draft -> "draft"
     PostStatus.Pending -> "pending"; PostStatus.Future -> "scheduled"; PostStatus.Trash -> "trashed"
@@ -609,6 +698,9 @@ fun runCase(key: String, instrumentation: Instrumentation): String = runBlocking
         "menu_eligibility" -> menuEligibility(instrumentation)
         "trash_success" -> trash(instrumentation, false)
         "trash_failure_retry" -> trash(instrumentation, true)
+        "scheduled_date_order" -> scheduledDateOrder(instrumentation)
+        "blank_search_clears_results" -> blankSearchClearsResults(instrumentation)
+        "trashed_page_menu" -> trashedPageMenu(instrumentation)
         else -> error("unknown canonical key: $key")
     }
     json(mapOf(

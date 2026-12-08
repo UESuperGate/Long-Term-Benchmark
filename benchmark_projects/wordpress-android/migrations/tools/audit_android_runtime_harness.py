@@ -122,11 +122,16 @@ def audit_repository(root: Path) -> dict:
             }
 
         reports = {}
-        for role, expected in (("base", {"passed": 0, "failed": 10, "notScored": 0, "total": 10}),
-                               ("final", {"passed": 10, "failed": 0, "notScored": 0, "total": 10})):
+        for role in ("base", "final"):
             report_path = migrations / task_id / "provenance" / f"android-runtime-owner-{role}.json"
             report = load(report_path)
-            require(report["semantic"]["summary"] == expected,
+            total = len(report["semantic"]["cases"])
+            expected = (
+                {"passed": 0, "failed": total, "notScored": 0, "total": total}
+                if role == "base"
+                else {"passed": total, "failed": 0, "notScored": 0, "total": total}
+            )
+            require(total >= 10 and report["semantic"]["summary"] == expected,
                     f"{task_id}/{role}: unexpected API37 polarity {report['semantic']['summary']}")
             require(report["device"] == {"serial": "emulator-5554", "apiLevel": 37},
                     f"{task_id}/{role}: calibration device is not API37 emulator-5554")

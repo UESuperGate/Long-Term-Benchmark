@@ -10,6 +10,7 @@ const migration = path.resolve(value('--migration'));
 const target = value('--target');
 const tools = path.dirname(new URL(import.meta.url).pathname);
 const taskId = path.basename(migration);
+const totalCases = JSON.parse(fs.readFileSync(path.join(migration, 'canonical', 'transitions.json'), 'utf8')).cases.length;
 const controlsDir = path.join(migration, 'results', 'arkts-controls');
 const runtimeDir = path.join(migration, 'provenance', 'runtime-logs');
 const auditPath = path.join(migration, 'provenance', 'arkts-control-audit.json');
@@ -67,8 +68,8 @@ try {
       '--project', candidate, '--migration', migration, '--role', 'agent', '--run-id', label, '--output', report]);
     reports[label] = report;
   }
-  expectMatrix(reports['no-change-agent'], { passed: 0, failed: 10, notScored: 0, total: 10 });
-  expectMatrix(reports['known-final-agent'], { passed: 10, failed: 0, notScored: 0, total: 10 });
+  expectMatrix(reports['no-change-agent'], { passed: 0, failed: totalCases, notScored: 0, total: totalCases });
+  expectMatrix(reports['known-final-agent'], { passed: totalCases, failed: 0, notScored: 0, total: totalCases });
   const observations = path.join(runtimeDir, 'arkts-known-final-agent.jsonl');
   const knownFinalHap = path.join(candidates['known-final-agent'], 'entry', 'build', 'default', 'outputs', 'default', 'entry-default-unsigned.hap');
   const failures = [
@@ -87,7 +88,7 @@ try {
     const result = run(process.execPath, [scorer, '--project', candidate, '--migration', migration, '--role', 'agent', '--output', report,
       '--observations', observations, '--native-target', target, '--hap', knownFinalHap], { check: false });
     if (result.status === 0) throw new Error(`${control.label} did not fail closed`);
-    expectMatrix(report, { passed: 0, failed: 0, notScored: 10, total: 10 });
+    expectMatrix(report, { passed: 0, failed: 0, notScored: totalCases, total: totalCases });
     const reasons = new Set(JSON.parse(fs.readFileSync(report, 'utf8')).semantic.cases.map(item => item.reason));
     if (reasons.size !== 1 || !reasons.has(control.reason)) throw new Error(`${control.label}: unexpected reasons ${[...reasons]}`);
     reports[control.label] = report;
@@ -103,7 +104,7 @@ try {
     sourceObserver: false, roleUsedForScoring: false, randomIndependentRoot: tempRoot, randomCandidateDirectories: candidates,
     minimumObservedFreeKiB: minimumFreeKiB, locks: { build: buildLock, device: deviceLock, implementation: 'python_fcntl.flock' },
     target, apiVersion: 23,
-    expected: { 'no-change-agent': { passed: 0, failed: 10, notScored: 0 }, 'known-final-agent': { passed: 10, failed: 0, notScored: 0 }, failClosed: { exitCode: 'nonzero', passed: 0, failed: 0, notScored: 10 } },
+    expected: { 'no-change-agent': { passed: 0, failed: totalCases, notScored: 0 }, 'known-final-agent': { passed: totalCases, failed: 0, notScored: 0 }, failClosed: { exitCode: 'nonzero', passed: 0, failed: 0, notScored: totalCases } },
     matrix,
     rawObservations: { 'no-change-agent': 'provenance/runtime-logs/arkts-no-change-agent.jsonl', 'known-final-agent': 'provenance/runtime-logs/arkts-known-final-agent.jsonl' },
     commands

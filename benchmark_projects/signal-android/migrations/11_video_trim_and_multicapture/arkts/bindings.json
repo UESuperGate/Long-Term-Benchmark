@@ -1,0 +1,4211 @@
+{
+  "schemaVersion": 1,
+  "taskId": "11_video_trim_and_multicapture",
+  "canonicalContract": "../canonical/transitions.json",
+  "platform": "arkts",
+  "observationMode": "runtime_state_transition",
+  "bindingVariant": "kit_v2_owner",
+  "bundleName": "org.thoughtcrime.securesms.benchmark.videotrim",
+  "ownerClass": "VideoTrimSendOwner",
+  "ownerImport": "../benchmark/VideoTrimSendOwner",
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_multicapture_hud_and_tray",
+      "order": 1,
+      "title": "Multi-capture HUD toggling and media tray",
+      "description": "Toggle MultiCaptureMode in camera HUD, capture multiple photos/videos into media tray in order, enforce max-selection limit, route single vs multi captures, and delete tray items.",
+      "caseIds": [
+        "vt_001_camera_hud_offers_multicapture_off_by_default_and_toggles_on",
+        "vt_002_single_capture_routes_to_edit_while_multicapture_stays_on_camera",
+        "vt_003_multicapture_burst_photos_and_video_preserve_capture_order_in_tray",
+        "vt_004_multicapture_toggle_hidden_while_recording_and_next_hidden",
+        "vt_005_multicapture_enforces_max_selection_limit_and_shows_snackbar",
+        "vt_006_multicapture_next_opens_edit_and_tray_delete_shifts_focus"
+      ]
+    },
+    {
+      "checkpointId": "cp2_video_trim_geometry_and_handles",
+      "order": 2,
+      "title": "Video trim geometry, handle clamping & thumbnails",
+      "description": "VideoTrimBarPresenter start/end handle drag lifecycle, minimum duration and max range pull-along clamping via VideoTrimBarGeometry, playhead scrubbing, and thumbnail strip decoding/caching.",
+      "caseIds": [
+        "vt_007_trim_bar_measures_strip_decodes_thumbnails_and_learns_duration",
+        "vt_008_start_and_end_handle_drag_lifecycle_updates_trim_and_commits_on_release",
+        "vt_009_handle_drag_clamps_to_minimum_500ms_range",
+        "vt_010_max_range_pulls_opposite_handle_along_on_start_and_end_drag",
+        "vt_011_playhead_scrub_and_tap_clamp_within_trimmed_selection",
+        "vt_012_thumbnail_preloading_and_lru_cache_reuses_decoded_strips_without_redecode"
+      ]
+    },
+    {
+      "checkpointId": "cp3_drag_duration_tooltip_and_playback",
+      "order": 3,
+      "title": "Drag duration tooltip & player playback sync",
+      "description": "Live trim handle timestamp tooltip visibility, formatted clock duration & handle offset updates strictly while pressed/dragging, hidden when idle/released/playhead-dragged, and VideoPlayerCommand seek/clip/loop sync.",
+      "caseIds": [
+        "vt_013_pressing_trim_handle_shows_formatted_tooltip_at_handle_offset",
+        "vt_014_releasing_handle_hides_tooltip_while_keeping_last_pressed_handle",
+        "vt_015_dragging_playhead_does_not_show_tooltip_and_preserves_last_pressed_handle",
+        "vt_016_host_playback_updates_ignored_mid_drag_so_tooltip_stays_locked_to_drag",
+        "vt_017_trim_commit_clips_player_and_playback_loops_within_trimmed_range"
+      ]
+    },
+    {
+      "checkpointId": "cp4_transcode_abort_and_error_recovery",
+      "order": 4,
+      "title": "Transcode abort & error recovery",
+      "description": "Initiate transcode on send, abort stuck or user-cancelled transcode operations, preserve trim state and media tray on abort/failure, and handle unavailable transcoding cleanly.",
+      "caseIds": [
+        "vt_018_user_cancels_running_transcode_aborts_and_preserves_trim_and_tray",
+        "vt_019_stalled_transcode_watchdog_force_releases_codecs_and_aborts_after_30s",
+        "vt_020_wedged_worker_past_abort_grace_is_abandoned_without_decoder_retry",
+        "vt_021_aborted_transcode_allows_adjusting_trim_and_retrying_send_to_succeed",
+        "vt_022_encoding_failure_preserves_tray_and_surfaces_error_without_dropping_edits",
+        "vt_023_unavailable_transcoding_disables_trim_timeline_and_sends_untrimmed"
+      ]
+    },
+    {
+      "checkpointId": "cp5_multi_item_edit_and_send_commit",
+      "order": 5,
+      "title": "Multi-item editing, state preservation & send commit",
+      "description": "Switch active media item across multi-captured photos and trimmed videos, preserve per-item trim ranges and captions, handle quality/view-once updates, and commit final send payload and cleanup.",
+      "caseIds": [
+        "vt_024_switching_between_trimmed_videos_and_photo_preserves_per_item_trim_ranges",
+        "vt_025_switching_source_mid_drag_finishes_outgoing_video_trim_cleanly",
+        "vt_026_quality_switch_reclamps_videos_and_view_once_stashes_and_restores_message",
+        "vt_027_multicapture_mixed_items_preserve_captions_trim_mute_and_commit_send_payload",
+        "vt_028_closing_unsent_flow_cancels_preuploads_and_deletes_abandoned_attachments"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "caseId": "vt_001_camera_hud_offers_multicapture_off_by_default_and_toggles_on",
+      "key": "camera_hud_offers_multicapture_off_by_default_and_toggles_on",
+      "checkpointId": "cp1_multicapture_hud_and_tray",
+      "functionalArea": "multicapture_hud_and_tray",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": true,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {},
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openCamera"
+          },
+          {
+            "name": "toggleMultiCapture"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Capture.Camera",
+          "camera": {
+            "multiCaptureMode": "ON",
+            "isMultiCaptureEnabled": true,
+            "multiCaptureToggleVisible": true,
+            "selectedMediaCount": 0
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "camera HUD exposes MultiCaptureMode.OFF initially and toggles to ON when tapped"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "8e4429a2df334a9f47f3cf7cbdd19d42609cdc884b39a001f8e464f6a99d3d05"
+    },
+    {
+      "caseId": "vt_002_single_capture_routes_to_edit_while_multicapture_stays_on_camera",
+      "key": "single_capture_routes_to_edit_while_multicapture_stays_on_camera",
+      "checkpointId": "cp1_multicapture_hud_and_tray",
+      "functionalArea": "multicapture_hud_and_tray",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": true,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {},
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openCamera"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/1"
+          },
+          {
+            "name": "navigateBack"
+          },
+          {
+            "name": "toggleMultiCapture"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/2"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Capture.Camera",
+          "camera": {
+            "multiCaptureMode": "ON",
+            "isMultiCaptureEnabled": true,
+            "selectedMediaCount": 1,
+            "canDisplayNextButton": true
+          },
+          "tray": {
+            "count": 1,
+            "focusedUri": "content://media/photo/2",
+            "items": [
+              {
+                "uri": "content://media/photo/2",
+                "editorKind": "Image"
+              }
+            ]
+          }
+        },
+        "effects": [
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/1"
+          },
+          {
+            "name": "blobDelete",
+            "path": "content://media/photo/1"
+          },
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/2"
+          }
+        ]
+      },
+      "invariants": [
+        "single capture navigates to edit and discards camera-first capture on back, whereas multi-capture keeps camera open"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "96933ae52ef5fcd30621e59a39d91ba88806438a0bed22a8208a57521fdc0f37"
+    },
+    {
+      "caseId": "vt_003_multicapture_burst_photos_and_video_preserve_capture_order_in_tray",
+      "key": "multicapture_burst_photos_and_video_preserve_capture_order_in_tray",
+      "checkpointId": "cp1_multicapture_hud_and_tray",
+      "functionalArea": "multicapture_hud_and_tray",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": true,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 4000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openCamera"
+          },
+          {
+            "name": "toggleMultiCapture"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/1",
+            "delayMs": 400
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/2",
+            "delayMs": 50
+          },
+          {
+            "name": "setCameraMode",
+            "mode": "VIDEO"
+          },
+          {
+            "name": "captureVideo",
+            "uri": "content://media/video/1",
+            "durationMs": 4000
+          },
+          {
+            "name": "advanceClock",
+            "ms": 500
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Capture.Camera",
+          "camera": {
+            "multiCaptureMode": "ON",
+            "selectedCameraMode": "VIDEO",
+            "selectedMediaCount": 3,
+            "canDisplayNextButton": true
+          },
+          "tray": {
+            "count": 3,
+            "focusedUri": "content://media/video/1",
+            "items": [
+              {
+                "uri": "content://media/photo/1",
+                "contentType": "image/jpeg",
+                "editorKind": "Image"
+              },
+              {
+                "uri": "content://media/photo/2",
+                "contentType": "image/jpeg",
+                "editorKind": "Image"
+              },
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "editorKind": "VideoTrim",
+                "totalDurationUs": 4000000
+              }
+            ]
+          }
+        },
+        "effects": [
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/1"
+          },
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/2"
+          },
+          {
+            "name": "blobWrite",
+            "path": "content://media/video/1"
+          }
+        ]
+      },
+      "invariants": [
+        "captureWriteLock serializes burst captures so tray order matches capture order even when the first photo writes slower"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "91107ab605528964f3588c18a216f20fac2303501057f52f23066aaa6847a112"
+    },
+    {
+      "caseId": "vt_004_multicapture_toggle_hidden_while_recording_and_next_hidden",
+      "key": "multicapture_toggle_hidden_while_recording_and_next_hidden",
+      "checkpointId": "cp1_multicapture_hud_and_tray",
+      "functionalArea": "multicapture_hud_and_tray",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": true,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {},
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openCamera"
+          },
+          {
+            "name": "toggleMultiCapture"
+          },
+          {
+            "name": "setCameraMode",
+            "mode": "VIDEO"
+          },
+          {
+            "name": "startRecording"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Capture.Camera",
+          "camera": {
+            "multiCaptureMode": "ON",
+            "isMultiCaptureEnabled": true,
+            "isRecording": true,
+            "multiCaptureToggleVisible": false,
+            "canDisplayNextButton": false
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "multi-capture toggle and next button are hidden while video recording is active"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "c5f134ef3aec84d9d15563c5548809f265714f1e3bedf7fc1f57f5bb32043f74"
+    },
+    {
+      "caseId": "vt_005_multicapture_enforces_max_selection_limit_and_shows_snackbar",
+      "key": "multicapture_enforces_max_selection_limit_and_shows_snackbar",
+      "checkpointId": "cp1_multicapture_hud_and_tray",
+      "functionalArea": "multicapture_hud_and_tray",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": true,
+        "maxSelection": 2,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {},
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openCamera"
+          },
+          {
+            "name": "toggleMultiCapture"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/1"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/2"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/3"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Capture.Camera",
+          "tray": {
+            "count": 2,
+            "maxSelection": 2,
+            "isSelectionRejected": true,
+            "items": [
+              {
+                "uri": "content://media/photo/1"
+              },
+              {
+                "uri": "content://media/photo/2"
+              }
+            ]
+          }
+        },
+        "effects": [
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/1"
+          },
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/2"
+          },
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/3"
+          },
+          {
+            "name": "snackbar",
+            "message": "MediaSendViewModel__too_many_items_selected",
+            "args": []
+          }
+        ]
+      },
+      "invariants": [
+        "captures beyond maxSelection are rejected with TooManyItems snackbar without overflowing selectedMedia"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "4ed47cac1de2b4669309b83be7ed934ae2980dd5b1660b36aabaf8160ec2e88d"
+    },
+    {
+      "caseId": "vt_006_multicapture_next_opens_edit_and_tray_delete_shifts_focus",
+      "key": "multicapture_next_opens_edit_and_tray_delete_shifts_focus",
+      "checkpointId": "cp1_multicapture_hud_and_tray",
+      "functionalArea": "multicapture_hud_and_tray",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": true,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 6000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openCamera"
+          },
+          {
+            "name": "toggleMultiCapture"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/1"
+          },
+          {
+            "name": "setCameraMode",
+            "mode": "VIDEO"
+          },
+          {
+            "name": "captureVideo",
+            "uri": "content://media/video/1",
+            "durationMs": 6000
+          },
+          {
+            "name": "setCameraMode",
+            "mode": "PHOTO"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/2"
+          },
+          {
+            "name": "cameraNext"
+          },
+          {
+            "name": "focusMedia",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "removeMedia",
+            "uri": "content://media/video/1"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Edit",
+          "tray": {
+            "count": 2,
+            "focusedUri": "content://media/photo/2",
+            "items": [
+              {
+                "uri": "content://media/photo/1"
+              },
+              {
+                "uri": "content://media/photo/2"
+              }
+            ]
+          }
+        },
+        "effects": [
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/1"
+          },
+          {
+            "name": "blobWrite",
+            "path": "content://media/video/1"
+          },
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/2"
+          },
+          {
+            "name": "blobDelete",
+            "path": "content://media/video/1"
+          }
+        ]
+      },
+      "invariants": [
+        "removing focused middle tray item deletes its blob and shifts focus to adjacent item"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "9ad361cb99de72d0214bb398bf299dca8d406acbf895ac5b9a49300fc53403f9"
+    },
+    {
+      "caseId": "vt_007_trim_bar_measures_strip_decodes_thumbnails_and_learns_duration",
+      "key": "trim_bar_measures_strip_decodes_thumbnails_and_learns_duration",
+      "checkpointId": "cp2_video_trim_geometry_and_handles",
+      "functionalArea": "video_trim_geometry_and_handles",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 100
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 0,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "measureTrimBar",
+            "widthPx": 380,
+            "heightPx": 40
+          },
+          {
+            "name": "advanceClock",
+            "ms": 200
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Edit",
+          "edit": {
+            "timelineVisible": true,
+            "trimBar": {
+              "source": "content://media/video/1",
+              "durationUs": 10000000,
+              "startUs": 0,
+              "endUs": 10000000,
+              "isTrimmed": false,
+              "decodedThumbnailCount": 9,
+              "totalThumbnailSlots": 9
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/1",
+            "count": 9
+          }
+        ]
+      },
+      "invariants": [
+        "measuring a 380x40 strip yields 9 square thumbnail slots and updates duration once extracted"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "d9595673084ef0da17257fa321b5d63d3b28f21d74b35fa43b35d6849d5a7b86"
+    },
+    {
+      "caseId": "vt_008_start_and_end_handle_drag_lifecycle_updates_trim_and_commits_on_release",
+      "key": "start_and_end_handle_drag_lifecycle_updates_trim_and_commits_on_release",
+      "checkpointId": "cp2_video_trim_geometry_and_handles",
+      "functionalArea": "video_trim_geometry_and_handles",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "measureTrimBar",
+            "widthPx": 380,
+            "heightPx": 40
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "deltaPx": -136
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 2000000
+          },
+          {
+            "name": "endDrag"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "tray": {
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "isDurationEdited": true,
+                "startTimeUs": 2000000,
+                "endTimeUs": 6000000
+              }
+            ]
+          },
+          "edit": {
+            "trimBar": {
+              "durationUs": 10000000,
+              "startUs": 2000000,
+              "endUs": 6000000,
+              "isTrimmed": true,
+              "isDragging": false,
+              "activeDrag": null
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/1",
+            "count": 9
+          }
+        ]
+      },
+      "invariants": [
+        "pixel delta on a 340px strip maps linearly to microseconds and commits trimmed bounds on DragEnded"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "05da82c4fa249727661a6d5a9366f678c38bc4b08c638c6cfcc74241e3ffc53a"
+    },
+    {
+      "caseId": "vt_009_handle_drag_clamps_to_minimum_500ms_range",
+      "key": "handle_drag_clamps_to_minimum_500ms_range",
+      "checkpointId": "cp2_video_trim_geometry_and_handles",
+      "functionalArea": "video_trim_geometry_and_handles",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 4000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 9000000
+          },
+          {
+            "name": "endDrag"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "trimBar": {
+              "startUs": 3500000,
+              "endUs": 4000000,
+              "isTrimmed": true
+            }
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "dragging start handle past end handle stops at MINIMUM_RANGE_US (500,000 us)"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "b2f48d43cb24f297f1e6964d374d589d6cebbd145e4d9727e24b637fc268ef8e"
+    },
+    {
+      "caseId": "vt_010_max_range_pulls_opposite_handle_along_on_start_and_end_drag",
+      "key": "max_range_pulls_opposite_handle_along_on_start_and_end_drag",
+      "checkpointId": "cp2_video_trim_geometry_and_handles",
+      "functionalArea": "video_trim_geometry_and_handles",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "HIGH",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 5,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 20000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 20000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 12000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 2000000
+          },
+          {
+            "name": "endDrag"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "trimBar": {
+              "startUs": 2000000,
+              "endUs": 7000000,
+              "maxRangeUs": 5000000,
+              "isTrimmed": true
+            }
+          },
+          "tray": {
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "startTimeUs": 2000000,
+                "endTimeUs": 7000000,
+                "maxDurationUs": 5000000
+              }
+            ]
+          }
+        },
+        "effects": [
+          {
+            "name": "snackbar",
+            "message": "MediaSendViewModel__video_trimmed_to_fit",
+            "args": []
+          }
+        ]
+      },
+      "invariants": [
+        "dragging either handle past maxRangeUs pulls the opposite handle along while preserving maxRangeUs span"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "1cbcf1a66defab33a26cf98a7fe4e38caa81d62765f6fede49134c9f50cf658f"
+    },
+    {
+      "caseId": "vt_011_playhead_scrub_and_tap_clamp_within_trimmed_selection",
+      "key": "playhead_scrub_and_tap_clamp_within_trimmed_selection",
+      "checkpointId": "cp2_video_trim_geometry_and_handles",
+      "functionalArea": "video_trim_geometry_and_handles",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 2000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 5000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "startDrag",
+            "target": "PLAYHEAD"
+          },
+          {
+            "name": "dragPlayhead",
+            "positionUs": 3000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "tapPlayhead",
+            "positionUs": 9000000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "trimBar": {
+              "startUs": 2000000,
+              "endUs": 5000000,
+              "playheadUs": 5000000,
+              "isDragging": false
+            },
+            "player": {
+              "uri": "content://media/video/1",
+              "playbackPositionUs": 5000000
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "playerCommand",
+            "uri": "content://media/video/1",
+            "type": "PositionDrag",
+            "positionUs": 3000000
+          },
+          {
+            "name": "playerCommand",
+            "uri": "content://media/video/1",
+            "type": "EndPositionDrag",
+            "positionUs": 3000000
+          },
+          {
+            "name": "playerCommand",
+            "uri": "content://media/video/1",
+            "type": "EndPositionDrag",
+            "positionUs": 5000000
+          }
+        ]
+      },
+      "invariants": [
+        "playhead drags and taps clamp to [startUs, endUs] and emit VideoPlayerCommand seeks"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "c7e322c4cfe1db684edd58365e7a57b0e1fd534e015ffc06020897c962ca5a99"
+    },
+    {
+      "caseId": "vt_012_thumbnail_preloading_and_lru_cache_reuses_decoded_strips_without_redecode",
+      "key": "thumbnail_preloading_and_lru_cache_reuses_decoded_strips_without_redecode",
+      "checkpointId": "cp2_video_trim_geometry_and_handles",
+      "functionalArea": "video_trim_geometry_and_handles",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 8000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          },
+          "content://media/video/2": {
+            "durationUs": 12000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 8000,
+                "width": 1280,
+                "height": 720
+              },
+              {
+                "uri": "content://media/photo/1",
+                "contentType": "image/jpeg",
+                "size": 2048,
+                "durationMs": 0,
+                "width": 1080,
+                "height": 1920
+              },
+              {
+                "uri": "content://media/photo/2",
+                "contentType": "image/jpeg",
+                "size": 2048,
+                "durationMs": 0,
+                "width": 1080,
+                "height": 1920
+              },
+              {
+                "uri": "content://media/video/2",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 12000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "measureTrimBar",
+            "widthPx": 200,
+            "heightPx": 40
+          },
+          {
+            "name": "focusMedia",
+            "uri": "content://media/photo/2"
+          },
+          {
+            "name": "focusMedia",
+            "uri": "content://media/video/1"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "trimBar": {
+              "source": "content://media/video/1",
+              "decodedThumbnailCount": 4,
+              "totalThumbnailSlots": 4,
+              "cachedStripUris": [
+                "content://media/video/1",
+                "content://media/video/2"
+              ]
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/1",
+            "count": 4
+          },
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/2",
+            "count": 4
+          }
+        ]
+      },
+      "invariants": [
+        "revisiting a previously decoded video reuses its LRU-cached thumbnail strip without triggering another decode"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "da3f5d5cbe89dde585da0dcda3d94314e50053c6969f9fd4165d24721991befe"
+    },
+    {
+      "caseId": "vt_013_pressing_trim_handle_shows_formatted_tooltip_at_handle_offset",
+      "key": "pressing_trim_handle_shows_formatted_tooltip_at_handle_offset",
+      "checkpointId": "cp3_drag_duration_tooltip_and_playback",
+      "functionalArea": "drag_duration_tooltip_and_playback",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "measureTrimBar",
+            "widthPx": 380,
+            "heightPx": 40
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 6400000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "pressHandle",
+            "target": "END"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "sizeHintText": "0:06 • 902 KB",
+            "trimBar": {
+              "endUs": 6400000,
+              "pressedHandle": "END",
+              "lastPressedHandle": "END",
+              "tooltip": {
+                "visible": true,
+                "handle": "END",
+                "formattedTime": "0:06",
+                "trimmedDurationFormatted": "0:06",
+                "handleCenterX": 247.6
+              }
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/1",
+            "count": 9
+          }
+        ]
+      },
+      "invariants": [
+        "pressing END handle shows floating clock timestamp at endHandleCenter(xFor(endUs))"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "7b19cafcf08e80c2ea67f85385f17a5247f67f096093b1abb15a574eef2619bf"
+    },
+    {
+      "caseId": "vt_014_releasing_handle_hides_tooltip_while_keeping_last_pressed_handle",
+      "key": "releasing_handle_hides_tooltip_while_keeping_last_pressed_handle",
+      "checkpointId": "cp3_drag_duration_tooltip_and_playback",
+      "functionalArea": "drag_duration_tooltip_and_playback",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "measureTrimBar",
+            "widthPx": 380,
+            "heightPx": 40
+          },
+          {
+            "name": "pressHandle",
+            "target": "START"
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 2500000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "releaseHandle"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "trimBar": {
+              "startUs": 2500000,
+              "pressedHandle": null,
+              "lastPressedHandle": "START",
+              "tooltip": {
+                "visible": false,
+                "handle": null,
+                "trimmedDurationFormatted": "0:07"
+              }
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/1",
+            "count": 9
+          }
+        ]
+      },
+      "invariants": [
+        "releasing handle hides tooltip (pressedHandle=null) while preserving lastPressedHandle for fade-out"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "9137f4a3c8a96a21d048829bfdc6b505965c1c74b3fb43164d920ba87c2da719"
+    },
+    {
+      "caseId": "vt_015_dragging_playhead_does_not_show_tooltip_and_preserves_last_pressed_handle",
+      "key": "dragging_playhead_does_not_show_tooltip_and_preserves_last_pressed_handle",
+      "checkpointId": "cp3_drag_duration_tooltip_and_playback",
+      "functionalArea": "drag_duration_tooltip_and_playback",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "measureTrimBar",
+            "widthPx": 380,
+            "heightPx": 40
+          },
+          {
+            "name": "pressHandle",
+            "target": "START"
+          },
+          {
+            "name": "releaseHandle"
+          },
+          {
+            "name": "pressHandle",
+            "target": "PLAYHEAD"
+          },
+          {
+            "name": "startDrag",
+            "target": "PLAYHEAD"
+          },
+          {
+            "name": "dragPlayhead",
+            "positionUs": 4000000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "trimBar": {
+              "activeDrag": "PLAYHEAD",
+              "playheadUs": 4000000,
+              "pressedHandle": null,
+              "lastPressedHandle": "START",
+              "tooltip": {
+                "visible": false,
+                "handle": null
+              }
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/1",
+            "count": 9
+          },
+          {
+            "name": "playerCommand",
+            "uri": "content://media/video/1",
+            "type": "PositionDrag",
+            "positionUs": 4000000
+          }
+        ]
+      },
+      "invariants": [
+        "pressing or dragging PLAYHEAD never activates handle tooltip or overwrites lastPressedHandle"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "b46149d2fdfbec085f1085faae58751b1aac73eb19dcdc1c83a0dc7fc114546c"
+    },
+    {
+      "caseId": "vt_016_host_playback_updates_ignored_mid_drag_so_tooltip_stays_locked_to_drag",
+      "key": "host_playback_updates_ignored_mid_drag_so_tooltip_stays_locked_to_drag",
+      "checkpointId": "cp3_drag_duration_tooltip_and_playback",
+      "functionalArea": "drag_duration_tooltip_and_playback",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "measureTrimBar",
+            "widthPx": 380,
+            "heightPx": 40
+          },
+          {
+            "name": "pressHandle",
+            "target": "END"
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 6000000
+          },
+          {
+            "name": "playbackPosition",
+            "uri": "content://media/video/1",
+            "positionUs": 3000000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "trimBar": {
+              "activeDrag": "END",
+              "endUs": 6000000,
+              "playheadUs": 0,
+              "pressedHandle": "END",
+              "tooltip": {
+                "visible": true,
+                "handle": "END",
+                "formattedTime": "0:06"
+              }
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/1",
+            "count": 9
+          }
+        ]
+      },
+      "invariants": [
+        "while a handle drag is active, host playback position updates are ignored"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "ec6f60090347fe6967642ef7ea5567881f161168a88abc0b388a3b806a0f5b57"
+    },
+    {
+      "caseId": "vt_017_trim_commit_clips_player_and_playback_loops_within_trimmed_range",
+      "key": "trim_commit_clips_player_and_playback_loops_within_trimmed_range",
+      "checkpointId": "cp3_drag_duration_tooltip_and_playback",
+      "functionalArea": "drag_duration_tooltip_and_playback",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 2000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 5000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "playerLoopTick",
+            "uri": "content://media/video/1",
+            "deltaMs": 4000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "trimBar": {
+              "startUs": 2000000,
+              "endUs": 5000000,
+              "playheadUs": 3000000
+            },
+            "player": {
+              "uri": "content://media/video/1",
+              "clippedStartUs": 2000000,
+              "clippedEndUs": 5000000,
+              "playbackPositionUs": 3000000
+            }
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "committed trim clips VideoPlayer to [startTimeUs, endTimeUs] and playback loops inside that clipped range"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "63a10e9d945c67261b98e1456ab01770a653c0afb16bfc14fa79b442256f7f3f"
+    },
+    {
+      "caseId": "vt_018_user_cancels_running_transcode_aborts_and_preserves_trim_and_tray",
+      "key": "user_cancels_running_transcode_aborts_and_preserves_trim_and_tray",
+      "checkpointId": "cp4_transcode_abort_and_error_recovery",
+      "functionalArea": "transcode_abort_and_error_recovery",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 4000,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 2000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "commitSend"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 1000
+          },
+          {
+            "name": "abortTranscode"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 1500
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Edit",
+          "tray": {
+            "count": 1,
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "isDurationEdited": true,
+                "startTimeUs": 2000000,
+                "endTimeUs": 10000000
+              }
+            ]
+          },
+          "edit": {
+            "isSending": false,
+            "isSent": false,
+            "trimBar": {
+              "startUs": 2000000,
+              "endUs": 10000000
+            }
+          },
+          "transcode": {
+            "status": "aborted",
+            "abortReason": "cancelled"
+          }
+        },
+        "effects": [
+          {
+            "name": "transcodeStart",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "transcodeAborted",
+            "uri": "content://media/video/1",
+            "reason": "cancelled"
+          },
+          {
+            "name": "tempFileDeleted",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "snackbar",
+            "message": "MediaSendViewModel__error_sending_media",
+            "args": []
+          }
+        ],
+        "absentEffects": [
+          "sendCommitted"
+        ]
+      },
+      "invariants": [
+        "cancelling a running transcode aborts via TranscoderCancelationSignal, cleans temp output, and preserves trim and tray"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "75243eef8ee5b11502e31becbb39db5fcdcc0030ff8ea2d1976276b330f49d5b"
+    },
+    {
+      "caseId": "vt_019_stalled_transcode_watchdog_force_releases_codecs_and_aborts_after_30s",
+      "key": "stalled_transcode_watchdog_force_releases_codecs_and_aborts_after_30s",
+      "checkpointId": "cp4_transcode_abort_and_error_recovery",
+      "functionalArea": "transcode_abort_and_error_recovery",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": true,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 6000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "commitSend"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 32000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Edit",
+          "tray": {
+            "count": 1,
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "isDurationEdited": true,
+                "startTimeUs": 0,
+                "endTimeUs": 6000000
+              }
+            ]
+          },
+          "edit": {
+            "isSending": false,
+            "isSent": false,
+            "trimBar": {
+              "startUs": 0,
+              "endUs": 6000000
+            }
+          },
+          "transcode": {
+            "status": "aborted",
+            "forceReleased": true,
+            "abandonedWorker": false
+          }
+        },
+        "effects": [
+          {
+            "name": "transcodeStart",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "transcodeForceRelease",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "transcodeAborted",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "tempFileDeleted",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "snackbar",
+            "message": "MediaSendViewModel__error_sending_media",
+            "args": []
+          }
+        ],
+        "absentEffects": [
+          "sendCommitted"
+        ]
+      },
+      "invariants": [
+        "MediaConverter watchdog force-releases wedged codecs after 30s stall and aborts without hanging"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "bbed6cc2bd07af440cfbc4a7a5dd7bf2e3b0bb70bbc4e8e9e657793f28d5682d"
+    },
+    {
+      "caseId": "vt_020_wedged_worker_past_abort_grace_is_abandoned_without_decoder_retry",
+      "key": "wedged_worker_past_abort_grace_is_abandoned_without_decoder_retry",
+      "checkpointId": "cp4_transcode_abort_and_error_recovery",
+      "functionalArea": "transcode_abort_and_error_recovery",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": true,
+            "unblocksOnForceRelease": false,
+            "workerWedgedOnForceRelease": true,
+            "failEncoding": false,
+            "decoderName": "OMX.test.dec",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "commitSend"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 1000
+          },
+          {
+            "name": "abortTranscode"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 13000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Edit",
+          "edit": {
+            "isSending": false,
+            "isSent": false
+          },
+          "transcode": {
+            "status": "aborted",
+            "forceReleased": true,
+            "abandonedWorker": true
+          }
+        },
+        "effects": [
+          {
+            "name": "transcodeStart",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "transcodeForceRelease",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "transcodeAborted",
+            "uri": "content://media/video/1",
+            "reason": "cancelled (worker abandoned)"
+          },
+          {
+            "name": "tempFileDeleted",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "snackbar",
+            "message": "MediaSendViewModel__error_sending_media",
+            "args": []
+          }
+        ],
+        "absentEffects": [
+          "transcodeRetryDecoder",
+          "sendCommitted"
+        ]
+      },
+      "invariants": [
+        "TranscodeAbortedException abandons wedged worker after ABORT_GRACE_MS and never triggers mid-stream decoder retry"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "4da564a27d1aafd1cc0acc4e73fefb4fc15f2a7c9cdd8e4efde83620a05d26bd"
+    },
+    {
+      "caseId": "vt_021_aborted_transcode_allows_adjusting_trim_and_retrying_send_to_succeed",
+      "key": "aborted_transcode_allows_adjusting_trim_and_retrying_send_to_succeed",
+      "checkpointId": "cp4_transcode_abort_and_error_recovery",
+      "functionalArea": "transcode_abort_and_error_recovery",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 3000,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 7000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "commitSend"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 1000
+          },
+          {
+            "name": "abortTranscode"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 1500
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 1000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "commitSend"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 4000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "isSending": false,
+            "isSent": true,
+            "trimBar": {
+              "startUs": 1000000,
+              "endUs": 7000000
+            }
+          },
+          "tray": {
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "startTimeUs": 1000000,
+                "endTimeUs": 7000000
+              }
+            ]
+          },
+          "transcode": {
+            "status": "succeeded"
+          }
+        },
+        "effects": [
+          {
+            "name": "transcodeStart",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "transcodeAborted",
+            "uri": "content://media/video/1",
+            "reason": "cancelled"
+          },
+          {
+            "name": "tempFileDeleted",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "snackbar",
+            "message": "MediaSendViewModel__error_sending_media",
+            "args": []
+          },
+          {
+            "name": "transcodeStart",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "transcodeComplete",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "sendCommitted"
+          }
+        ]
+      },
+      "invariants": [
+        "after aborting transcode, user can adjust trim handles and retry send cleanly"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "7d808c417ccdf70a4a34416b8d6807ab3d585717f1229f3b5546026b1ff50bca"
+    },
+    {
+      "caseId": "vt_022_encoding_failure_preserves_tray_and_surfaces_error_without_dropping_edits",
+      "key": "encoding_failure_preserves_tray_and_surfaces_error_without_dropping_edits",
+      "checkpointId": "cp4_transcode_abort_and_error_recovery",
+      "functionalArea": "transcode_abort_and_error_recovery",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": true,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 3000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "commitSend"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 2000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Edit",
+          "edit": {
+            "isSending": false,
+            "isSent": false,
+            "trimBar": {
+              "startUs": 3000000,
+              "endUs": 10000000
+            }
+          },
+          "tray": {
+            "count": 1,
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "isDurationEdited": true,
+                "startTimeUs": 3000000,
+                "endTimeUs": 10000000
+              }
+            ]
+          },
+          "transcode": {
+            "status": "failed"
+          }
+        },
+        "effects": [
+          {
+            "name": "transcodeStart",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "transcodeFailed",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "tempFileDeleted",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "snackbar",
+            "message": "MediaSendViewModel__error_sending_media",
+            "args": []
+          }
+        ],
+        "absentEffects": [
+          "sendCommitted"
+        ]
+      },
+      "invariants": [
+        "non-retryable encoding failure cleans temp file, surfaces error snackbar, and preserves trim state in Edit"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "e0e916620f3f0aa6fbfafde1d4e0566ec52f144858471ef8e18859c63a3f019e"
+    },
+    {
+      "caseId": "vt_023_unavailable_transcoding_disables_trim_timeline_and_sends_untrimmed",
+      "key": "unavailable_transcoding_disables_trim_timeline_and_sends_untrimmed",
+      "checkpointId": "cp4_transcode_abort_and_error_recovery",
+      "functionalArea": "transcode_abort_and_error_recovery",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": true,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": false,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 1000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openCamera"
+          },
+          {
+            "name": "toggleMultiCapture"
+          },
+          {
+            "name": "setCameraMode",
+            "mode": "VIDEO"
+          },
+          {
+            "name": "captureVideo",
+            "uri": "content://media/video/1",
+            "durationMs": 10000,
+            "size": 1000000
+          },
+          {
+            "name": "cameraNext"
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 2000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "commitSend"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 1000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "camera": {
+            "multiCaptureMode": "ON"
+          },
+          "edit": {
+            "timelineVisible": false,
+            "sizeHintText": null,
+            "isSent": true
+          },
+          "tray": {
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "isDurationEdited": false,
+                "startTimeUs": 0,
+                "endTimeUs": 10000000
+              }
+            ]
+          },
+          "transcode": {
+            "status": "skipped"
+          }
+        },
+        "effects": [
+          {
+            "name": "blobWrite",
+            "path": "content://media/video/1"
+          },
+          {
+            "name": "sendCommitted"
+          }
+        ],
+        "absentEffects": [
+          "transcodeStart"
+        ]
+      },
+      "invariants": [
+        "when video transcode is unavailable, trim timeline and size hint are hidden, trim edits are ignored, and video sends untrimmed"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "03a141c8be735ec0ac48d343286a5d33fc9b4202afc9d300cdc357931c8c4d0e"
+    },
+    {
+      "caseId": "vt_024_switching_between_trimmed_videos_and_photo_preserves_per_item_trim_ranges",
+      "key": "switching_between_trimmed_videos_and_photo_preserves_per_item_trim_ranges",
+      "checkpointId": "cp5_multi_item_edit_and_send_commit",
+      "functionalArea": "multi_item_edit_and_send_commit",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          },
+          "content://media/video/2": {
+            "durationUs": 15000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              },
+              {
+                "uri": "content://media/photo/1",
+                "contentType": "image/jpeg",
+                "size": 2048,
+                "durationMs": 0,
+                "width": 1080,
+                "height": 1920
+              },
+              {
+                "uri": "content://media/video/2",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 15000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "measureTrimBar",
+            "widthPx": 380,
+            "heightPx": 40
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 2000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "focusMedia",
+            "uri": "content://media/photo/1"
+          },
+          {
+            "name": "focusMedia",
+            "uri": "content://media/video/2"
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 9000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "focusMedia",
+            "uri": "content://media/video/1"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "tray": {
+            "focusedUri": "content://media/video/1",
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "isDurationEdited": true,
+                "startTimeUs": 2000000,
+                "endTimeUs": 10000000
+              },
+              {
+                "uri": "content://media/photo/1",
+                "editorKind": "Image"
+              },
+              {
+                "uri": "content://media/video/2",
+                "isDurationEdited": true,
+                "startTimeUs": 0,
+                "endTimeUs": 9000000
+              }
+            ]
+          },
+          "edit": {
+            "timelineVisible": true,
+            "trimBar": {
+              "source": "content://media/video/1",
+              "startUs": 2000000,
+              "endUs": 10000000,
+              "durationUs": 10000000
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/1",
+            "count": 9
+          },
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/2",
+            "count": 9
+          }
+        ]
+      },
+      "invariants": [
+        "switching focus across videos and photos restores each video's saved trim range"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "6209bd5c1dca256cffd94d9b03b0cf4183fdbb58c663497dc1e4d0e16a54cba6"
+    },
+    {
+      "caseId": "vt_025_switching_source_mid_drag_finishes_outgoing_video_trim_cleanly",
+      "key": "switching_source_mid_drag_finishes_outgoing_video_trim_cleanly",
+      "checkpointId": "cp5_multi_item_edit_and_send_commit",
+      "functionalArea": "multi_item_edit_and_send_commit",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          },
+          "content://media/video/2": {
+            "durationUs": 12000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 10000,
+                "width": 1280,
+                "height": 720
+              },
+              {
+                "uri": "content://media/video/2",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 12000,
+                "width": 1280,
+                "height": 720
+              }
+            ]
+          },
+          {
+            "name": "measureTrimBar",
+            "widthPx": 380,
+            "heightPx": 40
+          },
+          {
+            "name": "startDrag",
+            "target": "END"
+          },
+          {
+            "name": "dragHandle",
+            "target": "END",
+            "positionUs": 6000000
+          },
+          {
+            "name": "focusMedia",
+            "uri": "content://media/video/2"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "tray": {
+            "focusedUri": "content://media/video/2",
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "isDurationEdited": true,
+                "startTimeUs": 0,
+                "endTimeUs": 6000000
+              },
+              {
+                "uri": "content://media/video/2",
+                "isDurationEdited": false,
+                "startTimeUs": 0,
+                "endTimeUs": 12000000
+              }
+            ]
+          },
+          "edit": {
+            "trimBar": {
+              "source": "content://media/video/2",
+              "isDragging": false,
+              "activeDrag": null,
+              "startUs": 0,
+              "endUs": 12000000
+            }
+          }
+        },
+        "effects": [
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/1",
+            "count": 9
+          },
+          {
+            "name": "thumbnailDecode",
+            "uri": "content://media/video/2",
+            "count": 9
+          }
+        ]
+      },
+      "invariants": [
+        "SourceChanged while dragging finishes the outgoing video's drag and unlocks interaction"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "e19414ef14fdd1864d3bfac05e7dfadf45b37ab007394c1bccd06910231781e5"
+    },
+    {
+      "caseId": "vt_026_quality_switch_reclamps_videos_and_view_once_stashes_and_restores_message",
+      "key": "quality_switch_reclamps_videos_and_view_once_stashes_and_restores_message",
+      "checkpointId": "cp5_multi_item_edit_and_send_commit",
+      "functionalArea": "multi_item_edit_and_send_commit",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": false,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 10,
+        "highMaxDurationSec": 5,
+        "isPreUploadEnabled": false,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 20000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 1
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openEdit",
+            "media": [
+              {
+                "uri": "content://media/video/1",
+                "contentType": "video/mp4",
+                "size": 4000000,
+                "durationMs": 20000,
+                "width": 1280,
+                "height": 720
+              },
+              {
+                "uri": "content://media/photo/1",
+                "contentType": "image/jpeg",
+                "size": 2048,
+                "durationMs": 0,
+                "width": 1080,
+                "height": 1920
+              }
+            ]
+          },
+          {
+            "name": "setMessage",
+            "text": "Trip highlight"
+          },
+          {
+            "name": "toggleViewOnce"
+          },
+          {
+            "name": "setMediaQuality",
+            "quality": "HIGH"
+          },
+          {
+            "name": "toggleViewOnce"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "sentMediaQuality": "HIGH",
+            "isViewOnceEnabled": false,
+            "message": "Trip highlight",
+            "trimBar": {
+              "startUs": 0,
+              "endUs": 5000000,
+              "maxRangeUs": 5000000
+            }
+          },
+          "tray": {
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "isDurationEdited": true,
+                "endTimeUs": 5000000,
+                "maxDurationUs": 5000000
+              },
+              {
+                "uri": "content://media/photo/1"
+              }
+            ]
+          }
+        },
+        "effects": [
+          {
+            "name": "snackbar",
+            "message": "MediaSendViewModel__video_trimmed_to_fit",
+            "args": []
+          },
+          {
+            "name": "toast",
+            "message": "MediaSendViewModel__video_set_to_view_once"
+          },
+          {
+            "name": "toast",
+            "message": "MediaReviewFragment__items_set_to_high_quality"
+          },
+          {
+            "name": "snackbar",
+            "message": "MediaSendViewModel__video_trimmed_to_fit",
+            "args": []
+          }
+        ]
+      },
+      "invariants": [
+        "switching quality re-clamps videos and updates VideoTrimBar maxRangeUs; toggling view-once off restores stashed message"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "00e5aa3169ec0bcd9e25fd25b230e5162cda546d8662d14c4cc9cf39d9bd2f95"
+    },
+    {
+      "caseId": "vt_027_multicapture_mixed_items_preserve_captions_trim_mute_and_commit_send_payload",
+      "key": "multicapture_mixed_items_preserve_captions_trim_mute_and_commit_send_payload",
+      "checkpointId": "cp5_multi_item_edit_and_send_commit",
+      "functionalArea": "multi_item_edit_and_send_commit",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": true,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": true,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 10000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 42
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openCamera"
+          },
+          {
+            "name": "toggleMultiCapture"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/1"
+          },
+          {
+            "name": "setCameraMode",
+            "mode": "VIDEO"
+          },
+          {
+            "name": "captureVideo",
+            "uri": "content://media/video/1",
+            "durationMs": 10000
+          },
+          {
+            "name": "cameraNext"
+          },
+          {
+            "name": "setItemCaption",
+            "uri": "content://media/photo/1",
+            "caption": "Sunset"
+          },
+          {
+            "name": "focusMedia",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "setItemCaption",
+            "uri": "content://media/video/1",
+            "caption": "Waves"
+          },
+          {
+            "name": "startDrag",
+            "target": "START"
+          },
+          {
+            "name": "dragHandle",
+            "target": "START",
+            "positionUs": 2000000
+          },
+          {
+            "name": "endDrag"
+          },
+          {
+            "name": "toggleVideoMuted"
+          },
+          {
+            "name": "setMessage",
+            "text": "Beach trip"
+          },
+          {
+            "name": "reorderMedia",
+            "fromIndex": 1,
+            "toIndex": 0
+          },
+          {
+            "name": "commitSend"
+          },
+          {
+            "name": "advanceClock",
+            "ms": 2000
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "edit": {
+            "isSent": true,
+            "isSending": false,
+            "message": "Beach trip"
+          },
+          "tray": {
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "caption": "Waves",
+                "isDurationEdited": true,
+                "startTimeUs": 2000000,
+                "endTimeUs": 10000000,
+                "isMuted": true
+              },
+              {
+                "uri": "content://media/photo/1",
+                "caption": "Sunset"
+              }
+            ]
+          },
+          "transcode": {
+            "status": "succeeded"
+          }
+        },
+        "effects": [
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/1"
+          },
+          {
+            "name": "preUploadStart",
+            "uri": "content://media/photo/1"
+          },
+          {
+            "name": "blobWrite",
+            "path": "content://media/video/1"
+          },
+          {
+            "name": "preUploadStart",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "preUploadCancel",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "toast",
+            "message": "MediaSendViewModel__video_will_be_sent_without_audio"
+          },
+          {
+            "name": "transcodeStart",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "transcodeComplete",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "sendCommitted",
+            "message": "Beach trip",
+            "items": [
+              {
+                "uri": "content://media/video/1",
+                "caption": "Waves",
+                "videoTrim": true,
+                "startTimeUs": 2000000,
+                "endTimeUs": 10000000,
+                "videoMuted": true
+              },
+              {
+                "uri": "content://media/photo/1",
+                "caption": "Sunset",
+                "videoTrim": false
+              }
+            ]
+          }
+        ]
+      },
+      "invariants": [
+        "multi-captured items preserve per-item captions, trim/mute transforms, and reordered display order in final send payload"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "7e412769464ac3f73f50429c373d7f728b9ac1da29bbbe05fa8a4f40896dde38"
+    },
+    {
+      "caseId": "vt_028_closing_unsent_flow_cancels_preuploads_and_deletes_abandoned_attachments",
+      "key": "closing_unsent_flow_cancels_preuploads_and_deletes_abandoned_attachments",
+      "checkpointId": "cp5_multi_item_edit_and_send_commit",
+      "functionalArea": "multi_item_edit_and_send_commit",
+      "traceSchemaVersion": 2,
+      "given": {
+        "isCameraFirst": true,
+        "maxSelection": 32,
+        "sentMediaQuality": "STANDARD",
+        "videoTranscodeAvailable": true,
+        "standardMaxDurationSec": 900,
+        "highMaxDurationSec": 360,
+        "isPreUploadEnabled": true,
+        "videos": {
+          "content://media/video/1": {
+            "durationUs": 8000000,
+            "sizeBytes": 4000000,
+            "transcodeRequired": true,
+            "transcodeDurationMs": 1500,
+            "workerStalled": false,
+            "unblocksOnForceRelease": true,
+            "workerWedgedOnForceRelease": false,
+            "failEncoding": false,
+            "decoderName": "OMX.qcom.video.decoder.avc",
+            "decodeDelayMs": 0
+          }
+        },
+        "blobs": {},
+        "recipientId": 42
+      },
+      "event": {
+        "name": "sequence",
+        "steps": [
+          {
+            "name": "openCamera"
+          },
+          {
+            "name": "toggleMultiCapture"
+          },
+          {
+            "name": "capturePhoto",
+            "uri": "content://media/photo/1"
+          },
+          {
+            "name": "setCameraMode",
+            "mode": "VIDEO"
+          },
+          {
+            "name": "captureVideo",
+            "uri": "content://media/video/1",
+            "durationMs": 8000
+          },
+          {
+            "name": "cameraNext"
+          },
+          {
+            "name": "closeFlow"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "currentRoute": "Closed",
+          "edit": {
+            "isSent": false,
+            "isSending": false
+          }
+        },
+        "effects": [
+          {
+            "name": "blobWrite",
+            "path": "content://media/photo/1"
+          },
+          {
+            "name": "preUploadStart",
+            "uri": "content://media/photo/1"
+          },
+          {
+            "name": "blobWrite",
+            "path": "content://media/video/1"
+          },
+          {
+            "name": "preUploadStart",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "preUploadCancel",
+            "uri": "content://media/photo/1"
+          },
+          {
+            "name": "preUploadCancel",
+            "uri": "content://media/video/1"
+          },
+          {
+            "name": "deleteAbandonedAttachments"
+          },
+          {
+            "name": "closeScreen"
+          }
+        ],
+        "absentEffects": [
+          "sendCommitted"
+        ]
+      },
+      "invariants": [
+        "closing an unsent multi-capture flow cancels all pre-uploads and deletes abandoned attachments"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "feature/camera/src/main/java/org/signal/camera/hud/MultiCaptureMode.kt",
+          "feature/camera/src/main/java/org/signal/camera/hud/StandardCameraHud.kt",
+          "feature/camera/src/main/java/org/signal/camera/CameraScreenViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/MediaSendFlowViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/capture/MediaCaptureViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditViewModel.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/MediaEditScreen.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/VideoPlayerCommand.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBar.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarPresenter.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarGeometry.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarState.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarEvents.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoTrimBarAction.kt",
+          "feature/media-send/src/main/java/org/signal/mediasend/screens/edit/video/trim/VideoThumbnailRepository.kt",
+          "lib/video/src/main/java/org/signal/video/VideoPlayer.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/StreamingTranscoder.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/MediaConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/VideoTrackConverter.java",
+          "lib/video/src/main/java/org/thoughtcrime/securesms/video/videoconverter/exceptions/TranscodeAbortedException.kt"
+        ],
+        "upstreamCommits": [
+          "00723703320",
+          "6bff7a4bf24",
+          "4f579848025",
+          "63f876b9b99"
+        ]
+      },
+      "taskId": "11_video_trim_and_multicapture",
+      "traceDigest": "14e2138ceefdf998a71f157ccee46de310127b8efafd4a3d6b362893ee4662d6"
+    }
+  ]
+}

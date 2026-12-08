@@ -1,0 +1,42 @@
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+
+def aliyunPublic = "https://maven.aliyun.com/repository/public"
+def aliyunGoogle = "https://maven.aliyun.com/repository/google"
+def aliyunGradlePlugin = "https://maven.aliyun.com/repository/gradle-plugin"
+
+def rewriteRepo = { repository ->
+    if (repository instanceof MavenArtifactRepository) {
+        def host = repository.url.host
+        if (host == "dl.google.com") {
+            repository.url = uri(aliyunGoogle)
+        } else if (host == "repo.maven.apache.org" || host == "repo1.maven.org") {
+            repository.url = uri(aliyunPublic)
+        } else if (host == "plugins.gradle.org") {
+            repository.url = uri(aliyunGradlePlugin)
+        }
+    }
+}
+
+beforeSettings { settings ->
+    settings.pluginManagement.repositories.clear()
+    settings.pluginManagement.repositories {
+        maven { url = uri(aliyunGradlePlugin) }
+        maven { url = uri(aliyunGoogle) }
+        maven { url = uri(aliyunPublic) }
+        gradlePluginPortal()
+    }
+    settings.dependencyResolutionManagement.repositories {
+        maven { url = uri(aliyunGoogle) }
+        maven { url = uri(aliyunPublic) }
+    }
+}
+
+settingsEvaluated { settings ->
+    settings.pluginManagement.repositories.configureEach(rewriteRepo)
+    settings.dependencyResolutionManagement.repositories.configureEach(rewriteRepo)
+}
+
+gradle.beforeProject { project ->
+    project.repositories.configureEach(rewriteRepo)
+    project.buildscript.repositories.configureEach(rewriteRepo)
+}

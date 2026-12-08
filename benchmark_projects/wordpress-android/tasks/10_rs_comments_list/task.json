@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "projectId": "wordpress-android",
+  "taskId": "10_rs_comments_list",
+  "title": "Experimental comments list on wordpress-rs with search and batch moderation",
+  "status": "calibrating",
+  "android": {
+    "repository": "https://github.com/wordpress-mobile/WordPress-Android.git",
+    "baseRef": "26.9",
+    "baseCommit": "510f1cddc186a486ffa9559018578a644d303d96",
+    "finalRef": "27.0",
+    "finalCommit": "315af65f7930933563db32ed028ac3eb929063eb"
+  },
+  "functionalAreas": [
+    "batch_moderation",
+    "batch_moderation_failure",
+    "detail_navigation",
+    "errors",
+    "first_page",
+    "paging",
+    "paging_concurrency",
+    "search",
+    "selection"
+  ],
+  "handoff": {
+    "requirement": "requirement.md",
+    "evidence": "evidence.json",
+    "transitions": "transitions.json",
+    "integrationContract": "integration_contract.md"
+  },
+  "publicScenarioCaseIds": [
+    "rc_001_experimental_list_loads_first_page_of_all",
+    "rc_002_load_more_appends_next_page",
+    "rc_013_trash_needs_confirmation_then_moderates_and_refreshes"
+  ],
+  "agentInputPolicy": {
+    "revision": 1,
+    "publicScenarios": "examples only",
+    "hiddenScenarios": 28,
+    "reason": "built with hidden scenarios from the start (difficulty policy, 2026-11-09)"
+  },
+  "construction": "kit-v2 (larger scope): focused ports of the upstream 26.9 legacy list and 27.0 rs list sources with the REST API, network and main-thread clock behind fixture leaves (asynchronous, deferrable responses); ArkTS ports the same code.",
+  "branchException": {
+    "baseIsAncestorOfFinal": false,
+    "mergeBase": "c376c3e5845bedd702386bc3a8839cb1d9f7bf60",
+    "explanation": "WordPress cuts every release from its own release branch, so tag 26.9 is not an ancestor of 27.0. 26.9 carries 20 release-branch commits past the merge-base; neither 26.9 nor the merge-base contains ui/commentsrs (0 files) while 27.0 has 9, and none of the feature commits (ae87e14e21e, 3a5f5794cc2, e23d0583529, 4c38cbecff9) are contained in 26.9. 26.9 is the newest release tag without the behavior."
+  },
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_initial_load_errors_and_detail",
+      "order": 1,
+      "title": "Initial tab load, error retry & comment detail",
+      "description": "Load first page of comments, surface first-load/refresh errors with retry, and seed detail navigation.",
+      "caseIds": [
+        "rc_001_experimental_list_loads_first_page_of_all",
+        "rc_018_opening_comment_seeds_browsing_session",
+        "rc_019_refresh_error_keeps_rows_and_offers_retry",
+        "rc_020_first_load_error_shows_error_state",
+        "rc_027_tab_switch_loads_pending_once_and_preserves_cached_all"
+      ]
+    },
+    {
+      "checkpointId": "cp2_pagination_and_concurrency",
+      "order": 2,
+      "title": "Pagination, shifted-page dedupe & concurrency",
+      "description": "Append pages, deduplicate shifted server inserts, auto-advance empty deltas, and drop stale in-flight pages on refresh.",
+      "caseIds": [
+        "rc_002_load_more_appends_next_page",
+        "rc_003_shifted_page_is_deduplicated",
+        "rc_004_page_without_new_rows_auto_advances",
+        "rc_005_load_more_landing_after_refresh_is_discarded",
+        "rc_006_refresh_while_first_page_in_flight_is_ignored",
+        "rc_028_load_more_error_offers_retry_and_recovers"
+      ]
+    },
+    {
+      "checkpointId": "cp3_comment_search",
+      "order": 3,
+      "title": "Debounced comment search & search paging",
+      "description": "Enforce 3-char minimum and debounce, preserve whitespace edits, query across tab switches, paginate search, and restore tab on close.",
+      "caseIds": [
+        "rc_007_search_waits_for_three_characters_and_debounce",
+        "rc_008_short_query_clears_list_without_searching",
+        "rc_009_whitespace_edit_keeps_results",
+        "rc_010_closing_search_restores_tab_immediately",
+        "rc_025_switching_tabs_while_searching_queries_new_tab",
+        "rc_026_search_paging_appends_next_page_with_query"
+      ]
+    },
+    {
+      "checkpointId": "cp4_multi_selection_state",
+      "order": 4,
+      "title": "Multi-selection mode & tab isolation",
+      "description": "Compute tab/status-specific bulk actions, toggle on tap during selection, clear selection on tab switch, and exit cleanly.",
+      "caseIds": [
+        "rc_011_selection_actions_depend_on_tab_and_status",
+        "rc_012_tab_change_clears_selection",
+        "rc_022_clear_selection_exits_selection_mode_without_moderating",
+        "rc_023_tap_while_selecting_toggles_instead_of_opening_detail",
+        "rc_029_open_search_clears_selection",
+        "rc_030_pull_to_refresh_clears_selection"
+      ]
+    },
+    {
+      "checkpointId": "cp5_batch_moderation_and_recovery",
+      "order": 5,
+      "title": "Batch moderation, confirmation & partial-failure recovery",
+      "description": "Confirm trash/delete actions, synchronize loaded tabs, block offline moderation, and reselect failed items on partial failures.",
+      "caseIds": [
+        "rc_013_trash_needs_confirmation_then_moderates_and_refreshes",
+        "rc_014_dismissed_confirmation_keeps_selection",
+        "rc_015_partial_failure_reselects_failed_comments",
+        "rc_016_offline_batch_action_is_blocked",
+        "rc_017_delete_from_trash_refreshes_every_loaded_tab",
+        "rc_021_single_comment_moderation_failure_uses_singular_snackbar",
+        "rc_024_spam_tab_not_spam_moves_comment_and_refreshes_loaded_tabs",
+        "rc_031_untrash_on_trashed_tab_restores_without_confirmation"
+      ]
+    }
+  ]
+}

@@ -55,6 +55,13 @@ interface AuthorRequest { authorIds: number[]; }
 interface AuthorObserved { surface: string; selection: string; persistedSelection: string; request: AuthorRequest; reloadCount: number; }
 interface HierarchyRow { id: number; indent: number; }
 interface HierarchyObserved { surface: string; rows: HierarchyRow[]; }
+interface ScheduledRow { id: number; indent: number; statusLabel: string; }
+interface ScheduledObserved {
+  surface: string; selectedTab: string; rows: ScheduledRow[]; loading: boolean; request: OpenRequest;
+}
+interface BlankSearchObserved {
+  surface: string; searchActive: boolean; query: string; selectedTab: string; rows: number[]; searchRequestCount: number;
+}
 interface MenuBefore { pageId: number; status: string; }
 interface MenuObserved { surface: string; actions: string[]; excludedActions: string[]; }
 interface TrashBefore { publishedRows: number[]; trashCalls: number; }
@@ -159,6 +166,15 @@ export function prepareSemanticCase(key: string): void {
   } else if (key === 'trash_failure_retry') {
     service.fetchOutcomes.push(success([page(13)]));
     service.trashFailures.push(true, false);
+  } else if (key === 'scheduled_date_order') {
+    persistent.tab = 'scheduled';
+    service.fetchOutcomes.push(success([page(21, 0, 'scheduled'), page(22, 21, 'scheduled')]));
+  } else if (key === 'blank_search_clears_results') {
+    persistent.tab = 'drafts';
+    service.fetchOutcomes.push(success([page(3, 0, 'draft')]), success([page(7, 0, 'scheduled')]));
+  } else if (key === 'trashed_page_menu') {
+    persistent.tab = 'trashed';
+    service.fetchOutcomes.push(success([page(14, 0, 'trashed')]));
   } else {
     throw new Error(`unknown semantic case: ${key}`);
   }
@@ -208,6 +224,9 @@ export async function runSemanticCase(key: string): Promise<SemanticPayload> {
   if (key === 'menu_eligibility') return menuEligibility(key, owner);
   if (key === 'trash_success') return trashSuccess(key, owner);
   if (key === 'trash_failure_retry') return trashFailureRetry(key, owner);
+  if (key === 'scheduled_date_order') return scheduledDateOrder(key, owner);
+  if (key === 'blank_search_clears_results') return blankSearchClearsResults(key, owner);
+  if (key === 'trashed_page_menu') return trashedPageMenu(key, owner);
   throw new Error(`unknown semantic case: ${key}`);
 }
 
@@ -381,4 +400,63 @@ async function trashFailureRetry(key: string, owner: PagesPageOwner): Promise<Se
     { invariant: 'retry uses the same page identity', passed: activeService.trashIds.length === 2 && activeService.trashIds[0] === 13 && activeService.trashIds[1] === 13, evidence: JSON.stringify(activeService.trashIds) },
     { invariant: 'only the controlled external leaf supplies outcomes', passed: activeService.trashFailures.length === 0, evidence: 'controlled leaf outcome queue consumed' }
   ], ['PagesPageOwner.chooseTrash', 'PagesPageOwner.confirmTrash', 'PagesPageOwner.retryTrash', 'PagesController.confirmTrash']);
+}
+
+async function scheduledDateOrder(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
+  const store = owner.store();
+  const request = activeService.requests.length > 0 ? activeService.requests[0] : emptyRequest();
+  const rows: ScheduledRow[] = store.rows.map(row => {
+    const item: ScheduledRow = { id: row.page.id, indent: row.indent, statusLabel: row.statusLabel };
+    return item;
+  });
+  const openRequest: OpenRequest = {
+    entity: request.entity, statuses: request.statuses, orderBy: request.orderBy,
+    order: request.order, pageSize: request.pageSize
+  };
+  const observed: ScheduledObserved = {
+    surface: store.surface,
+    selectedTab: store.selectedTab,
+    rows: rows,
+    loading: store.loading,
+    request: openRequest
+  };
+  const before: RowsSnapshot = { rows: [] };
+  const after: RowsSnapshot = { rows: ids(owner) };
+  return payload(key, owner, before, after, observed, activeService.effects.slice(), [
+    { invariant: 'scheduled requests sort by date ascending', passed: request.orderBy === 'date' && request.order === 'ascending', evidence: JSON.stringify(openRequest) },
+    { invariant: 'non-published tabs keep rows flat even when parentId is set', passed: store.rows.length === 2 && store.rows.every(row => row.indent === 0), evidence: JSON.stringify(rows) },
+    { invariant: 'no posts request is dispatched', passed: request.entity === 'pages', evidence: request.entity }
+  ], ['PagesPageOwner.aboutToAppear', 'PagesController.open', 'PagesController.loadTab', 'PagesController.buildRows']);
+}
+
+async function blankSearchClearsResults(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
+  owner.openSearch();
+  await owner.updateSearch('hello', 250);
+  const before: CloseBefore = { selectedTab: owner.store().selectedTab, query: owner.store().query, rows: ids(owner) };
+  const requestCount = activeService.requests.length;
+  await owner.updateSearch('', 300);
+  const observed: BlankSearchObserved = {
+    surface: owner.store().surface,
+    searchActive: owner.store().searchActive,
+    query: owner.store().query,
+    selectedTab: owner.store().selectedTab,
+    rows: ids(owner),
+    searchRequestCount: activeService.requests.length - requestCount
+  };
+  return payload(key, owner, before, observed, observed, activeService.effects.slice(), [
+    { invariant: 'blanking the search query clears prior search results without dispatching a request', passed: observed.rows.length === 0 && observed.searchRequestCount === 0, evidence: JSON.stringify(observed) },
+    { invariant: 'search mode and the selected tab remain active', passed: observed.searchActive && observed.selectedTab === 'drafts', evidence: `${observed.searchActive}:${observed.selectedTab}` }
+  ], ['PagesPageOwner.openSearch', 'PagesPageOwner.updateSearch', 'PagesController.updateSearch']);
+}
+
+async function trashedPageMenu(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
+  const before: MenuBefore = { pageId: 14, status: 'trashed' };
+  owner.openMenu(14);
+  const actions = owner.store().menu.actions.slice();
+  const excluded = ['view', 'set_parent', 'trash', 'duplicate'].filter((action: string) => actions.indexOf(action) < 0);
+  const observed: MenuObserved = { surface: owner.store().surface, actions: actions, excludedActions: excluded };
+  return payload(key, owner, before, observed, observed, activeService.effects.slice(), [
+    { invariant: 'trashed pages expose only restore and permanent delete', passed: JSON.stringify(actions) === '["move_to_draft","delete_permanently"]', evidence: JSON.stringify(actions) },
+    { invariant: 'standard editing actions are excluded for trashed pages', passed: JSON.stringify(excluded) === '["view","set_parent","trash","duplicate"]', evidence: JSON.stringify(excluded) }
+  ], ['PagesPageOwner.openMenu', 'PagesController.openMenu', 'PagesController.menuActions']);
 }

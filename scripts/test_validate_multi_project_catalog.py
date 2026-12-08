@@ -39,19 +39,12 @@ class MultiProjectCatalogTest(unittest.TestCase):
                 "projectId": "app", "source": source, "status": "calibrating",
                 "acceptedTaskIds": ["01_feature"], "excludedTaskIds": []
             })
-            self.write(root, "app/tasks/01_feature/task.json", {
-                "projectId": "app", "taskId": "01_feature",
-                "android": {"repository": source, "baseRef": "v1", "baseCommit": "a",
-                            "finalRef": "v2", "finalCommit": "b"},
-                "handoff": {"requirement": "requirement.md", "evidence": "evidence.json",
-                            "transitions": "transitions.json", "observerRules": "observer_rules.json"}
-            })
-            for name in ("requirement.md", "evidence.json", "observer_rules.json"):
-                (root / "app/tasks/01_feature" / name).write_text("{}", encoding="utf-8")
             cases = []
             for index, key in enumerate(("open", "load", "save", "failure", "retry", "complete"), 1):
+                cp_idx = (index - 1) // 2 + 1
                 case = {
-                    "caseId": f"case_{index}", "key": key, "given": {"step": index - 1},
+                    "caseId": f"case_{index}", "key": key, "checkpointId": f"cp{cp_idx}_phase",
+                    "given": {"step": index - 1},
                     "event": {"name": key}, "expected": {"step": index}, "invariants": ["identity preserved"]
                 }
                 semantic = {name: case[name] for name in ("key", "given", "event", "expected")}
@@ -59,7 +52,23 @@ class MultiProjectCatalogTest(unittest.TestCase):
                 encoded = json.dumps(semantic, sort_keys=True, separators=(",", ":"))
                 case["traceDigest"] = hashlib.sha256(encoded.encode()).hexdigest()
                 cases.append(case)
-            contract = {"taskId": "01_feature", "owner": "evaluator", "cases": cases}
+            checkpoints = [
+                {"checkpointId": "cp1_phase", "order": 1, "title": "Phase 1", "description": "Open and load.", "caseIds": ["case_1", "case_2"]},
+                {"checkpointId": "cp2_phase", "order": 2, "title": "Phase 2", "description": "Save and handle failure.", "caseIds": ["case_3", "case_4"]},
+                {"checkpointId": "cp3_phase", "order": 3, "title": "Phase 3", "description": "Retry and complete.", "caseIds": ["case_5", "case_6"]},
+            ]
+            task_json = {
+                "projectId": "app", "taskId": "01_feature",
+                "android": {"repository": source, "baseRef": "v1", "baseCommit": "a",
+                            "finalRef": "v2", "finalCommit": "b"},
+                "checkpoints": checkpoints,
+                "handoff": {"requirement": "requirement.md", "evidence": "evidence.json",
+                            "transitions": "transitions.json", "observerRules": "observer_rules.json"}
+            }
+            self.write(root, "app/tasks/01_feature/task.json", task_json)
+            for name in ("requirement.md", "evidence.json", "observer_rules.json"):
+                (root / "app/tasks/01_feature" / name).write_text("{}", encoding="utf-8")
+            contract = {"taskId": "01_feature", "owner": "evaluator", "checkpoints": checkpoints, "cases": cases}
             self.write(root, "app/tasks/01_feature/transitions.json", contract)
             self.write(root, "app/migrations/01_feature/canonical/transitions.json", contract)
             for platform in ("android", "arkts"):
@@ -99,6 +108,73 @@ class MultiProjectCatalogTest(unittest.TestCase):
                             "buildCommand": ["build"], "semanticCommandDeferred": ["test"]}
             })
             self.assertEqual([], validator.validate(root))
+
+    def test_candidate_task_and_public_scenario_case_ids_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = "https://example.test/app.git"
+            self.write(root, "catalog.json", {"projects": [{
+                "projectId": "app", "source": source, "catalog": "app/catalog.json"
+            }]})
+            self.write(root, "app/catalog.json", {
+                "projectId": "app", "source": source, "status": "calibrating",
+                "acceptedTaskIds": [], "candidateTaskIds": ["01_cand"], "excludedTaskIds": []
+            })
+            cases = []
+            for index, key in enumerate(("open", "load", "save", "failure", "retry", "complete"), 1):
+                cp_idx = (index - 1) // 2 + 1
+                case = {
+                    "caseId": f"case_{index}", "key": key, "checkpointId": f"cp{cp_idx}_phase",
+                    "given": {"step": index - 1},
+                    "event": {"name": key}, "expected": {"step": index}, "invariants": ["identity preserved"]
+                }
+                semantic = {"taskId": "01_cand", "key": key, "given": case["given"],
+                            "event": case["event"], "expected": case["expected"]}
+                encoded = json.dumps(semantic, sort_keys=True, separators=(",", ":"))
+                case["traceDigest"] = hashlib.sha256(encoded.encode()).hexdigest()
+                cases.append(case)
+            checkpoints = [
+                {"checkpointId": "cp1_phase", "order": 1, "title": "Phase 1", "description": "Open and load.", "caseIds": ["case_1", "case_2"]},
+                {"checkpointId": "cp2_phase", "order": 2, "title": "Phase 2", "description": "Save and fail.", "caseIds": ["case_3", "case_4"]},
+                {"checkpointId": "cp3_phase", "order": 3, "title": "Phase 3", "description": "Retry and complete.", "caseIds": ["case_5", "case_6"]},
+            ]
+            self.write(root, "app/tasks/01_cand/task.json", {
+                "projectId": "app", "taskId": "01_cand",
+                "android": {"repository": source, "baseRef": "v1", "baseCommit": "a",
+                            "finalRef": "v2", "finalCommit": "b"},
+                "checkpoints": checkpoints,
+                "handoff": {"requirement": "requirement.md", "evidence": "evidence.json",
+                            "transitions": "transitions.json"},
+                "publicScenarioCaseIds": ["case_1", "missing_case"]
+            })
+            for name in ("requirement.md", "evidence.json"):
+                (root / "app/tasks/01_cand" / name).write_text("{}", encoding="utf-8")
+            contract = {"taskId": "01_cand", "owner": "evaluator", "checkpoints": checkpoints, "cases": cases}
+            self.write(root, "app/tasks/01_cand/transitions.json", contract)
+            self.write(root, "app/migrations/01_cand/canonical/transitions.json", contract)
+            for platform in ("android", "arkts"):
+                for role in ("base", "final"):
+                    (root / f"app/migrations/01_cand/{platform}/{role}").mkdir(parents=True)
+            self.write(root, "app/migrations/01_cand/execution.json", {
+                "android": {"baseProject": "android/base", "finalProject": "android/final",
+                            "buildCommand": ["build"], "semanticCommand": ["test", "{project}"]},
+                "arkts": {"baseProject": "arkts/base", "finalProject": "arkts/final",
+                          "buildCommand": ["build"], "semanticCommand": ["test", "{project}"]},
+            })
+            errors = validator.validate(root)
+            self.assertTrue(any("unknown publicScenarioCaseIds" in err for err in errors), errors)
+
+            # Fix publicScenarioCaseIds to strict subset of valid cases
+            task_json = json.loads((root / "app/tasks/01_cand/task.json").read_text())
+            task_json["publicScenarioCaseIds"] = ["case_1", "case_4"]
+            self.write(root, "app/tasks/01_cand/task.json", task_json)
+            self.assertEqual([], validator.validate(root))
+
+            # Reject exposing all cases as public
+            task_json["publicScenarioCaseIds"] = [f"case_{i}" for i in range(1, 7)]
+            self.write(root, "app/tasks/01_cand/task.json", task_json)
+            errors_all_pub = validator.validate(root)
+            self.assertTrue(any("strictly smaller" in err for err in errors_all_pub), errors_all_pub)
 
 
 if __name__ == "__main__":

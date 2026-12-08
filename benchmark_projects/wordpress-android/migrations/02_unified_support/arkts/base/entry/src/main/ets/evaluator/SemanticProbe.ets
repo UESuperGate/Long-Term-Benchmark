@@ -35,6 +35,9 @@ function invariantNames(key: string): string[] {
   if (key === 'concurrent_guard') return ['the sending guard is set before asynchronous work begins', 'the second event cannot reach the repository or external leaf'];
   if (key === 'draft_lifecycle') return ['page recreation reuses the production view model', 'draft state from conversation 9 never appears in conversation 10'];
   if (key === 'detail_affordances') return ['affordances derive from status and reply capability', 'closed tickets cannot dispatch replies'];
+  if (key === 'list_empty_state') return ['an empty conversation list resolves without error', 'the repository body reaches the controlled service leaf'];
+  if (key === 'bot_reply_failure_rollback') return ['failed bot creation rolls back the optimistic user question', 'the unsent bot question is restored to the draft and no conversation is added to the list'];
+  if (key === 'reply_preserves_newer_draft') return ['a failed reply does not overwrite newer draft text typed while sending', 'only the optimistic message is rolled back'];
   throw new Error(`unknown semantic case: ${key}`);
 }
 

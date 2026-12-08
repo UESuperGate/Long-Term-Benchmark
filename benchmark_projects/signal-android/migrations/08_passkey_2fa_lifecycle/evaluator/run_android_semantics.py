@@ -63,6 +63,13 @@ def semantic_checks(key: str, episode: dict[str, Any]) -> list[bool]:
                 action=={"name":"verified","method":"passkey"}]
     if key == "verify_assertion_rejected":
         return [count(episode,"verifyPasskey")==1 and count(episode,"markVerified")==0, state.get("dialog")=="passkey_failed" and after["persistence"].get("verified") is False, after["actions"]==[]]
+    if key == "finish_capacity_reached":
+        raw_dialog=state.get("dialog",{}); dialog=raw_dialog if isinstance(raw_dialog,dict) else {}
+        return [dialog.get("name")=="max_two_factor_methods" and dialog.get("maxMethods")==10, after["actions"]==[], count(episode,"finishWebAuthnRegistration")==1]
+    if key == "provider_creation_failure":
+        return [state.get("dialog")=="none", action=={"name":"show_passkey_creation_failed"}, count(episode,"finishWebAuthnRegistration")==0]
+    if key == "verified_reminder_waits_183_days":
+        return [state.get("visible") is False, state.get("intervalDays")==183 and state.get("snoozeDays")==7, count(episode,"readReminderState")==1]
     return [state.get("visible") is True, state.get("intervalDays")==14 and state.get("snoozeDays")==7, count(episode,"readReminderState")==1]
 
 def run(project: Path, role: str, output: Path) -> int:

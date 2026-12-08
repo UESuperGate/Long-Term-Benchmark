@@ -90,6 +90,18 @@ function inputFor(key: string): Record<string, Object> {
   if (key === 'login_then_refresh_retries_sync_to_completion') {
     return record('{"given":{"selectedTab":"ALL_ARTICLES","articleRows":[],"account":{"isLoggedIn":true,"isTemporary":false,"userName":"Ada"},"previousRefreshAttempt":{"outcome":"login_prompt","syncStarted":false},"isRefreshing":false,"readingListSyncEnabled":false,"onboarding":"SyncReminder","nextSyncCompletion":"held"},"event":{"name":"retryPullToRefreshAndCompleteSync"}}');
   }
+  if (key === 'search_before_debounce_returns_empty') {
+    return record('{"given":{"selectedTab":"ALL_ARTICLES","searchQuery":null,"searchDebounceMillis":150,"articleRows":["en:Cafe","en:Tea"],"collectionTitles":["Cafe Collection"]},"event":{"name":"enterSavedSearchQuery","query":"cafe","observeAfterMillis":100}}');
+  }
+  if (key === 'select_all_empty_visible_rows') {
+    return record('{"given":{"selectedTab":"ALL_ARTICLES","selectedArticleFilter":"NOT_IN_COLLECTION","visibleArticleRows":[],"selection":{"enabled":true,"selectedPageIds":[]}},"event":{"name":"selectAllVisibleRows"}}');
+  }
+  if (key === 'empty_surface_after_sync_clears_rows') {
+    return record('{"given":{"roomLists":[{"title":"Saved","isDefault":true,"articles":[]}]},"event":{"name":"openSavedSurface"}}');
+  }
+  if (key === 'sync_retry_from_collections_switches_to_all_articles') {
+    return record('{"given":{"selectedTab":"COLLECTIONS","articleRows":[],"account":{"isLoggedIn":true,"isTemporary":false,"userName":"Ada"},"previousRefreshAttempt":{"outcome":"login_prompt","syncStarted":false},"isRefreshing":false,"readingListSyncEnabled":false,"onboarding":"SyncReminder","nextSyncCompletion":"held"},"event":{"name":"retryPullToRefreshAndCompleteSync"}}');
+  }
   throw new Error('Unknown runtime case: ' + key);
 }
 
@@ -101,13 +113,16 @@ function fixture(key: string): SavedFixture {
   const persistence: Record<string, Object> = {};
   state['selectedTab'] = typeof given['selectedTab'] === 'string' ? given['selectedTab'] : 'ALL_ARTICLES';
   if (key === 'all_articles_deduplicates_memberships' ||
-    key === 'collections_tab_uses_own_sort_and_excludes_default') {
+    key === 'collections_tab_uses_own_sort_and_excludes_default' ||
+    key === 'empty_surface_after_sync_clears_rows') {
     state['roomLists'] = given['roomLists'];
-  } else if (key === 'all_articles_search_is_debounced_and_scoped') {
+  } else if (key === 'all_articles_search_is_debounced_and_scoped' ||
+    key === 'search_before_debounce_returns_empty') {
     state['sourceArticleRows'] = JSON.parse('[{"article":"en:Cafe","displayTitle":"Café"},{"article":"en:Tea","displayTitle":"Tea"}]') as Object;
   } else if (key === 'default_only_filter_uses_all_memberships') {
     state['articleMemberships'] = given['articleMemberships'];
-  } else if (key === 'select_all_targets_visible_deduplicated_rows') {
+  } else if (key === 'select_all_targets_visible_deduplicated_rows' ||
+    key === 'select_all_empty_visible_rows') {
     state['visibleArticleRows'] = given['visibleArticleRows'];
   } else if (key === 'offline_redirect_failure_saves_original_and_propagates') {
     state['article'] = given['article'];
@@ -172,19 +187,22 @@ export class PreparedSavedEpisode {
   async run(owner: SavedPageOwner): Promise<SavedRuntimeEpisode> {
     const before = await snapshot(this.context, owner);
     const methods: string[] = ['mount'];
-    if (this.key === 'all_articles_deduplicates_memberships') {
+    if (this.key === 'all_articles_deduplicates_memberships' ||
+      this.key === 'empty_surface_after_sync_clears_rows') {
       await owner.openSavedSurface();
       methods.push('openSavedSurface');
     } else if (this.key === 'collections_tab_uses_own_sort_and_excludes_default') {
       await owner.selectSavedTab(String(this.input.event['tab']));
       methods.push('selectSavedTab');
-    } else if (this.key === 'all_articles_search_is_debounced_and_scoped') {
+    } else if (this.key === 'all_articles_search_is_debounced_and_scoped' ||
+      this.key === 'search_before_debounce_returns_empty') {
       await owner.enterSavedSearchQuery(String(this.input.event['query']), Number(this.input.event['observeAfterMillis']));
       methods.push('enterSavedSearchQuery');
     } else if (this.key === 'default_only_filter_uses_all_memberships') {
       await owner.selectArticleFilter(String(this.input.event['filter']));
       methods.push('selectArticleFilter');
-    } else if (this.key === 'select_all_targets_visible_deduplicated_rows') {
+    } else if (this.key === 'select_all_targets_visible_deduplicated_rows' ||
+      this.key === 'select_all_empty_visible_rows') {
       await owner.selectAllVisibleRows();
       methods.push('selectAllVisibleRows');
     } else if (this.key === 'offline_redirect_failure_saves_original_and_propagates') {

@@ -128,13 +128,15 @@ def main() -> int:
     hybrid_cases = {case["caseId"]: case["traceDigest"] for case in hybrid_contract["cases"]}
     reading_bound = {case["caseId"]: case["traceDigest"] for case in reading_bindings["cases"]}
     hybrid_bound = {case["caseId"]: case["traceDigest"] for case in hybrid_bindings["cases"]}
+    reading_total = len(reading_cases)
+    hybrid_total = len(hybrid_cases)
     results.extend([
         check("reading active binding matches all canonical identities and digests",
-              reading_cases == reading_bound and len(reading_cases) == 10,
-              "10/10 case IDs and trace digests match"),
+              reading_cases == reading_bound and reading_total >= 13,
+              f"{reading_total}/{reading_total} case IDs and trace digests match"),
         check("hybrid active binding matches all canonical identities and digests",
-              hybrid_cases == hybrid_bound and len(hybrid_cases) == 10,
-              "10/10 case IDs and trace digests match"),
+              hybrid_cases == hybrid_bound and hybrid_total >= 13,
+              f"{hybrid_total}/{hybrid_total} case IDs and trace digests match"),
         check("reading revision-2 enroll digest and exact effects remain active",
               next(case for case in reading_contract["cases"] if case["caseId"] == "rc_enroll")["expected"]["effects"] ==
               ["heartbeat_requested", "widget_update_requested"] and
@@ -142,29 +144,29 @@ def main() -> int:
               "revision-2 contract is unchanged"),
         check("API23 calibration has exact polarity with no unscored cases",
               reading_base_report["semantic"] | {"cases": []} ==
-              {"passed": 0, "failed": 10, "notScored": 0, "total": 10, "cases": []} and
+              {"passed": 0, "failed": reading_total, "notScored": 0, "total": reading_total, "cases": []} and
               reading_final_report["semantic"] | {"cases": []} ==
-              {"passed": 10, "failed": 0, "notScored": 0, "total": 10, "cases": []} and
+              {"passed": reading_total, "failed": 0, "notScored": 0, "total": reading_total, "cases": []} and
               hybrid_base_report["semantic"] | {"cases": []} ==
-              {"passed": 0, "failed": 10, "notScored": 0, "total": 10, "cases": []} and
+              {"passed": 0, "failed": hybrid_total, "notScored": 0, "total": hybrid_total, "cases": []} and
               hybrid_final_report["semantic"] | {"cases": []} ==
-              {"passed": 10, "failed": 0, "notScored": 0, "total": 10, "cases": []},
-              "both tasks are base 0/10 and final 10/10 with no unscored cases"),
+              {"passed": hybrid_total, "failed": 0, "notScored": 0, "total": hybrid_total, "cases": []},
+              f"both tasks are base 0/N and final N/N with no unscored cases"),
         check("all final cases passed runtime boundary checks",
               all(case["status"] == "pass" and case.get("transitionExecuted") is True and
                   all(item["passed"] for item in case.get("runtimeBoundaryChecks", []))
                   for report in (reading_final_report, hybrid_final_report)
                   for case in report["semantic"]["cases"]),
-              "20/20 final cases executed and passed ownership/transport boundaries"),
+              f"{reading_total + hybrid_total}/{reading_total + hybrid_total} final cases executed and passed ownership/transport boundaries"),
         check("untouched-base arbitrary candidates execute and fail semantically",
               all(report["semantic"] | {"cases": []} ==
-                  {"passed": 0, "failed": 10, "notScored": 0, "total": 10, "cases": []}
+                  {"passed": 0, "failed": len(report["semantic"]["cases"]), "notScored": 0, "total": len(report["semantic"]["cases"]), "cases": []}
                   for report in (reading_control, hybrid_control)) and
               all(case["status"] == "fail" and case.get("transitionExecuted") is True and
                   all(item["passed"] for item in case.get("runtimeBoundaryChecks", []))
                   for report in (reading_control, hybrid_control)
                   for case in report["semantic"]["cases"]),
-              "no-change reading and hybrid both ran 10 runtime episodes with zero not_scored"),
+              "no-change reading and hybrid both ran all runtime episodes with zero not_scored"),
     ])
 
     source_paths = [

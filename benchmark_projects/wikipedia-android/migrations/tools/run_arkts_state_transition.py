@@ -199,6 +199,30 @@ def explore_invariants(key: str, before: dict[str, Any], after: dict[str, Any],
             effects and effects[0].get("batch") == 0 and effects[0].get("attempt") == 2,
             state.get("forYouPhase") == "content" and state.get("communityPhase") == prior.get("communityPhase"),
         ]
+    if key == "community_preference_restored":
+        return [
+            prior_persistence.get("homePreference") == "COMMUNITY",
+            state.get("selectedTab") == "COMMUNITY",
+            effects == [],
+        ]
+    if key == "foryou_cache_all_cards_hidden_empty_modules":
+        return [
+            persistence.get("cacheDate") == "2026-05-28" and persistence.get("cacheLanguage") == "en",
+            value_at(state, "forYou", "modules") == [],
+            effects == [{"name": "readForYouCache", "language": "en"}],
+        ]
+    if key == "switch_to_foryou_after_community_error":
+        return [
+            prior.get("community") == state.get("community"),
+            state.get("selectedTab") == "FOR_YOU" and state.get("forYouPhase") == "loading",
+            effects == [{"name": "loadForYouContent", "attempt": 1, "language": "en"}],
+        ]
+    if key == "retry_foryou_preserves_language":
+        return [
+            prior.get("forYouError") == "IOException",
+            value_at(persistence, "forYouCache", "language") == "de",
+            any(item.get("name") == "writeCurrentDayForYouCache" and item.get("language") == "de" for item in effects),
+        ]
     return [
         set(list_value(persistence.get("hiddenModules"))) == {"BASED_ON_INTEREST", "BECAUSE_YOU_READ", "CONTINUE_READING"},
         state.get("forYouEmptyState") == "ALL_MODULES_HIDDEN" and state.get("forYouVisibleModules") == [],
@@ -253,7 +277,7 @@ def saved_invariants(key: str, before: dict[str, Any], after: dict[str, Any],
         ]
     if key == "cancel_named_unsave_is_noop":
         return [
-            value_at(prior, "saveSheet", "pendingConfirmation") is True and "People" in object_value(prior_persistence.get("memberships")),
+            value_at(prior, "saveSheet", "pendingConfirmation") is True and "People" in list_value(prior_persistence.get("memberships")),
             effects == [{"name": "dismissConfirmationOnly"}],
             persistence.get("memberships") == prior_persistence.get("memberships") and value_at(state, "saveSheet", "dismissed") is False,
         ]
@@ -270,6 +294,29 @@ def saved_invariants(key: str, before: dict[str, Any], after: dict[str, Any],
             value_at(prior, "queuedCollectionToggle", "title") == "People",
             all(item.get("title") != "People" for item in list_value(prior_persistence.get("roomCollections")) if isinstance(item, dict)),
             effects == [] and persistence == prior_persistence,
+        ]
+    if key == "search_before_debounce_returns_empty":
+        return [
+            state.get("searchQuery") == "cafe" and state.get("searchActive") is True,
+            state.get("rows") == [],
+            persistence.get("roomMembershipsUnchanged") is True,
+        ]
+    if key == "select_all_empty_visible_rows":
+        return [
+            value_at(state, "selection", "selectedPageIds") == [] and persistence.get("roomMembershipsUnchanged") is True,
+            effects == [{"name": "replaceSelectionWithVisiblePageIds", "count": 0}],
+        ]
+    if key == "empty_surface_after_sync_clears_rows":
+        return [
+            state.get("articleRows") == [] and state.get("hasSavedArticles") is False,
+            persistence.get("roomMembershipsUnchanged") is True,
+            effects == [{"name": "collectListsWithPagesFlow"}],
+        ]
+    if key == "sync_retry_from_collections_switches_to_all_articles":
+        return [
+            prior.get("selectedTab") == "COLLECTIONS",
+            value_at(state, "intermediate", "selectedTab") == "ALL_ARTICLES" and value_at(state, "intermediate", "isRefreshing") is True,
+            value_at(state, "final", "isRefreshing") is False and persistence.get("readingListSyncEnabled") is True,
         ]
     rows = [row for row in list_value(value_at(state, "intermediate", "articleRows")) if isinstance(row, dict)]
     return [
@@ -392,7 +439,7 @@ def main() -> int:
     parser.add_argument("--migration", type=Path, required=True)
     parser.add_argument("--role", choices=("base", "final", "agent", "control"), required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--target", default=os.environ.get("HDC_TARGET", DEFAULT_TARGET))
+    parser.add_argument("--target", default=os.environ.get("HDC_TARGET") or os.environ.get("LTB_HDC_TARGET") or DEFAULT_TARGET)
     parser.add_argument("--hdc", default=os.environ.get("HDC", DEFAULT_HDC))
     args = parser.parse_args()
     project = args.project.resolve()

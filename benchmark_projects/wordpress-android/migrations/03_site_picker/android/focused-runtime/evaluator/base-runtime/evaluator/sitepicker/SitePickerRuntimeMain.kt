@@ -19,6 +19,9 @@ private val invariants = mapOf(
     "wpcom_long_press_noop" to listOf("a long press on a WordPress.com-accessible site is a no-op in the redesigned picker", "the row remains visible and selectable", "the active site is unchanged"),
     "restore_search_pin_mode" to listOf("recreation restores both the active query and pin-editing semantics", "restoration does not mutate persistent pin or recent state", "the restored row remains ineligible for site selection until pin mode ends"),
     "restricted_mode_selection" to listOf("management restrictions do not prevent selection of an otherwise valid self-hosted site", "restricted mode hides both pin editing and site creation", "selection uses the same result contract as default mode"),
+    "wpcom_only_mode_filter" to listOf("self-hosted sites are excluded in wpcom_sites_only mode", "pinned grouping still applies to the filtered wpcom list", "opening the picker does not mutate preferences"),
+    "unpin_to_all_sorted" to listOf("unpinning a non-recent site removes it from pinned preferences", "the unpinned site regroups into the alphabetically sorted all section", "each site appears exactly once"),
+    "select_existing_recent_reorder" to listOf("re-selecting an already-recent site moves it to the front of recent without duplication", "every site appears exactly once in the grouped list", "pinned sites remain excluded from the recent section"),
 )
 
 fun runCase(key:String,instrumentation:Instrumentation):String {

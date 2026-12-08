@@ -296,6 +296,25 @@ function fixture(key: string): HybridFixture {
     return { event: 'optOut', setupSubmit: true, settings: settings('lexicalsemantic'), prefix: ['Paris'],
       fullText: [], semantic: ['History_of_Paris#Origins'], prefixFailures: 0, semanticFailures: 0, held: false };
   }
+  if (key === 'positive_feedback_second_item') {
+    return { event: 'rate', setupSubmit: true, settings: settings('lexicalsemantic'), prefix: [],
+      fullText: [], semantic: ['History_of_Paris#Origins', 'Paris_agreement#Background'],
+      prefixFailures: 0, semanticFailures: 0, held: false };
+  }
+  if (key === 'prefix_sufficient_skips_fulltext') {
+    return { event: 'submit', setupSubmit: false, settings: settings('lexicalsemantic'),
+      prefix: ['Paris', 'Paris_commune', 'Paris_Metro'], fullText: ['Should_Not_Run'],
+      semantic: ['History_of_Paris#Origins'], prefixFailures: 0, semanticFailures: 0, held: false };
+  }
+  if (key === 'semantic_empty_response_notice') {
+    return { event: 'submit', setupSubmit: false, settings: settings('lexicalsemantic'),
+      prefix: ['Paris'], fullText: ['Paris,_Texas', 'Paris_Commune'],
+      semantic: [], prefixFailures: 0, semanticFailures: 0, held: false };
+  }
+  if (key === 'retry_partial_recovery') {
+    return { event: 'retry', setupSubmit: true, settings: settings('lexicalsemantic'), prefix: ['Paris'],
+      fullText: [], semantic: ['History_of_Paris#Origins'], prefixFailures: 2, semanticFailures: 1, held: false };
+  }
   throw new Error('Unknown runtime case: ' + key);
 }
 
@@ -434,7 +453,11 @@ export class PreparedHybridEpisode {
     } else if (this.input.event === 'retry') {
       await driver.retry();
     } else if (this.input.event === 'rate') {
-      await driver.rate('History_of_Paris#Origins', 0, false);
+      if (this.key === 'positive_feedback_second_item') {
+        await driver.rate('Paris_agreement#Background', 1, true);
+      } else {
+        await driver.rate('History_of_Paris#Origins', 0, false);
+      }
     } else {
       await driver.optOut();
     }

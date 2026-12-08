@@ -114,6 +114,14 @@ fun main() {
     emitTerminal("sm_state_003_install_status_settles", "StickerManagementViewModel.onStickerPackInstallClicked", before, packs(vm), mapOf("installPrefixReached" to true))
   }
 
+  run {
+    reset("sm-base-011", listOf(record("p2", false, "Two")), linked = true)
+    val vm = viewModel()
+    val before = packs(vm)
+    vm.onStickerPackInstallClicked("p2", "key-p2")
+    emitTerminal("sm_state_011_install_notifies_linked_devices", "StickerManagementViewModel.onStickerPackInstallClicked/StickerManagementRepository.installStickerPack", before, packs(vm), mapOf("availablePackLoadedFrom" to "StickerManagementRepository.getStickerPacks"))
+  }
+
   for (caseId in listOf(
     "sm_state_004_drag_reorder",
     "sm_state_005_drop_persists_order",
@@ -121,7 +129,9 @@ fun main() {
     "sm_state_007_select_all_toggle",
     "sm_state_008_request_multi_delete",
     "sm_state_009_cancel_multi_delete",
-    "sm_state_010_confirm_multi_delete"
+    "sm_state_010_confirm_multi_delete",
+    "sm_state_012_drag_reorder_upward_persists",
+    "sm_state_013_deselect_last_exits_multiselect"
   )) {
     reset("sm-base-$caseId", listOf(record("a", true), record("b", true), record("c", true)), linked = caseId == "sm_state_010_confirm_multi_delete")
     val vm = viewModel()

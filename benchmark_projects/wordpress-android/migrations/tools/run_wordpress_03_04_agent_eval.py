@@ -37,6 +37,7 @@ ENDPOINT = "https://api.minimaxi.com/v1"
 MIN_FREE_BYTES = 8 * 1024**3
 ANDROID_BUILD_LOCK = Path("/tmp/long-term-benchmark-android-full-build.lock")
 GRADLE = Path.home() / ".gradle/wrapper/dists/gradle-8.14.3-bin/cv11ve7ro1n3o1j4so8xd9n66/gradle-8.14.3/bin/gradle"
+OFFLINE_INIT_SCRIPT = PROJECT.parent / "kit/android/offline_mirrors.init.gradle"
 HVIGOR = Path("/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw")
 JAVA_HOME = Path("/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home")
 ANDROID_SDK = Path.home() / "Library/Android/sdk"
@@ -243,8 +244,9 @@ def prepare_candidate(task_id: str, platform: str, candidate: Path, run_dir: Pat
 
     build_script = candidate / "build-agent.sh"
     if platform == "android":
+        init_flag = f' --init-script "{OFFLINE_INIT_SCRIPT}"' if OFFLINE_INIT_SCRIPT.is_file() else ""
         build_script.write_text(
-            f'#!/usr/bin/env bash\nset -euo pipefail\n"{GRADLE}" -p . --no-daemon --offline assembleDebug\n',
+            f'#!/usr/bin/env bash\nset -euo pipefail\n"{GRADLE}"{init_flag} -p . --no-daemon --offline assembleDebug\n',
             encoding="utf-8",
         )
     else:
@@ -558,7 +560,8 @@ def prepare_hidden(task_id: str, platform: str, candidate: Path, run_dir: Path, 
         ]
         if run_logged(command, migration, run_dir / "hidden-prepare.log", remaining(deadline, "hidden_prepare"), environment(candidate)):
             raise RuntimeError("hidden Android adapter preparation failed")
-        build = [str(GRADLE), "-p", str(candidate), "--no-daemon", "--offline", "assembleDebug", "assembleDebugAndroidTest"]
+        init_args = ["--init-script", str(OFFLINE_INIT_SCRIPT)] if OFFLINE_INIT_SCRIPT.is_file() else []
+        build = [str(GRADLE), *init_args, "-p", str(candidate), "--no-daemon", "--offline", "assembleDebug", "assembleDebugAndroidTest"]
         semantic = [
             "python3", str(TOOLS / "score_new_android_agent.py"), "--task-id", task_id,
             "--project", str(candidate), "--contract", str(migration / "canonical/transitions.json"),

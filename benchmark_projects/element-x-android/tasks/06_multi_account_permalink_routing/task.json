@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "projectId": "element-x-android",
+  "taskId": "06_multi_account_permalink_routing",
+  "title": "Multi-account permalink session resolution and account selection",
+  "status": "calibrating",
+  "android": {
+    "repository": "https://github.com/element-hq/element-x-android.git",
+    "baseRef": "v26.10.1",
+    "baseCommit": "d1b523c45dce9149bdb30e381f8e8590b8093297",
+    "finalRef": "v26.11.0",
+    "finalCommit": "5d1af53a6c8dd6234cbb51e44282d5902b6d4ff3"
+  },
+  "functionalAreas": [
+    "account_selection_rows",
+    "account_selection_sheet",
+    "cancellation_and_errors",
+    "multi_intent_lifecycle",
+    "permalink_pill_formatting",
+    "permalink_session_resolution",
+    "session_switch_and_routing"
+  ],
+  "handoff": {
+    "requirement": "requirement.md",
+    "evidence": "evidence.json",
+    "transitions": "transitions.json",
+    "integrationContract": "integration_contract.md"
+  },
+  "publicScenarioCaseIds": [
+    "mpr_001_room_id_permalink_routes_to_unique_joined_non_active_session",
+    "mpr_007_unjoined_room_id_opens_account_select_with_pill_and_explanation",
+    "mpr_015_switching_to_inactive_account_completes_switch_and_opens_room"
+  ],
+  "agentInputPolicy": {
+    "revision": 1,
+    "publicScenarios": "examples only",
+    "hiddenScenarios": 25,
+    "reason": "built with hidden scenarios from the start"
+  },
+  "construction": "kit-v2 (larger scope): focused ports of the upstream v26.10.1 / v26.11.0 Kotlin sources across appnav, permalink resolution, accountselect, and matrix impl, with FFI clients and session store behind fixture leaves; ArkTS ports the same code.",
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_permalink_session_resolution",
+      "order": 1,
+      "title": "Permalink session resolution across accounts",
+      "description": "Resolve room (!roomId, #alias:server, via params) and user (@user:server) permalinks across 0, 1, or multiple signed-in sessions directly to the single or most-recently-used joined session.",
+      "caseIds": [
+        "mpr_001_room_id_permalink_routes_to_unique_joined_non_active_session",
+        "mpr_002_room_alias_permalink_resolves_alias_and_via_params_to_joined_session",
+        "mpr_003_room_permalink_both_joined_picks_most_recently_used_session",
+        "mpr_004_user_permalink_routes_to_session_with_joined_dm_ignoring_invited_or_left",
+        "mpr_005_unauthenticated_zero_sessions_opens_login_then_multi_account_permalink_resolves",
+        "mpr_006_single_session_direct_route_with_via_then_multi_account_resolution"
+      ]
+    },
+    {
+      "checkpointId": "cp2_account_selection_sheet_and_pill",
+      "order": 2,
+      "title": "Account selection sheet, permalink pill, and account rows",
+      "description": "Open AccountSelect when no account has joined the room or user DM, format PermalinkDataPillText for room/message/thread/user links, gate the room explanation banner, and render user status, unread indicator, and avatar.",
+      "caseIds": [
+        "mpr_007_unjoined_room_id_opens_account_select_with_pill_and_explanation",
+        "mpr_008_message_event_permalink_formats_bubble_pill_with_alias",
+        "mpr_009_thread_permalink_formats_bubble_pill_with_room_id",
+        "mpr_010_user_permalink_without_dm_opens_account_select_omitting_room_explanation",
+        "mpr_011_account_select_renders_user_status_avatar_thumbnail_and_zero_unread",
+        "mpr_012_account_select_updates_live_status_and_toggles_account_list"
+      ]
+    },
+    {
+      "checkpointId": "cp3_session_switch_and_target_routing",
+      "order": 3,
+      "title": "Account selection, session switching, and target routing",
+      "description": "Preview another account without prematurely collapsing the sheet or changing app session, confirm with active or switched account, complete session switch, route to room/thread/user target, and dismiss AccountSelect.",
+      "caseIds": [
+        "mpr_013_preview_selecting_other_account_keeps_sheet_expanded_and_app_session_unchanged",
+        "mpr_014_confirming_active_account_pops_sheet_and_opens_room",
+        "mpr_015_switching_to_inactive_account_completes_switch_and_opens_room",
+        "mpr_016_switching_account_routes_user_permalink_to_user_profile",
+        "mpr_017_switching_account_routes_thread_permalink_with_focused_event"
+      ]
+    },
+    {
+      "checkpointId": "cp4_cancellation_errors_and_malformed_links",
+      "order": 4,
+      "title": "Cancellation, malformed links, and lookup/switch recovery",
+      "description": "Dismiss AccountSelect without switching session, ignore malformed/unsupported matrix.to URIs, fall back to manual selection on hasJoined/DM lookup errors, and recover/retry after session-switch restoration failure.",
+      "caseIds": [
+        "mpr_018_dismissing_account_select_cancels_without_switching_session",
+        "mpr_019_malformed_and_unsupported_uris_are_ignored_preserving_state",
+        "mpr_020_has_joined_lookup_error_falls_back_to_account_select",
+        "mpr_021_unrestorable_and_dm_error_sessions_skipped_for_healthy_joined_session",
+        "mpr_022_session_switch_restore_failure_keeps_account_select_and_preserves_session",
+        "mpr_023_retry_after_session_switch_failure_succeeds_and_clears_error"
+      ]
+    },
+    {
+      "checkpointId": "cp5_multi_intent_session_lifecycle",
+      "order": 5,
+      "title": "Multi-intent routing across membership and session lifecycle",
+      "description": "Handle sequential permalink intents across room join/leave membership updates, account sign-out shrinking sessions to 1, and pending permalink replacement.",
+      "caseIds": [
+        "mpr_024_sequential_permalinks_reflect_room_join_and_leave_membership_updates",
+        "mpr_025_sequential_permalink_after_leaving_all_sessions_opens_account_select",
+        "mpr_026_sign_out_shrinking_sessions_to_one_routes_directly_without_sheet",
+        "mpr_027_pending_permalink_replaced_by_new_ambiguous_permalink",
+        "mpr_028_pending_permalink_replaced_by_unique_resolved_permalink_closes_sheet"
+      ]
+    }
+  ]
+}

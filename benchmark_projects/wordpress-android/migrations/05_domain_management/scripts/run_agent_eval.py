@@ -32,6 +32,7 @@ MODEL_MAX_SECONDS = 3000
 MODEL = "minimax-token-plan/MiniMax-M3"
 ENDPOINT = "https://api.minimaxi.com/v1"
 GRADLE = Path.home() / ".gradle/wrapper/dists/gradle-8.14.3-bin/cv11ve7ro1n3o1j4so8xd9n66/gradle-8.14.3/bin/gradle"
+OFFLINE_INIT_SCRIPT = PROJECT.parent / "kit/android/offline_mirrors.init.gradle"
 HVIGOR = Path("/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw")
 ANDROID_JAVA_HOME = Path("/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home")
 ARKTS_JAVA_HOME = Path("/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home")
@@ -102,7 +103,8 @@ def build_command(platform: str, *, hidden: bool = False, candidate: Path | None
     if candidate is None:
         raise ValueError("hidden builds require a candidate path")
     if platform == "android":
-        return [str(GRADLE), "-p", str(candidate), "--no-daemon", "--offline", "assembleDebug", "assembleDebugAndroidTest"]
+        init_args = ["--init-script", str(OFFLINE_INIT_SCRIPT)] if OFFLINE_INIT_SCRIPT.is_file() else []
+        return [str(GRADLE), *init_args, "-p", str(candidate), "--no-daemon", "--offline", "assembleDebug", "assembleDebugAndroidTest"]
     return [str(HVIGOR), "--no-daemon", "--mode", "module", "-p", "module=entry@default", "assembleHap"]
 
 
@@ -176,7 +178,8 @@ def sanitize_visible_candidate(candidate: Path, platform: str) -> None:
 def write_build_script(candidate: Path, platform: str) -> list[str]:
     script = candidate / "build-agent.sh"
     if platform == "android":
-        body = f'#!/usr/bin/env bash\nset -euo pipefail\n"{GRADLE}" -p . --no-daemon --offline assembleDebug\n'
+        init_flag = f' --init-script "{OFFLINE_INIT_SCRIPT}"' if OFFLINE_INIT_SCRIPT.is_file() else ""
+        body = f'#!/usr/bin/env bash\nset -euo pipefail\n"{GRADLE}"{init_flag} -p . --no-daemon --offline assembleDebug\n'
     else:
         body = f'#!/usr/bin/env bash\nset -euo pipefail\n"{HVIGOR}" --no-daemon --mode module -p module=entry@default assembleHap\n'
     script.write_text(body, encoding="utf-8")
@@ -241,8 +244,9 @@ def validate_visible_candidate(candidate: Path, platform: str, command: list[str
     leaked = recursive_keys(public) & forbidden_public
     if leaked:
         raise RuntimeError(f"public transitions expose hidden fields: {sorted(leaked)}")
-    if len(public.get("cases", [])) != 10:
-        raise RuntimeError("public transitions must contain ten cases")
+    expected_cases = len(load(MIGRATION / "canonical/transitions.json").get("cases", []))
+    if len(public.get("cases", [])) != expected_cases or expected_cases < 10:
+        raise RuntimeError(f"public transitions must contain {expected_cases} canonical cases")
     forbidden_parts = {"final", "evaluator", "report", "reports"}
     visible_paths = [path.relative_to(candidate) for path in candidate.rglob("*") if ".git" not in path.parts]
     for relative in visible_paths:

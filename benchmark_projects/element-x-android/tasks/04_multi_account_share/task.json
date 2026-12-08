@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "projectId": "element-x-android",
+  "taskId": "04_multi_account_share",
+  "title": "Share to any signed-in account with session verification and sign-out resilience",
+  "status": "calibrating",
+  "android": {
+    "repository": "https://github.com/element-hq/element-x-android.git",
+    "baseRef": "v26.09.4",
+    "baseCommit": "8f07865953f170ed3c45a62fe09e363e0f8242be",
+    "finalRef": "v26.10.1",
+    "finalCommit": "d1b523c45dce9149bdb30e381f8e8590b8093297"
+  },
+  "functionalAreas": [
+    "account_errors",
+    "account_switch",
+    "session_delegate",
+    "session_restore",
+    "share_failure",
+    "share_other_account",
+    "signed_out",
+    "verification",
+    "verification_recovery"
+  ],
+  "handoff": {
+    "requirement": "requirement.md",
+    "evidence": "evidence.json",
+    "transitions": "transitions.json",
+    "integrationContract": "integration_contract.md"
+  },
+  "publicScenarioCaseIds": [
+    "ma_002_share_picker_offers_other_accounts",
+    "ma_004_switching_account_resets_rooms_and_keeps_query",
+    "ma_008_verified_account_shares_and_becomes_current"
+  ],
+  "agentInputPolicy": {
+    "revision": 1,
+    "publicScenarios": "examples only",
+    "hiddenScenarios": 23,
+    "reason": "built with hidden scenarios from the start (difficulty policy, 2026-11-09)"
+  },
+  "construction": "kit-v2 (larger scope): focused ports of the upstream v26.09.4 / v26.10.1 Kotlin sources across appnav, share, roomselect and matrix impl, with FFI clients and the session store behind fixture leaves; ArkTS ports the same code.",
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_session_restore_and_auth_errors",
+      "order": 1,
+      "title": "Multi-session restore & isolated auth error handling",
+      "description": "Restore all valid sessions at startup, invalidate only the failing session on auth error, keep active share overlay on top, and drop removed sessions.",
+      "caseIds": [
+        "ma_001_startup_restores_every_valid_session",
+        "ma_011_signing_out_current_account_keeps_share_on_top",
+        "ma_012_share_finished_with_other_account_after_sign_out",
+        "ma_013_auth_error_invalidates_only_the_failing_client",
+        "ma_014_auth_error_on_other_account_keeps_current_session",
+        "ma_021_auth_error_while_displayed_then_cancel_shows_signed_out",
+        "ma_022_removing_unselected_account_drops_client_and_keeps_picked_rooms"
+      ]
+    },
+    {
+      "checkpointId": "cp2_account_picker_and_switching",
+      "order": 2,
+      "title": "Share account picker & switching resilience",
+      "description": "Expose account switcher when multiple sessions exist, reset rooms while keeping search query on switch, exclude spaces, and report account restore/auth errors.",
+      "caseIds": [
+        "ma_002_share_picker_offers_other_accounts",
+        "ma_003_single_account_hides_account_switch",
+        "ma_004_switching_account_resets_rooms_and_keeps_query",
+        "ma_005_invalid_account_shows_error_without_restoring",
+        "ma_006_unrestorable_account_shows_error",
+        "ma_018_auth_error_on_selected_other_account_clears_picked_rooms",
+        "ma_020_search_on_switched_account_excludes_spaces_and_reports_empty",
+        "ma_023_toggle_account_switcher_open_then_closed_keeps_state"
+      ]
+    },
+    {
+      "checkpointId": "cp3_session_verification_gate",
+      "order": 3,
+      "title": "Target account verification gate & recovery",
+      "description": "Require verification before sharing to an unverified account and dismiss verification overlay if that session is removed.",
+      "caseIds": [
+        "ma_007_unverified_account_requires_verification",
+        "ma_015_removed_account_drops_its_verification_screen",
+        "ma_024_unverified_account_switch_away_and_back_retriggers_verification",
+        "ma_025_restore_failure_blocks_verification_and_fails_confirm"
+      ]
+    },
+    {
+      "checkpointId": "cp4_cross_account_share_delivery",
+      "order": 4,
+      "title": "Cross-account share delivery, cancellation & retry",
+      "description": "Deliver shares via current or switched account with expected navigation/account persistence, handle cancellation, and recover after share failure.",
+      "caseIds": [
+        "ma_008_verified_account_shares_and_becomes_current",
+        "ma_009_multi_room_share_switches_account_without_opening_room",
+        "ma_010_failed_share_keeps_picker_and_current_account",
+        "ma_016_cancelling_share_removes_overlay_without_sending",
+        "ma_017_sharing_with_displayed_account_to_two_rooms_keeps_home",
+        "ma_019_retrying_share_after_clearing_failure_succeeds",
+        "ma_026_single_room_share_on_current_account_opens_room_without_reordering"
+      ]
+    }
+  ]
+}

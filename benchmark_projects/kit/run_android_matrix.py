@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Install a built kit-v2 Android project and score every canonical case at runtime."""
+from __future__ import annotations
+
+import argparse
+import base64
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ltb_scoring as scoring  # noqa: E402
+
+ADB = str(Path(os.environ.get("ANDROID_HOME", str(Path.home() / "Library/Android/sdk"))) / "platform-tools/adb")
+DEVICE_LOCK = Path("/tmp/long-term-benchmark-android-device.lock")
+
+
+def sh(args: list[str], timeout: int = 180) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(args, text=True, capture_output=True, timeout=timeout)
+
+
+def main() -> int:
+    p = argparse.ArgumentParser()
+    p.add_argument("--project", type=Path, required=True)
+    p.add_argument("--migration", type=Path, required=True)
+    p.add_argument("--role", required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL", "emulator-5554"))
+    a = p.parse_args()
+    migration = a.migration.resolve()
+    project = a.project.resolve()
+    contract = json.loads((migration / "canonical/transitions.json").read_text())
+    bindings = json.loads((migration / "android/bindings.json").read_text())
+    app_id, owner = bindings["applicationId"], bindings["ownerClass"]
+    test_pkg = app_id + ".test"
+    apks = list((project / "app/build/outputs/apk/debug").glob("*-debug.apk"))
+    tests = list((project / "app/build/outputs/apk/androidTest/debug").glob("*-androidTest.apk"))
+    rows, setup = [], None
+    with DEVICE_LOCK.open("a+") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        installed = []
+        try:
+            if len(apks) != 1 or len(tests) != 1:
+                raise RuntimeError("expected exactly one built app APK and one instrumentation APK")
+            api = sh([ADB, "-s", a.serial, "shell", "getprop", "ro.build.version.sdk"]).stdout.strip()
+            if api != "37":
+                raise RuntimeError(f"Android API37 device unavailable: {api!r}")
+            for apk in (apks[0], tests[0]):
+                q = sh([ADB, "-s", a.serial, "install", "--no-streaming", "-r", "-t", str(apk)])
+                if q.returncode or "Success" not in q.stdout:
+                    raise RuntimeError(q.stderr or q.stdout)
+            installed = [test_pkg, app_id]
+            for case in contract["cases"]:
+                payload = {"given": case["given"], "event": case["event"]}
+                enc = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+                sh([ADB, "-s", a.serial, "shell", "pm", "clear", app_id])
+                q = sh([ADB, "-s", a.serial, "shell", "am", "instrument", "-w", "-r", "-e", "case_b64", enc,
+                        "-e", "owner_class", owner, f"{test_pkg}/ltb.evaluator.LtbOwnerInstrumentation"])
+                m = re.findall(r"ltb_episode_b64=([A-Za-z0-9_\-=]+)", q.stdout)
+                if not m:
+                    rows.append(scoring.not_scored(case, q.stderr or q.stdout))
+                    continue
+                raw = m[-1]
+                episode = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+                if not episode.get("mounted") or not episode.get("activityMounted"):
+                    # Owner class, launcher Activity, or contract method could not be bound: evaluator binding gap.
+                    rows.append(scoring.not_scored(case, "page/activity UI not mounted: " + str(episode.get("error"))))
+                    continue
+                scored = scoring.score_case(case, episode)
+                row = {"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
+                       **scored, "episodeError": episode.get("error")}
+                if case.get("checkpointId"):
+                    row["checkpointId"] = case["checkpointId"]
+                rows.append(row)
+        except Exception as error:  # environment or packaging problem: unscored, never a semantic failure
+            setup = str(error)
+            rows = [scoring.not_scored(c, setup) for c in contract["cases"]]
+        finally:
+            for pkg in installed:
+                sh([ADB, "-s", a.serial, "uninstall", pkg])
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    rep = scoring.report(contract, "android", a.role, "Android API37 owner instrumentation (kit-v2)",
+                         "adb_instrumentation", project, rows, setup, bool(apks))
+    scoring.write(a.output, rep)
+    print(json.dumps(rep["semantic"]["summary"]))
+    return 0 if rep["semantic"]["summary"]["notScored"] == 0 else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

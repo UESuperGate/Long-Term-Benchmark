@@ -61,7 +61,8 @@ if (!status.startsWith('ok\n')) {
 
 const observed = run(['shell', 'run-as', bundle, 'cat', 'files/runtime.jsonl']).stdout.trim();
 const lines = observed.split(/\r?\n/).filter(Boolean);
-if (lines.length !== 10) throw new Error(`expected 10 device observations, got ${lines.length}`);
+const contract = JSON.parse(fs.readFileSync(path.join(migration, 'canonical', 'transitions.json'), 'utf8'));
+if (lines.length !== contract.cases.length) throw new Error(`expected ${contract.cases.length} device observations, got ${lines.length}`);
 for (const line of lines) JSON.parse(line);
 
 const logs = path.join(migration, 'provenance', 'runtime-logs');

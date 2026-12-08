@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -16,7 +17,7 @@ from typing import Any
 from run_android_semantics import code_generation_metric, semantic_checks, sha256
 
 HDC = os.environ.get("HDC", str(Path.home() / "Library/OpenHarmony/Sdk/23/toolchains/hdc"))
-TARGET = os.environ.get("HDC_TARGET", "127.0.0.1:10178")
+TARGET = os.environ.get("HDC_TARGET") or os.environ.get("LTB_HDC_TARGET") or "127.0.0.1:10178"
 HVIGOR = os.environ.get("HVIGORW", "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw")
 
 
@@ -124,8 +125,11 @@ def run(project: Path, role: str, output: Path) -> int:
     temporary_root = Path(tempfile.mkdtemp(prefix=f"ltb-signal08-arkts-{role}-"))
     temporary = temporary_root / "project"
     hilog_dir = output.with_suffix(".hilog")
-    with open("/tmp/long-term-benchmark-arkts-device.lock", "a+") as lock:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    externally_locked = os.environ.get("LTB_ARKTS_DEVICE_LOCK_HELD") == "1"
+    lock_context = contextlib.nullcontext(None) if externally_locked else open("/tmp/long-term-benchmark-arkts-device.lock", "a+")
+    with lock_context as lock:
+        if lock is not None:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         try:
             if shutil.disk_usage(project).free < 8 * 1024 ** 3: raise RuntimeError("refusing ArkTS build below 8 GiB free")
             prepare(project, migration, contract, temporary)

@@ -9,6 +9,7 @@ const value = flag => process.argv[process.argv.indexOf(flag) + 1];
 const migration = path.resolve(value('--migration'));
 const tools = path.dirname(new URL(import.meta.url).pathname);
 const taskId = path.basename(migration);
+const totalCases = JSON.parse(fs.readFileSync(path.join(migration, 'canonical', 'transitions.json'), 'utf8')).cases.length;
 const controlsDir = path.join(migration, 'results', 'android-controls');
 const runtimeDir = path.join(migration, 'provenance', 'runtime-logs');
 const scorer = path.join(migration, 'android', 'evaluator', 'run-semantic.mjs');
@@ -69,8 +70,8 @@ try {
       '--project', candidate, '--migration', migration, '--role', 'agent', '--run-id', label, '--output', report]);
     reports[label] = report;
   }
-  expectMatrix(reports['no-change-agent'], { passed: 0, failed: 10, notScored: 0, total: 10 });
-  expectMatrix(reports['known-final-agent'], { passed: 10, failed: 0, notScored: 0, total: 10 });
+  expectMatrix(reports['no-change-agent'], { passed: 0, failed: totalCases, notScored: 0, total: totalCases });
+  expectMatrix(reports['known-final-agent'], { passed: totalCases, failed: 0, notScored: 0, total: totalCases });
 
   const knownFinalObservations = path.join(runtimeDir, 'android-known-final-agent.jsonl');
   const knownFinalApk = path.join(candidates['known-final-agent'], 'build', 'harness.apk');
@@ -104,7 +105,7 @@ try {
       '--observations', knownFinalObservations, '--native-device', process.env.ANDROID_SERIAL ?? 'emulator-5554',
       '--apk', knownFinalApk, '--probe-candidate', 'known-final-control'], { check: false });
     if (result.status === 0) throw new Error(`${control.label} did not fail closed`);
-    expectMatrix(report, { passed: 0, failed: 0, notScored: 10, total: 10 });
+    expectMatrix(report, { passed: 0, failed: 0, notScored: totalCases, total: totalCases });
     const reasons = new Set(JSON.parse(fs.readFileSync(report, 'utf8')).semantic.cases.map(item => item.reason));
     if (reasons.size !== 1 || !reasons.has(control.reason)) throw new Error(`${control.label} emitted unexpected reasons: ${[...reasons]}`);
     reports[control.label] = report;
@@ -133,9 +134,9 @@ try {
       implementation: 'python_fcntl.flock'
     },
     expected: {
-      'no-change-agent': { passed: 0, failed: 10, notScored: 0 },
-      'known-final-agent': { passed: 10, failed: 0, notScored: 0 },
-      failClosed: { exitCode: 'nonzero', passed: 0, failed: 0, notScored: 10 }
+      'no-change-agent': { passed: 0, failed: totalCases, notScored: 0 },
+      'known-final-agent': { passed: totalCases, failed: 0, notScored: 0 },
+      failClosed: { exitCode: 'nonzero', passed: 0, failed: 0, notScored: totalCases }
     },
     matrix,
     rawObservations: {

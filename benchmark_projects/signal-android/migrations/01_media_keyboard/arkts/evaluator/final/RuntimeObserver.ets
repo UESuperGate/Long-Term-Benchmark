@@ -217,6 +217,47 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
     confirmation: beforeConfirmation.confirmation
   }, beforeConfirmation, confirmationState(owner), leaf.effectsAfter(cursor));
 
+  leaf.configureTabs(['EMOJI', 'STICKER', 'GIF']);
+  owner.reopen();
+  owner.initializeKeyboard();
+  owner.selectTab('GIF');
+  leaf.resetEffects();
+  beforeKeyboard = owner.keyboardState();
+  cursor = leaf.effectCursor();
+  owner.restrictTabs(['EMOJI', 'GIF']);
+  emit(owner, 'mk_state_011_restrict_preserves_included_tab', 'restrictTabs', {
+    offeredTabs: beforeKeyboard.offeredTabs,
+    preferredTab: beforeKeyboard.preferredTab,
+    restrictedTo: beforeKeyboard.restrictedTo
+  }, beforeKeyboard, owner.keyboardState(), leaf.effectsAfter(cursor));
+
+  owner.reopen();
+  leaf.configureGifPage(0, { failed: false, ids: ['g1', 'g2'], hasMore: true });
+  owner.loadFirstGifPage();
+  leaf.configureGifPage(2, { failed: true, ids: [], hasMore: false });
+  leaf.resetEffects();
+  beforeGif = owner.gifState();
+  cursor = leaf.effectCursor();
+  owner.loadMoreGifs();
+  emit(owner, 'mk_state_012_gif_load_more_failure', 'loadMoreGifs', {
+    gifs: beforeGif.gifs,
+    hasMore: beforeGif.hasMore,
+    loadFailed: beforeGif.loadFailed,
+    repositoryNextPage: gifInput(leaf.configuredGifPage(2))
+  }, beforeGif, owner.gifState(), leaf.effectsAfter(cursor));
+
+  const secondSticker: KeyboardSticker = { packId: 'pack-2', packKey: 'key-2', stickerId: 9 };
+  owner.reopen();
+  owner.tapSticker(sticker);
+  leaf.resetEffects();
+  beforeConfirmation = confirmationState(owner);
+  cursor = leaf.effectCursor();
+  owner.tapSticker(secondSticker);
+  emit(owner, 'mk_state_013_sticker_replace_pending_confirmation', 'tapSticker', {
+    sticker: secondSticker,
+    confirmation: beforeConfirmation.confirmation
+  }, beforeConfirmation, confirmationState(owner), leaf.effectsAfter(cursor));
+
   hilog.info(0x0B01, 'BenchmarkObserver', 'BENCHMARK_COMPLETE:01_media_keyboard');
 }
 

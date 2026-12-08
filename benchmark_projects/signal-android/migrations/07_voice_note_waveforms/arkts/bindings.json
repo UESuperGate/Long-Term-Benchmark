@@ -69,7 +69,8 @@
         "owner.currentState",
         "owner.currentEffects",
         "owner.reopenedPersistence"
-      ]
+      ],
+      "checkpointId": "cp1_generation_and_upload_gating"
     },
     {
       "caseId": "vw_002_audio_upload_waits_for_waveform",
@@ -130,7 +131,8 @@
         "owner.currentState.beforeRelease",
         "owner.currentState.afterRelease",
         "owner.currentEffects"
-      ]
+      ],
+      "checkpointId": "cp1_generation_and_upload_gating"
     },
     {
       "caseId": "vw_003_mixed_uploads_gate_only_audio",
@@ -191,7 +193,8 @@
         "owner.currentState.beforeRelease",
         "owner.currentState.afterRelease",
         "owner.currentEffects"
-      ]
+      ],
+      "checkpointId": "cp1_generation_and_upload_gating"
     },
     {
       "caseId": "vw_004_outgoing_pointer_carries_waveform",
@@ -255,7 +258,8 @@
       "observations": [
         "owner.currentState.pointer",
         "owner.currentEffects"
-      ]
+      ],
+      "checkpointId": "cp2_transport_and_remote_validation"
     },
     {
       "caseId": "vw_005_reject_oversized_remote_waveform",
@@ -301,7 +305,8 @@
       "observations": [
         "owner.currentState.validation",
         "owner.currentEffects"
-      ]
+      ],
+      "checkpointId": "cp2_transport_and_remote_validation"
     },
     {
       "caseId": "vw_006_persist_valid_sender_waveform",
@@ -369,7 +374,8 @@
         "owner.currentState.persistedAttachment",
         "owner.currentState.reloadedAttachment",
         "owner.reopenedPersistence"
-      ]
+      ],
+      "checkpointId": "cp2_transport_and_remote_validation"
     },
     {
       "caseId": "vw_007_resample_sender_waveform_without_media",
@@ -434,7 +440,8 @@
         "owner.currentState.renderWaveform",
         "owner.currentState.durationSeconds",
         "owner.currentEffects"
-      ]
+      ],
+      "checkpointId": "cp3_resampling_recovery_and_backup"
     },
     {
       "caseId": "vw_008_regenerate_stale_local_waveform",
@@ -490,7 +497,8 @@
         "owner.currentState.persistedReplacement",
         "owner.currentState.renderWaveform",
         "owner.reopenedPersistence"
-      ]
+      ],
+      "checkpointId": "cp3_resampling_recovery_and_backup"
     },
     {
       "caseId": "vw_009_recover_empty_generation_placeholder",
@@ -549,7 +557,8 @@
         "owner.currentState.persistedReplacement",
         "owner.currentState.renderWaveform",
         "owner.reopenedPersistence"
-      ]
+      ],
+      "checkpointId": "cp3_resampling_recovery_and_backup"
     },
     {
       "caseId": "vw_010_backup_round_trip_sender_waveform",
@@ -626,6 +635,203 @@
         "owner.currentState.restoredAttachment",
         "owner.currentState.renderAfterRestore",
         "owner.reopenedPersistence"
+      ],
+      "checkpointId": "cp3_resampling_recovery_and_backup"
+    },
+    {
+      "caseId": "vw_011_generate_half_silence_waveform",
+      "key": "generate_half_silence_waveform",
+      "traceDigest": "9a4234c376327d574ad2d86cee157e345f88984ee2ca0531b65c309fa795ecd9",
+      "traceSchemaVersion": 2,
+      "taskId": "07_voice_note_waveforms",
+      "given": {
+        "attachment": {
+          "id": "audio-11",
+          "contentType": "audio/aac",
+          "localMedia": "readable",
+          "storedWaveform": null
+        },
+        "decodedAudio": {
+          "fixture": "first_half_silence_second_half_full_scale",
+          "durationUs": 4000000
+        }
+      },
+      "event": {
+        "name": "generateWaveform",
+        "purpose": "prepareAudioUpload"
+      },
+      "expected": {
+        "result": "success",
+        "storedWaveform": {
+          "barCount": 100,
+          "first50Bars": 0,
+          "last50Bars": 255,
+          "durationUs": 4000000,
+          "senderProvided": false
+        },
+        "orderedEffects": [
+          {
+            "name": "persistGenerationPlaceholder",
+            "count": 1
+          },
+          {
+            "name": "decodeAudio",
+            "count": 1
+          },
+          {
+            "name": "persistGeneratedWaveform",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "half-silence decoded PCM produces 50 zero bars followed by 50 full-scale bars",
+        "locally generated waveform records durationUs and marks senderProvided false",
+        "generation runs placeholder persistence, decode, and generated persistence in order"
+      ],
+      "fixture": "RuntimeHarness.waveformFixture",
+      "eventEntrypoint": "Index.owner.generateWaveform(silenceThenFullScale(), 4000000)",
+      "observations": [
+        "owner.currentState",
+        "owner.currentEffects",
+        "owner.reopenedPersistence"
+      ],
+      "checkpointId": "cp1_generation_and_upload_gating"
+    },
+    {
+      "caseId": "vw_012_persist_max_size_sender_waveform",
+      "key": "persist_max_size_sender_waveform",
+      "traceDigest": "56d8da85544bb7ff504ce45ecba4ddfde100ceb4acac07caa095b6697326f2a5",
+      "traceSchemaVersion": 2,
+      "taskId": "07_voice_note_waveforms",
+      "given": {
+        "incomingAttachmentPointer": {
+          "contentType": "audio/aac",
+          "cdnKey": "cdn-key-12",
+          "audioWaveform": {
+            "barCount": 100,
+            "fill": 128
+          },
+          "audioDurationSeconds": 5.0
+        },
+        "database": "empty"
+      },
+      "event": {
+        "name": "importIncomingAttachmentPointer"
+      },
+      "expected": {
+        "persistedAttachment": {
+          "waveform": {
+            "barCount": 100,
+            "allBarsEqual": 128,
+            "durationSeconds": 5.0,
+            "senderProvided": true
+          }
+        },
+        "effectCounts": {
+          "persistAttachment": 1,
+          "generateWaveform": 0
+        }
+      },
+      "invariants": [
+        "exactly 100-bar sender waveforms are accepted and persisted intact",
+        "persisted and reopened attachment rows match with senderProvided true",
+        "valid sender metadata avoids triggering local waveform generation"
+      ],
+      "fixture": "RuntimeHarness.waveformFixture",
+      "eventEntrypoint": "Index.owner.importIncomingAttachment()",
+      "observations": [
+        "owner.currentState",
+        "owner.currentEffects",
+        "owner.reopenedPersistence"
+      ],
+      "checkpointId": "cp2_transport_and_remote_validation"
+    },
+    {
+      "caseId": "vw_013_cache_hit_local_100bar_resamples_to_46",
+      "key": "cache_hit_local_100bar_resamples_to_46",
+      "traceDigest": "b4e7eef2c3eae3095f891ddb3952e59d6df76e82dcaf1aad5ebd706a1f284b53",
+      "traceSchemaVersion": 2,
+      "taskId": "07_voice_note_waveforms",
+      "given": {
+        "attachment": {
+          "id": "audio-13",
+          "contentType": "audio/aac",
+          "localMedia": "readable",
+          "storedWaveform": {
+            "barCount": 100,
+            "fill": 255,
+            "durationUs": 5000000,
+            "senderProvided": false
+          }
+        }
+      },
+      "event": {
+        "name": "requestRenderableWaveform"
+      },
+      "expected": {
+        "result": "success",
+        "renderWaveform": {
+          "barCount": 46,
+          "allBarsEqual": 1.0
+        },
+        "durationSeconds": 5.0,
+        "effectCounts": {
+          "generateWaveform": 0,
+          "persistGeneratedWaveform": 0
+        }
+      },
+      "invariants": [
+        "cached 100-bar local waveform resamples cleanly into 46 normalized UI bars",
+        "durationSeconds preserves the stored 5.0 second duration and senderProvided false",
+        "cache hit skips audio decoding and waveform regeneration"
+      ],
+      "fixture": "RuntimeHarness.waveformFixture",
+      "eventEntrypoint": "Index.owner.requestRenderableWaveform(fullScale(), 5000000)",
+      "observations": [
+        "owner.currentState",
+        "owner.currentEffects",
+        "owner.reopenedPersistence"
+      ],
+      "checkpointId": "cp3_resampling_recovery_and_backup"
+    }
+  ],
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_generation_and_upload_gating",
+      "order": 1,
+      "title": "Waveform generation & upload gating",
+      "description": "Generate upload-ready waveforms and gate audio attachment uploads on waveform completion.",
+      "caseIds": [
+        "vw_001_generate_upload_ready_waveform",
+        "vw_002_audio_upload_waits_for_waveform",
+        "vw_003_mixed_uploads_gate_only_audio",
+        "vw_011_generate_half_silence_waveform"
+      ]
+    },
+    {
+      "checkpointId": "cp2_transport_and_remote_validation",
+      "order": 2,
+      "title": "Pointer serialization & inbound validation",
+      "description": "Serialize outgoing waveforms, reject oversized remote payloads, and persist valid sender waveforms.",
+      "caseIds": [
+        "vw_004_outgoing_pointer_carries_waveform",
+        "vw_005_reject_oversized_remote_waveform",
+        "vw_006_persist_valid_sender_waveform",
+        "vw_012_persist_max_size_sender_waveform"
+      ]
+    },
+    {
+      "checkpointId": "cp3_resampling_recovery_and_backup",
+      "order": 3,
+      "title": "Renderer resampling, recovery & backup round-trip",
+      "description": "Resample sender waveforms, regenerate stale or empty local placeholders, and survive backup export/restore.",
+      "caseIds": [
+        "vw_007_resample_sender_waveform_without_media",
+        "vw_008_regenerate_stale_local_waveform",
+        "vw_009_recover_empty_generation_placeholder",
+        "vw_010_backup_round_trip_sender_waveform",
+        "vw_013_cache_hit_local_100bar_resamples_to_46"
       ]
     }
   ]

@@ -16,12 +16,18 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import time
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+import yaml
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ltb_checkpoints import score_checkpoints  # noqa: E402
 from semantic_candidate_integrity import audit_candidate
 
 
@@ -793,7 +799,7 @@ class Runner:
                 encoding="utf-8",
             )
             score = score_case(capture, row["expected"], case, mode)
-            results.append({
+            item: dict[str, Any] = {
                 "targetId": row["targetId"],
                 "taskId": row["taskId"],
                 "platform": row["platform"],
@@ -804,7 +810,60 @@ class Runner:
                 "snapshot": capture.get("initial", {}).get("snapshot"),
                 "probe": detail,
                 **score,
-            })
+            }
+            if case.get("checkpoint_id") or case.get("checkpointId"):
+                item["checkpointId"] = case.get("checkpoint_id") or case.get("checkpointId")
+            results.append(item)
+
+        yaml_checkpoints_by_task: dict[str, tuple[list[dict[str, Any]], dict[str, str]]] = {}
+        state_tests_dir = ROOT / "state_tests"
+        if state_tests_dir.is_dir():
+            for yf in sorted(state_tests_dir.glob("elementx-state-test*.yaml")):
+                try:
+                    yd = yaml.safe_load(yf.read_text(encoding="utf-8-sig")) or {}
+                except Exception:
+                    continue
+                t_meta = yd.get("task") or {}
+                tid = str(t_meta.get("id") or "")
+                cps = yd.get("checkpoints")
+                if tid and isinstance(cps, list) and cps:
+                    cmap = {
+                        str(c["id"]): str(c.get("checkpoint_id") or "")
+                        for c in (yd.get("cases") or [])
+                        if isinstance(c, dict) and c.get("id") and c.get("checkpoint_id")
+                    }
+                    yaml_checkpoints_by_task[tid] = (cps, cmap)
+
+        for item in results:
+            if "checkpointId" not in item and item["taskId"] in yaml_checkpoints_by_task:
+                cp_id = yaml_checkpoints_by_task[item["taskId"]][1].get(item["caseId"])
+                if cp_id:
+                    item["checkpointId"] = cp_id
+
+        target_checkpoints: dict[str, dict[str, Any]] = {}
+        checkpoint_status_counts = {"passed": 0, "failed": 0, "notScored": 0, "total": 0}
+        by_target: dict[str, list[dict[str, Any]]] = {}
+        for item in results:
+            by_target.setdefault(str(item["targetId"]), []).append(item)
+        for target in targets:
+            tid = str(target["taskId"])
+            if tid not in yaml_checkpoints_by_task:
+                continue
+            cps = yaml_checkpoints_by_task[tid][0]
+            t_rows = by_target.get(str(target["targetId"]), [])
+            cp_sum, cp_details = score_checkpoints(cps, t_rows)
+            target_checkpoints[str(target["targetId"])] = {
+                "taskId": tid,
+                "platform": target["platform"],
+                "targetRole": target.get("targetRole"),
+                "summary": cp_sum,
+                "checkpoints": cp_details,
+            }
+            checkpoint_status_counts["passed"] += cp_sum["passed"]
+            checkpoint_status_counts["failed"] += cp_sum["failed"]
+            checkpoint_status_counts["notScored"] += cp_sum["notScored"]
+            checkpoint_status_counts["total"] += cp_sum["total"]
+
         summary = {
             "generatedAt": datetime.now().isoformat(timespec="seconds"),
             "root": str(ROOT),
@@ -820,6 +879,8 @@ class Runner:
             "statusCounts": {},
             "semanticStatusCounts": {},
             "targetRoleCounts": {},
+            "checkpointStatusCounts": checkpoint_status_counts,
+            "targetCheckpoints": target_checkpoints,
             "results": results,
         }
         for key in ("strictStatus", "semanticStatus", "targetRole"):
@@ -844,6 +905,7 @@ def write_markdown(summary: dict[str, Any], path: Path) -> None:
         f"- Transition mode: `{summary['transitionMode']}`",
         f"- Status counts: `{json.dumps(summary['statusCounts'], ensure_ascii=False)}`",
         f"- Semantic status counts: `{json.dumps(summary['semanticStatusCounts'], ensure_ascii=False)}`",
+        f"- Checkpoint status counts: `{json.dumps(summary.get('checkpointStatusCounts', {}), ensure_ascii=False)}`",
         "",
         "## Notes",
         "",

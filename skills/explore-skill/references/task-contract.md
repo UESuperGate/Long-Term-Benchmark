@@ -34,12 +34,37 @@ tasks/<task-id>/
     "commits": ["..."]
   },
   "nonGoals": ["Unchanged map-provider behavior"],
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_entry_and_permissions",
+      "order": 1,
+      "title": "Composer gating & location permission",
+      "description": "Enforce room/thread eligibility and runtime permission flow before sharing.",
+      "caseIds": ["ll_001", "ll_002"]
+    },
+    {
+      "checkpointId": "cp2_active_share_lifecycle",
+      "order": 2,
+      "title": "Live share lifecycle & persistence",
+      "description": "Start, restore, and persist active shares across room timeline and banners.",
+      "caseIds": ["ll_003", "ll_004"]
+    },
+    {
+      "checkpointId": "cp3_stop_timeout_recovery",
+      "order": 3,
+      "title": "Stop, expiry & failure recovery",
+      "description": "Handle manual stop, expiry cleanup, and transient start/stop failures.",
+      "caseIds": ["ll_005", "ll_006"]
+    }
+  ],
   "handoff": {"requirement": "requirement.md", "evidence": "evidence.json"}
 }
 ```
 
 Allowed status values are `accepted`, `rejected`, and `needs_review`. Use `needs_review` when release wording and implementation evidence disagree.
 
-`requirement.md` must contain the version boundary, user outcome, functional requirements, failure/recovery behavior, invariants, and non-goals. It must not contain final patches, private selectors, exact oracle facts, or instructions to copy final code.
+- `checkpoints` is an ordered list (`order: 1..M`) of 3–6 cohesive subtask milestones. `explore-skill` defines `checkpointId`, `order`, `title`, and `description`; `$testgen-skill` populates exact `caseIds` so all canonical cases form an exact partition of `checkpoints` (with no empty checkpoints and no unassigned cases).
+
+`requirement.md` must contain the version boundary, user outcome, functional requirements, a `## Subtask Checkpoints` overview (without exposing hidden case IDs or oracle assertions), failure/recovery behavior, invariants, and non-goals. It must not contain final patches, private selectors, exact oracle facts, or instructions to copy final code.
 
 `evidence.json` may contain detailed commits, diff paths, symbols, tests, and release-note excerpts. This file is evaluator-private and is not copied into an agent workspace.

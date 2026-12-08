@@ -95,6 +95,10 @@ def invariant_values(task: str, key: str, episode: dict[str, Any]) -> list[bool]
             "unchanged_interest_edit_is_noop": [before_state.get("selectedTab") == "FOR_YOU", bool(effects) and first_effect.get("result") == "RESULT_OK", len(effects) == 1 and persistence.get("forYouCacheUnchanged") is True],
             "foryou_initial_retry_same_batch": [before_state.get("forYouError") == "IOException", bool(effects) and first_effect.get("batch") == 0, state.get("forYouModules") == ["BASED_ON_INTEREST:0"]],
             "foryou_all_modules_hidden_propagates": [persistence.get("hiddenModules") == ["BASED_ON_INTEREST", "BECAUSE_YOU_READ", "CONTINUE_READING"], state.get("forYouEmptyState") == "ALL_MODULES_HIDDEN", state.get("manageModulesDestination") == "FOR_YOU_MODULES", state.get("forYouVisibleModules") == []],
+            "community_preference_restored": [persistence.get("homePreference") == "COMMUNITY", state.get("selectedTab") == "COMMUNITY", effects == []],
+            "foryou_cache_all_cards_hidden_empty_modules": [persistence.get("cacheDate") == "2026-05-28", object_value(state.get("forYou")).get("modules") == [], names == ["readForYouCache"]],
+            "switch_to_foryou_after_community_error": [before_state.get("community") == state.get("community"), state.get("selectedTab") == "FOR_YOU", names == ["loadForYouContent"]],
+            "retry_foryou_preserves_language": [before_state.get("forYouError") == "IOException", object_value(persistence.get("forYouCache")).get("language") == "de", any(item.get("name") == "writeCurrentDayForYouCache" and item.get("language") == "de" for item in effects)],
         }
         return checks.get(key, [])
     if key == "all_articles_deduplicates_memberships":
@@ -127,6 +131,16 @@ def invariant_values(task: str, key: str, episode: dict[str, Any]) -> list[bool]
         given = object_value(episode.get("given"))
         intermediate = object_value(state.get("intermediate"))
         return [object_value(given.get("previousRefreshAttempt")).get("syncStarted") is False, object_value(given.get("account")).get("isLoggedIn") is True, intermediate.get("isRefreshing") is True, len(list_value(intermediate.get("articleRows"))) == 1, object_value(state.get("final")).get("isRefreshing") is False]
+    if key == "search_before_debounce_returns_empty":
+        return [state.get("searchQuery") == "cafe", state.get("rows") == [], persistence.get("roomMembershipsUnchanged") is True]
+    if key == "select_all_empty_visible_rows":
+        return [object_value(state.get("selection")).get("selectedPageIds") == [], bool(effects) and first_effect.get("count") == 0]
+    if key == "empty_surface_after_sync_clears_rows":
+        return [state.get("articleRows") == [], state.get("hasSavedArticles") is False, persistence.get("roomMembershipsUnchanged") is True]
+    if key == "sync_retry_from_collections_switches_to_all_articles":
+        intermediate = object_value(state.get("intermediate"))
+        final_state = object_value(state.get("final"))
+        return [before_state.get("selectedTab") == "COLLECTIONS", intermediate.get("selectedTab") == "ALL_ARTICLES" and intermediate.get("isRefreshing") is True, final_state.get("isRefreshing") is False and persistence.get("readingListSyncEnabled") is True]
     return []
 
 

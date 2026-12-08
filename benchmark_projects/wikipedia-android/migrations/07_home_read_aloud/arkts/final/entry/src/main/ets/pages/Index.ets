@@ -16,6 +16,6 @@ struct Index {
     const input: FeatureInput = { sessionId: 'normal-launch', state: record('{"surface":"main"}'), persistence: record('{}'), external: record('{}'), leaf: new LocalLeaf() };
     await this.createRuntimeOwner().mount(context, input);
   }
-  createRuntimeOwner(): FeaturePageOwner { const store = this.store; const ownerId = this.runtimeOwnerId; return new CallbackFeaturePageOwner(async (context, input) => store.mount(context, input), async (event) => { await store.dispatch(event); this.status = JSON.stringify(store.currentState()); }, () => store.currentState(), () => store.currentPersistence(), () => store.featureAvailable(), () => ownerId); }
+  createRuntimeOwner(): FeaturePageOwner { const store = this.store; const ownerId = this.runtimeOwnerId; return new CallbackFeaturePageOwner(async (context, input) => { await store.mount(context, input); this.status = JSON.stringify(store.currentState()); }, async (event) => { await store.dispatch(event); this.status = JSON.stringify(store.currentState()); }, () => store.currentState(), () => store.currentPersistence(), () => store.featureAvailable(), () => ownerId); }
   build() { Column({ space: 18 }) { Text('Wikipedia — Home feed lead-section read aloud').fontSize(28).fontWeight(FontWeight.Bold); Text(this.status).fontSize(16); Button('Primary action').onClick(() => { void this.store.dispatch(record('{"name":"primaryAction"}')).then(() => { this.status = JSON.stringify(this.store.currentState()); }); }); }.width('100%').height('100%').padding(24) }
 }

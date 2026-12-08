@@ -1,0 +1,3418 @@
+{
+  "schemaVersion": 1,
+  "taskId": "02_global_search_history",
+  "canonicalContract": "../canonical/transitions.json",
+  "platform": "android",
+  "observationMode": "runtime_state_transition",
+  "bindingVariant": "kit_v2_owner",
+  "applicationId": "io.element.android.benchmark.search",
+  "ownerClass": "io.element.android.benchmark.GlobalSearchOwner",
+  "cases": [
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_001_open_search_starts_foreground_backfill",
+      "key": "open_search_starts_foreground_backfill",
+      "functionalArea": "backfill",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        }
+      },
+      "event": {
+        "name": "toggleSearchVisibility"
+      },
+      "expected": {
+        "state": {
+          "isSearchActive": true,
+          "history": {
+            "status": "success",
+            "items": []
+          }
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "opening search with message search enabled starts one foreground search backfill"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "b9ed6da9e0e7bbe1907125191f9ec64ff944ac64d64c227974f5a413bf62aea6",
+      "checkpointId": "cp1_foreground_backfill_lifecycle"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_002_completed_backfill_is_not_restarted",
+      "key": "completed_backfill_is_not_restarted",
+      "functionalArea": "backfill",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        }
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "sdkBackfillFinished"
+          },
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "toggleSearchVisibility"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "isSearchActive": true
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          },
+          {
+            "name": "closeSearchBackfill"
+          }
+        ]
+      },
+      "invariants": [
+        "a completed backfill releases its handle",
+        "reopening search after completion does not start another backfill"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "ddd831b702c52854b1fe7f0d10d753833c8f46657e73f387c71ea4549029699b",
+      "checkpointId": "cp1_foreground_backfill_lifecycle"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_003_closing_search_cancels_running_backfill",
+      "key": "closing_search_cancels_running_backfill",
+      "functionalArea": "backfill",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        }
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "toggleSearchVisibility"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "isSearchActive": true
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          },
+          {
+            "name": "closeSearchBackfill"
+          },
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "closing search before completion closes the running backfill",
+        "reopening restarts it"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "3822bdb26dc3aa0865401e8ce01a481f0a905bf062112d9da0cff1633a2e81f3",
+      "checkpointId": "cp1_foreground_backfill_lifecycle"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_004_backfill_start_failure_is_tolerated",
+      "key": "backfill_start_failure_is_tolerated",
+      "functionalArea": "backfill_recovery",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": true
+        }
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "toggleSearchVisibility"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "isSearchActive": true,
+          "history": {
+            "status": "success",
+            "items": []
+          }
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          },
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ],
+        "absentEffects": [
+          "closeSearchBackfill"
+        ]
+      },
+      "invariants": [
+        "a backfill that cannot start is not closed and is retried the next time search opens"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "5c2cfd08017495506c90f01edd90e6b3e19c9d2e6194151ad7431e7d83283c0e",
+      "checkpointId": "cp1_foreground_backfill_lifecycle"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_005_disabled_message_search_never_backfills",
+      "key": "disabled_message_search_never_backfills",
+      "functionalArea": "backfill",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": false
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          }
+        ]
+      },
+      "event": {
+        "name": "toggleSearchVisibility"
+      },
+      "expected": {
+        "state": {
+          "isEnabled": false,
+          "isSearchActive": true,
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "atlas"
+              }
+            ]
+          }
+        },
+        "effects": [],
+        "absentEffects": [
+          "startSearchBackfill"
+        ]
+      },
+      "invariants": [
+        "no backfill runs while message search is disabled; recent searches still load"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "59908ce50231857af7cf4be6c1c3155e20571785e5fcbebd425f9e7d2617b428",
+      "checkpointId": "cp1_foreground_backfill_lifecycle"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_006_room_search_lists_only_joined_rooms",
+      "key": "room_search_lists_only_joined_rooms",
+      "functionalArea": "room_search",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        }
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "project"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "query": "project",
+          "target": "ROOMS",
+          "results": {
+            "status": "success",
+            "type": "rooms",
+            "roomIds": [
+              "!atlas:example.org"
+            ]
+          }
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "rooms the user is only invited to are not global search results"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "20028f5f0cca3c2b60dd0962b157f6765defda3bef29cf4be35566132aee9977",
+      "checkpointId": "cp2_search_and_history_recording"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_007_search_action_saves_query_first_and_persists",
+      "key": "search_action_saves_query_first_and_persists",
+      "functionalArea": "history_save",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          },
+          {
+            "type": "room",
+            "roomId": "!design:example.org"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "budget"
+          },
+          {
+            "name": "submitSearch"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "budget"
+              },
+              {
+                "kind": "query",
+                "term": "atlas"
+              },
+              {
+                "kind": "room",
+                "roomId": "!design:example.org",
+                "name": "Design crit"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "query",
+              "term": "budget"
+            },
+            {
+              "type": "query",
+              "term": "atlas"
+            },
+            {
+              "type": "room",
+              "roomId": "!design:example.org"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "the keyboard search action records the query as the most recent entry",
+        "the history survives on disk"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "0b9fdf07c26741581c74a0ac1bb92b5acd41690166a6f8463f87d01c18e99cce",
+      "checkpointId": "cp2_search_and_history_recording"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_008_blank_query_is_not_saved",
+      "key": "blank_query_is_not_saved",
+      "functionalArea": "history_save",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "   "
+          },
+          {
+            "name": "submitSearch"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "atlas"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "query",
+              "term": "atlas"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "a blank query is never recorded"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "ef21e7734768cc02d6f0b6a406d85179606bae815ea44b0b1fe723cd7d4f7b01",
+      "checkpointId": "cp2_search_and_history_recording"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_009_repeated_query_moves_to_front",
+      "key": "repeated_query_moves_to_front",
+      "functionalArea": "history_dedupe",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          },
+          {
+            "type": "query",
+            "term": "budget"
+          },
+          {
+            "type": "query",
+            "term": "crit"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "crit"
+          },
+          {
+            "name": "submitSearch"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "crit"
+              },
+              {
+                "kind": "query",
+                "term": "atlas"
+              },
+              {
+                "kind": "query",
+                "term": "budget"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "query",
+              "term": "crit"
+            },
+            {
+              "type": "query",
+              "term": "atlas"
+            },
+            {
+              "type": "query",
+              "term": "budget"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "an existing entry is moved to the front instead of being duplicated"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "c1ea0aa035c7467c04fde58637d56fcd14917ab02743ba63b71ebbc3e83dea59",
+      "checkpointId": "cp2_search_and_history_recording"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_010_history_keeps_25_most_recent",
+      "key": "history_keeps_25_most_recent",
+      "functionalArea": "history_cap",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "q01"
+          },
+          {
+            "type": "query",
+            "term": "q02"
+          },
+          {
+            "type": "query",
+            "term": "q03"
+          },
+          {
+            "type": "query",
+            "term": "q04"
+          },
+          {
+            "type": "query",
+            "term": "q05"
+          },
+          {
+            "type": "query",
+            "term": "q06"
+          },
+          {
+            "type": "query",
+            "term": "q07"
+          },
+          {
+            "type": "query",
+            "term": "q08"
+          },
+          {
+            "type": "query",
+            "term": "q09"
+          },
+          {
+            "type": "query",
+            "term": "q10"
+          },
+          {
+            "type": "query",
+            "term": "q11"
+          },
+          {
+            "type": "query",
+            "term": "q12"
+          },
+          {
+            "type": "query",
+            "term": "q13"
+          },
+          {
+            "type": "query",
+            "term": "q14"
+          },
+          {
+            "type": "query",
+            "term": "q15"
+          },
+          {
+            "type": "query",
+            "term": "q16"
+          },
+          {
+            "type": "query",
+            "term": "q17"
+          },
+          {
+            "type": "query",
+            "term": "q18"
+          },
+          {
+            "type": "query",
+            "term": "q19"
+          },
+          {
+            "type": "query",
+            "term": "q20"
+          },
+          {
+            "type": "query",
+            "term": "q21"
+          },
+          {
+            "type": "query",
+            "term": "q22"
+          },
+          {
+            "type": "query",
+            "term": "q23"
+          },
+          {
+            "type": "query",
+            "term": "q24"
+          },
+          {
+            "type": "query",
+            "term": "q25"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "fresh"
+          },
+          {
+            "name": "submitSearch"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "persistedHistory": [
+            {
+              "type": "query",
+              "term": "fresh"
+            },
+            {
+              "type": "query",
+              "term": "q01"
+            },
+            {
+              "type": "query",
+              "term": "q02"
+            },
+            {
+              "type": "query",
+              "term": "q03"
+            },
+            {
+              "type": "query",
+              "term": "q04"
+            },
+            {
+              "type": "query",
+              "term": "q05"
+            },
+            {
+              "type": "query",
+              "term": "q06"
+            },
+            {
+              "type": "query",
+              "term": "q07"
+            },
+            {
+              "type": "query",
+              "term": "q08"
+            },
+            {
+              "type": "query",
+              "term": "q09"
+            },
+            {
+              "type": "query",
+              "term": "q10"
+            },
+            {
+              "type": "query",
+              "term": "q11"
+            },
+            {
+              "type": "query",
+              "term": "q12"
+            },
+            {
+              "type": "query",
+              "term": "q13"
+            },
+            {
+              "type": "query",
+              "term": "q14"
+            },
+            {
+              "type": "query",
+              "term": "q15"
+            },
+            {
+              "type": "query",
+              "term": "q16"
+            },
+            {
+              "type": "query",
+              "term": "q17"
+            },
+            {
+              "type": "query",
+              "term": "q18"
+            },
+            {
+              "type": "query",
+              "term": "q19"
+            },
+            {
+              "type": "query",
+              "term": "q20"
+            },
+            {
+              "type": "query",
+              "term": "q21"
+            },
+            {
+              "type": "query",
+              "term": "q22"
+            },
+            {
+              "type": "query",
+              "term": "q23"
+            },
+            {
+              "type": "query",
+              "term": "q24"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "at most 25 entries are kept and the oldest is dropped"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "08580109cf8914aee8f5eed8b677458c2520d6e84620e153194487beb249076b",
+      "checkpointId": "cp3_capacity_cap_and_corruption_recovery"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_011_unreadable_history_is_reset",
+      "key": "unreadable_history_is_reset",
+      "functionalArea": "history_recovery",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": "{not json"
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "ops"
+          },
+          {
+            "name": "submitSearch"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "ops"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "query",
+              "term": "ops"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "an unreadable history file is treated as empty and replaced on the next save"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "9f5b42dfafdb2409a87da8d4e0bba18fad2cae994afb83677ce414a8aadf6ca9",
+      "checkpointId": "cp3_capacity_cap_and_corruption_recovery"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_012_unknown_room_entry_hidden_but_kept",
+      "key": "unknown_room_entry_hidden_but_kept",
+      "functionalArea": "history_display",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "room",
+            "roomId": "!left:example.org"
+          },
+          {
+            "type": "query",
+            "term": "atlas"
+          },
+          {
+            "type": "room",
+            "roomId": "!design:example.org"
+          }
+        ]
+      },
+      "event": {
+        "name": "toggleSearchVisibility"
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "atlas"
+              },
+              {
+                "kind": "room",
+                "roomId": "!design:example.org",
+                "name": "Design crit"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "room",
+              "roomId": "!left:example.org"
+            },
+            {
+              "type": "query",
+              "term": "atlas"
+            },
+            {
+              "type": "room",
+              "roomId": "!design:example.org"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "room entries for rooms the session no longer knows are not displayed",
+        "they are not deleted from disk"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "9f8bbcf2a2de8d65d21bd994dfdfcb5559a2ddc48ac2265f2436dc07f5ed3293",
+      "checkpointId": "cp3_capacity_cap_and_corruption_recovery"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_013_opening_message_result_saves_its_room",
+      "key": "opening_message_result_saves_its_room",
+      "functionalArea": "history_save",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "budget"
+          },
+          {
+            "name": "selectTarget",
+            "target": "MESSAGES"
+          },
+          {
+            "name": "openMessageResult",
+            "roomId": "!budget:example.org",
+            "eventId": "$m1"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "target": "MESSAGES",
+          "results": {
+            "status": "success",
+            "type": "messages",
+            "eventIds": [
+              "$m1"
+            ]
+          },
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "room",
+                "roomId": "!budget:example.org",
+                "name": "Budget 2027"
+              },
+              {
+                "kind": "query",
+                "term": "atlas"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "room",
+              "roomId": "!budget:example.org"
+            },
+            {
+              "type": "query",
+              "term": "atlas"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          },
+          {
+            "name": "navigateToRoom",
+            "roomId": "!budget:example.org"
+          }
+        ]
+      },
+      "invariants": [
+        "opening a search result navigates to it and records its room",
+        "results in unknown rooms are dropped"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "73c5e73c12ec5cf05828436e844ad2a0113e85cb117c7c7fa867027062b11972",
+      "checkpointId": "cp2_search_and_history_recording"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_014_selecting_query_entry_searches_rooms",
+      "key": "selecting_query_entry_searches_rooms",
+      "functionalArea": "history_select",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "project"
+          },
+          {
+            "type": "query",
+            "term": "atlas"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "selectTarget",
+            "target": "MESSAGES"
+          },
+          {
+            "name": "selectHistoryItem",
+            "kind": "query",
+            "term": "project"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "query": "project",
+          "target": "ROOMS",
+          "results": {
+            "status": "success",
+            "type": "rooms",
+            "roomIds": [
+              "!atlas:example.org"
+            ]
+          },
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "project"
+              },
+              {
+                "kind": "query",
+                "term": "atlas"
+              }
+            ]
+          }
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ],
+        "absentEffects": [
+          "navigateToRoom"
+        ]
+      },
+      "invariants": [
+        "a recent query is re-run against rooms",
+        "selecting it does not reorder the history"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "1526a54ca5ca0faf3027ba1440b44f36541df0a54deabf720a163c767ac3b5e5",
+      "checkpointId": "cp4_history_selection_and_deletion"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_015_selecting_room_entry_reopens_room_first",
+      "key": "selecting_room_entry_reopens_room_first",
+      "functionalArea": "history_select",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          },
+          {
+            "type": "room",
+            "roomId": "!design:example.org"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "selectHistoryItem",
+            "kind": "room",
+            "roomId": "!design:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "room",
+                "roomId": "!design:example.org",
+                "name": "Design crit"
+              },
+              {
+                "kind": "query",
+                "term": "atlas"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "room",
+              "roomId": "!design:example.org"
+            },
+            {
+              "type": "query",
+              "term": "atlas"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          },
+          {
+            "name": "navigateToRoom",
+            "roomId": "!design:example.org"
+          }
+        ]
+      },
+      "invariants": [
+        "a recent room opens that room and becomes the most recent entry"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "4e358c60ec4ed34bb6299cebca0265f39cf9188bb32bba98112b6ab311776646",
+      "checkpointId": "cp4_history_selection_and_deletion"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_016_removing_entry_updates_list_and_disk",
+      "key": "removing_entry_updates_list_and_disk",
+      "functionalArea": "history_remove",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          },
+          {
+            "type": "room",
+            "roomId": "!design:example.org"
+          },
+          {
+            "type": "query",
+            "term": "budget"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "removeHistoryItem",
+            "kind": "room",
+            "roomId": "!design:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "atlas"
+              },
+              {
+                "kind": "query",
+                "term": "budget"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "query",
+              "term": "atlas"
+            },
+            {
+              "type": "query",
+              "term": "budget"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "removing one entry keeps the others in order"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "dd499d3afc2980ed85788e7a178d2a881c338454f56b00800a63a9c381d35d30",
+      "checkpointId": "cp4_history_selection_and_deletion"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_017_clearing_history_deletes_file",
+      "key": "clearing_history_deletes_file",
+      "functionalArea": "history_clear",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          },
+          {
+            "type": "query",
+            "term": "budget"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "clearHistory"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": []
+          },
+          "persistedHistory": null
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "clearing empties the list and deletes the persisted file"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "2a243059d26851c43bae00eb3af5323da68682108bc7e7d068275946b0728c8f",
+      "checkpointId": "cp4_history_selection_and_deletion"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_018_repeating_entry_in_full_history_drops_nothing",
+      "key": "repeating_entry_in_full_history_drops_nothing",
+      "functionalArea": "history_cap",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "q01"
+          },
+          {
+            "type": "query",
+            "term": "q02"
+          },
+          {
+            "type": "query",
+            "term": "q03"
+          },
+          {
+            "type": "query",
+            "term": "q04"
+          },
+          {
+            "type": "query",
+            "term": "q05"
+          },
+          {
+            "type": "query",
+            "term": "q06"
+          },
+          {
+            "type": "query",
+            "term": "q07"
+          },
+          {
+            "type": "query",
+            "term": "q08"
+          },
+          {
+            "type": "query",
+            "term": "q09"
+          },
+          {
+            "type": "query",
+            "term": "q10"
+          },
+          {
+            "type": "query",
+            "term": "q11"
+          },
+          {
+            "type": "query",
+            "term": "q12"
+          },
+          {
+            "type": "query",
+            "term": "q13"
+          },
+          {
+            "type": "query",
+            "term": "q14"
+          },
+          {
+            "type": "query",
+            "term": "q15"
+          },
+          {
+            "type": "query",
+            "term": "q16"
+          },
+          {
+            "type": "query",
+            "term": "q17"
+          },
+          {
+            "type": "query",
+            "term": "q18"
+          },
+          {
+            "type": "query",
+            "term": "q19"
+          },
+          {
+            "type": "query",
+            "term": "q20"
+          },
+          {
+            "type": "query",
+            "term": "q21"
+          },
+          {
+            "type": "query",
+            "term": "q22"
+          },
+          {
+            "type": "query",
+            "term": "q23"
+          },
+          {
+            "type": "query",
+            "term": "q24"
+          },
+          {
+            "type": "query",
+            "term": "q25"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "q25"
+          },
+          {
+            "name": "submitSearch"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "persistedHistory": [
+            {
+              "type": "query",
+              "term": "q25"
+            },
+            {
+              "type": "query",
+              "term": "q01"
+            },
+            {
+              "type": "query",
+              "term": "q02"
+            },
+            {
+              "type": "query",
+              "term": "q03"
+            },
+            {
+              "type": "query",
+              "term": "q04"
+            },
+            {
+              "type": "query",
+              "term": "q05"
+            },
+            {
+              "type": "query",
+              "term": "q06"
+            },
+            {
+              "type": "query",
+              "term": "q07"
+            },
+            {
+              "type": "query",
+              "term": "q08"
+            },
+            {
+              "type": "query",
+              "term": "q09"
+            },
+            {
+              "type": "query",
+              "term": "q10"
+            },
+            {
+              "type": "query",
+              "term": "q11"
+            },
+            {
+              "type": "query",
+              "term": "q12"
+            },
+            {
+              "type": "query",
+              "term": "q13"
+            },
+            {
+              "type": "query",
+              "term": "q14"
+            },
+            {
+              "type": "query",
+              "term": "q15"
+            },
+            {
+              "type": "query",
+              "term": "q16"
+            },
+            {
+              "type": "query",
+              "term": "q17"
+            },
+            {
+              "type": "query",
+              "term": "q18"
+            },
+            {
+              "type": "query",
+              "term": "q19"
+            },
+            {
+              "type": "query",
+              "term": "q20"
+            },
+            {
+              "type": "query",
+              "term": "q21"
+            },
+            {
+              "type": "query",
+              "term": "q22"
+            },
+            {
+              "type": "query",
+              "term": "q23"
+            },
+            {
+              "type": "query",
+              "term": "q24"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "moving an existing entry to the front of a full history keeps all 25 entries"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "2f95250f2dfa37e53f7fac104ecf008ebf4afca4f9ce4e658b8cc5006cfc3dca",
+      "checkpointId": "cp3_capacity_cap_and_corruption_recovery"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_019_saving_after_clear_recreates_history",
+      "key": "saving_after_clear_recreates_history",
+      "functionalArea": "history_clear",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          },
+          {
+            "type": "query",
+            "term": "budget"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "clearHistory"
+          },
+          {
+            "name": "typeQuery",
+            "query": "ops"
+          },
+          {
+            "name": "submitSearch"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "ops"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "query",
+              "term": "ops"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "cleared entries do not come back when a new search is recorded"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "660deeea941e1eb791cc9ecd74a44b7042580ea5d13f797fffdb42bd2ebe8bab",
+      "checkpointId": "cp4_history_selection_and_deletion"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_020_query_recorded_exactly_as_typed",
+      "key": "query_recorded_exactly_as_typed",
+      "functionalArea": "history_save",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "  Atlas "
+          },
+          {
+            "name": "submitSearch"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "  Atlas "
+              },
+              {
+                "kind": "query",
+                "term": "atlas"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "query",
+              "term": "  Atlas "
+            },
+            {
+              "type": "query",
+              "term": "atlas"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "queries are not trimmed or case-folded, so differently typed queries are distinct entries"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "2230742a2466f37c9ddcda4521ab0d375b7529fa11865c47d62a1d550795a3b8",
+      "checkpointId": "cp2_search_and_history_recording"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_021_reopening_search_resets_query_and_restarts_unfinished_backfill",
+      "key": "reopening_search_resets_query_and_restarts_unfinished_backfill",
+      "functionalArea": "backfill",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "budget"
+          },
+          {
+            "name": "submitSearch"
+          },
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "toggleSearchVisibility"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "isSearchActive": true,
+          "query": "",
+          "results": {
+            "status": "uninitialized"
+          },
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "query",
+                "term": "budget"
+              },
+              {
+                "kind": "query",
+                "term": "atlas"
+              }
+            ]
+          }
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          },
+          {
+            "name": "closeSearchBackfill"
+          },
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          }
+        ]
+      },
+      "invariants": [
+        "closing search clears the query and results but not the history",
+        "a backfill that did not complete is started again on reopen"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "a67119a4c9bef9c33185d9adb31e174c8ba4a17f94472df1d0c6855154033a5c",
+      "checkpointId": "cp1_foreground_backfill_lifecycle"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "gs_022_room_entry_moves_front_when_reopened_from_results",
+      "key": "room_entry_moves_front_when_reopened_from_results",
+      "functionalArea": "history_dedupe",
+      "given": {
+        "featureFlags": {
+          "MessageSearch": true
+        },
+        "rooms": [
+          {
+            "roomId": "!atlas:example.org",
+            "name": "Project Atlas",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!budget:example.org",
+            "name": "Budget 2027",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!design:example.org",
+            "name": "Design crit",
+            "membership": "JOINED"
+          },
+          {
+            "roomId": "!beacon:example.org",
+            "name": "Project Beacon",
+            "membership": "INVITED"
+          },
+          {
+            "roomId": "!ops:example.org",
+            "name": "Ops",
+            "membership": "JOINED"
+          }
+        ],
+        "messageSearch": {
+          "budget": {
+            "endReached": true,
+            "results": [
+              {
+                "eventId": "$m1",
+                "roomId": "!budget:example.org",
+                "senderId": "@ana:example.org",
+                "body": "Budget draft attached"
+              },
+              {
+                "eventId": "$m2",
+                "roomId": "!left:example.org",
+                "senderId": "@bo:example.org",
+                "body": "old budget thread"
+              }
+            ]
+          }
+        },
+        "searchBackfill": {
+          "alreadyRunning": false
+        },
+        "persistedSearchHistory": [
+          {
+            "type": "query",
+            "term": "atlas"
+          },
+          {
+            "type": "room",
+            "roomId": "!design:example.org"
+          },
+          {
+            "type": "query",
+            "term": "budget"
+          }
+        ]
+      },
+      "event": {
+        "name": "searchSequence",
+        "steps": [
+          {
+            "name": "toggleSearchVisibility"
+          },
+          {
+            "name": "typeQuery",
+            "query": "design"
+          },
+          {
+            "name": "openRoomResult",
+            "roomId": "!design:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "history": {
+            "status": "success",
+            "items": [
+              {
+                "kind": "room",
+                "roomId": "!design:example.org",
+                "name": "Design crit"
+              },
+              {
+                "kind": "query",
+                "term": "atlas"
+              },
+              {
+                "kind": "query",
+                "term": "budget"
+              }
+            ]
+          },
+          "persistedHistory": [
+            {
+              "type": "room",
+              "roomId": "!design:example.org"
+            },
+            {
+              "type": "query",
+              "term": "atlas"
+            },
+            {
+              "type": "query",
+              "term": "budget"
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "startSearchBackfill",
+            "strategy": "FOREGROUND"
+          },
+          {
+            "name": "navigateToRoom",
+            "roomId": "!design:example.org"
+          }
+        ]
+      },
+      "invariants": [
+        "opening a room that is already in the history moves it to the front without duplicating it"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchPresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchView.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/GlobalSearchState.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/RoomListSearchDataSource.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/SearchHistoryStore.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/search/history/DefaultSearchHistoryFileStore.kt"
+        ],
+        "upstreamCommits": [
+          "8b1b5560d9",
+          "6cde0706be",
+          "3fe0e09e3c"
+        ]
+      },
+      "taskId": "02_global_search_history",
+      "traceDigest": "68012726a953c60f1c0cd0d64c552f61beabd77dd8d8b31b969728a1daac43b7",
+      "checkpointId": "cp2_search_and_history_recording"
+    }
+  ],
+  "contractRevision": 2,
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_foreground_backfill_lifecycle",
+      "order": 1,
+      "title": "Foreground backfill lifecycle & cancellation",
+      "description": "Start foreground backfill when opening search, skip if completed/disabled, cancel on close, and tolerate start failures.",
+      "caseIds": [
+        "gs_001_open_search_starts_foreground_backfill",
+        "gs_002_completed_backfill_is_not_restarted",
+        "gs_003_closing_search_cancels_running_backfill",
+        "gs_004_backfill_start_failure_is_tolerated",
+        "gs_005_disabled_message_search_never_backfills",
+        "gs_021_reopening_search_resets_query_and_restarts_unfinished_backfill"
+      ]
+    },
+    {
+      "checkpointId": "cp2_search_and_history_recording",
+      "order": 2,
+      "title": "Room search & recent query/room persistence",
+      "description": "List only joined rooms, save verbatim non-blank queries first, record opened rooms, deduplicate repeated items, and preserve entries.",
+      "caseIds": [
+        "gs_006_room_search_lists_only_joined_rooms",
+        "gs_007_search_action_saves_query_first_and_persists",
+        "gs_008_blank_query_is_not_saved",
+        "gs_009_repeated_query_moves_to_front",
+        "gs_013_opening_message_result_saves_its_room",
+        "gs_020_query_recorded_exactly_as_typed",
+        "gs_022_room_entry_moves_front_when_reopened_from_results"
+      ]
+    },
+    {
+      "checkpointId": "cp3_capacity_cap_and_corruption_recovery",
+      "order": 3,
+      "title": "25-item cap, unknown rooms & corruption recovery",
+      "description": "Enforce 25-entry MRU capacity without evicting on repeat, hide unknown rooms on display without deleting, and reset corrupt history.",
+      "caseIds": [
+        "gs_010_history_keeps_25_most_recent",
+        "gs_011_unreadable_history_is_reset",
+        "gs_012_unknown_room_entry_hidden_but_kept",
+        "gs_018_repeating_entry_in_full_history_drops_nothing"
+      ]
+    },
+    {
+      "checkpointId": "cp4_history_selection_and_deletion",
+      "order": 4,
+      "title": "History replay, item removal & clear-all",
+      "description": "Replay query/room entries from history, remove individual entries on disk, clear history file, and recreate after clear.",
+      "caseIds": [
+        "gs_014_selecting_query_entry_searches_rooms",
+        "gs_015_selecting_room_entry_reopens_room_first",
+        "gs_016_removing_entry_updates_list_and_disk",
+        "gs_017_clearing_history_deletes_file",
+        "gs_019_saving_after_clear_recreates_history"
+      ]
+    }
+  ]
+}

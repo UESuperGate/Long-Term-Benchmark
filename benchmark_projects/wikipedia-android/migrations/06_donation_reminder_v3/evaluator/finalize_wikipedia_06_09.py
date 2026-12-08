@@ -82,10 +82,10 @@ def compile_artifacts(migration: Path, platform: str, source_role: str) -> list[
     return [artifact(path, project) for path in paths]
 
 
-def expected_summary(name: str) -> dict[str, int]:
+def expected_summary(name: str, total: int) -> dict[str, int]:
     passing = "final" in name and "no-change" not in name
-    return {"total": 10, "pass": 10 if passing else 0,
-            "fail": 0 if passing else 10, "notScored": 0}
+    return {"total": total, "pass": total if passing else 0,
+            "fail": 0 if passing else total, "notScored": 0}
 
 
 def main() -> int:
@@ -93,6 +93,7 @@ def main() -> int:
         migration = MIGRATIONS / task
         canonical = migration / "canonical/transitions.json"
         arkts_contract = migration / "arkts/transitions.json"
+        total = len(json.loads(canonical.read_text())["cases"])
 
         # This is an evaluator-owned immutable copy, not a regenerated variant.
         shutil.copyfile(canonical, arkts_contract)
@@ -105,7 +106,7 @@ def main() -> int:
             if not report_path.is_file():
                 raise RuntimeError(f"missing report: {report_path}")
             report = json.loads(report_path.read_text())
-            if report.get("summary") != expected_summary(name):
+            if report.get("summary") != expected_summary(name, total):
                 raise RuntimeError(f"invalid calibration pole in {task}/{name}: {report.get('summary')}")
             summary = report["summary"]
             semantic = report.get("semantic", {})

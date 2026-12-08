@@ -14,11 +14,12 @@ def main() -> int:
     contract = json.loads((root / "canonical/transitions.json").read_text())
     expected = {case["caseId"]: case["traceDigest"] for case in contract["cases"]}
     errors: list[str] = []
+    total = len(contract["cases"])
     roles = {
-        "base": (root / "results/android-base.json", (0, 10, 0)),
-        "final": (root / "results/android-final.json", (10, 0, 0)),
-        "no_change": (root / "results/android-no-change-control.json", (0, 10, 0)),
-        "known_final": (root / "results/android-known-final-control.json", (10, 0, 0)),
+        "base": (root / "results/android-base.json", (0, total, 0)),
+        "final": (root / "results/android-final.json", (total, 0, 0)),
+        "no_change": (root / "results/android-no-change-control.json", (0, total, 0)),
+        "known_final": (root / "results/android-known-final-control.json", (total, 0, 0)),
     }
     for label, (path, counts) in roles.items():
         report = json.loads(path.read_text())

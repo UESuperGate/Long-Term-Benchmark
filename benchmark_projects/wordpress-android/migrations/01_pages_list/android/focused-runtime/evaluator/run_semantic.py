@@ -23,6 +23,9 @@ BODY_SOURCES = {
     "menu_eligibility": ["PageRsListUiState.kt", "PageRsMenuActions.kt"],
     "trash_success": ["PageRsListUiState.kt", "PagesRsListViewModel.kt"],
     "trash_failure_retry": ["PageRsListUiState.kt", "PagesRsListViewModel.kt"],
+    "scheduled_date_order": ["PageRsListUiState.kt", "PageRsListTab.kt", "PagesRsListViewModel.kt"],
+    "blank_search_clears_results": ["PagesRsListViewModel.kt"],
+    "trashed_page_menu": ["PageRsListUiState.kt", "PageRsMenuActions.kt"],
 }
 
 

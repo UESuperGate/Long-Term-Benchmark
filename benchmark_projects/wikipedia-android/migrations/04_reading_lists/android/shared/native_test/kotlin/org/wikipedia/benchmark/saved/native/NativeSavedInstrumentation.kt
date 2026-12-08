@@ -31,16 +31,16 @@ class NativeSavedInstrumentation : Instrumentation() {
         owner.enterSaved()
         val before = snapshot(runtime)
         when (key) {
-            "all_articles_deduplicates_memberships" -> owner.openSavedSurface()
+            "all_articles_deduplicates_memberships", "empty_surface_after_sync_clears_rows" -> owner.openSavedSurface()
             "collections_tab_uses_own_sort_and_excludes_default" -> owner.selectSavedTab(event.getString("tab"))
-            "all_articles_search_is_debounced_and_scoped" -> owner.enterSavedSearchQuery(event.getString("query"), event.getLong("observeAfterMillis"))
+            "all_articles_search_is_debounced_and_scoped", "search_before_debounce_returns_empty" -> owner.enterSavedSearchQuery(event.getString("query"), event.getLong("observeAfterMillis"))
             "default_only_filter_uses_all_memberships" -> owner.selectArticleFilter(event.getString("filter"))
-            "select_all_targets_visible_deduplicated_rows" -> owner.selectAllVisibleRows()
+            "select_all_targets_visible_deduplicated_rows", "select_all_empty_visible_rows" -> owner.selectAllVisibleRows()
             "offline_redirect_failure_saves_original_and_propagates" -> owner.openSaveArticleSheet()
             "cancel_named_unsave_is_noop" -> owner.cancelUnsaveConfirmation()
             "delete_deduplicated_article_undo_restores_memberships" -> owner.undoArticleDeletion()
             "missing_collection_toggle_is_noop" -> owner.resumeQueuedCollectionToggle()
-            "login_then_refresh_retries_sync_to_completion" -> owner.retryPullToRefreshAndCompleteSync()
+            "login_then_refresh_retries_sync_to_completion", "sync_retry_from_collections_switches_to_all_articles" -> owner.retryPullToRefreshAndCompleteSync()
             else -> error("unknown case key: $key")
         }
         val reopened = JSONObject(prefs.getString("production-persistence", "{}")!!)
@@ -62,15 +62,16 @@ class NativeSavedInstrumentation : Instrumentation() {
     private fun establish(key: String, given: JSONObject, state: JSONObject, persistence: JSONObject) {
         state.put("selectedTab", given.optString("selectedTab", "ALL_ARTICLES"))
         when (key) {
-            "all_articles_deduplicates_memberships", "collections_tab_uses_own_sort_and_excludes_default" ->
+            "all_articles_deduplicates_memberships", "collections_tab_uses_own_sort_and_excludes_default",
+            "empty_surface_after_sync_clears_rows" ->
                 state.put("roomLists", given.getJSONArray("roomLists"))
-            "all_articles_search_is_debounced_and_scoped" -> {
+            "all_articles_search_is_debounced_and_scoped", "search_before_debounce_returns_empty" -> {
                 state.put("sourceArticleRows", JSONArray()
                     .put(JSONObject().put("article", "en:Cafe").put("displayTitle", "Café"))
                     .put(JSONObject().put("article", "en:Tea").put("displayTitle", "Tea")))
             }
             "default_only_filter_uses_all_memberships" -> state.put("articleMemberships", given.getJSONObject("articleMemberships"))
-            "select_all_targets_visible_deduplicated_rows" -> state.put("visibleArticleRows", given.getJSONArray("visibleArticleRows"))
+            "select_all_targets_visible_deduplicated_rows", "select_all_empty_visible_rows" -> state.put("visibleArticleRows", given.getJSONArray("visibleArticleRows"))
             "offline_redirect_failure_saves_original_and_propagates" -> state.put("article", given.getJSONObject("article"))
             "cancel_named_unsave_is_noop" -> {
                 state.put("saveSheet", JSONObject(given.getJSONObject("saveSheet").toString()))
@@ -85,7 +86,7 @@ class NativeSavedInstrumentation : Instrumentation() {
                 persistence.put("memberships", given.getJSONArray("memberships"))
                 persistence.put("roomCollections", given.getJSONArray("roomCollections"))
             }
-            "login_then_refresh_retries_sync_to_completion" -> {
+            "login_then_refresh_retries_sync_to_completion", "sync_retry_from_collections_switches_to_all_articles" -> {
                 state.put("isRefreshing", given.getBoolean("isRefreshing"))
                 state.put("onboarding", given.getString("onboarding"))
                 persistence.put("readingListSyncEnabled", given.getBoolean("readingListSyncEnabled"))

@@ -75,6 +75,7 @@ def index(contract: dict[str, Any], label: str, errors: list[str]) -> dict[str, 
         result[case_id] = {
             "semantic": semantic,
             "invariants": case.get("invariants", []),
+            "checkpointId": case.get("checkpointId"),
             "declaredDigest": declared,
             "computedDigest": digest(semantic),
         }
@@ -89,14 +90,18 @@ def main() -> int:
     args = parser.parse_args()
 
     errors: list[str] = []
-    android = index(load(args.android), "android", errors)
-    arkts = index(load(args.arkts), "arkts", errors)
+    android_raw = load(args.android)
+    arkts_raw = load(args.arkts)
+    android = index(android_raw, "android", errors)
+    arkts = index(arkts_raw, "arkts", errors)
     if set(android) != set(arkts):
         errors.append("Android and ArkTS case IDs differ")
     for case_id in sorted(set(android) & set(arkts)):
         left, right = android[case_id], arkts[case_id]
         if left["semantic"] != right["semantic"] or left["invariants"] != right["invariants"]:
             errors.append(f"{case_id}: semantic clauses differ")
+        if left.get("checkpointId") != right.get("checkpointId"):
+            errors.append(f"{case_id}: checkpointId differs ({left.get('checkpointId')!r} vs {right.get('checkpointId')!r})")
         if not left["declaredDigest"] or left["declaredDigest"] != right["declaredDigest"]:
             errors.append(f"{case_id}: declared traceDigest missing or different")
         if left["computedDigest"] != right["computedDigest"]:
@@ -104,7 +109,14 @@ def main() -> int:
         if left["declaredDigest"] != left["computedDigest"]:
             errors.append(f"{case_id}: declared traceDigest does not match canonical clauses")
 
-    payload = {"valid": not errors, "caseCount": len(set(android) & set(arkts)), "errors": errors}
+    android_cps = android_raw.get("checkpoints")
+    arkts_cps = arkts_raw.get("checkpoints")
+    if (android_cps is not None or arkts_cps is not None) and android_cps != arkts_cps:
+        errors.append("Android and ArkTS top-level checkpoints definitions differ")
+
+    payload: dict[str, Any] = {"valid": not errors, "caseCount": len(set(android) & set(arkts)), "errors": errors}
+    if isinstance(android_cps, list):
+        payload["checkpointCount"] = len(android_cps)
     rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

@@ -13,24 +13,31 @@ struct Index {
   async aboutToAppear(): Promise<void> {
   }
 
+  private syncSurface(): void {
+    const state = this.store?.currentState();
+    this.selectedTab = String(state?.['selectedTab'] ?? 'COLLECTIONS');
+    this.phase = String(state?.['phase'] ?? 'legacy');
+  }
+
   createRuntimeOwner(): SavedPageOwner {
     return new CallbackSavedPageOwner(
       async (context: common.UIAbilityContext, input: SavedInput): Promise<void> => {
         this.store = await LegacySavedStore.create(context, input);
+        this.syncSurface();
       },
       [
-        async (): Promise<void> => { await this.store?.openSavedSurface(); },
-        async (tab: Object): Promise<void> => { await this.store?.selectSavedTab(String(tab)); },
+        async (): Promise<void> => { await this.store?.openSavedSurface(); this.syncSurface(); },
+        async (tab: Object): Promise<void> => { await this.store?.selectSavedTab(String(tab)); this.syncSurface(); },
         async (query: Object, elapsed: Object): Promise<void> => {
-          await this.store?.enterSavedSearchQuery(String(query), Number(elapsed));
+          await this.store?.enterSavedSearchQuery(String(query), Number(elapsed)); this.syncSurface();
         },
-        async (filter: Object): Promise<void> => { await this.store?.selectArticleFilter(String(filter)); },
-        async (): Promise<void> => { await this.store?.selectAllVisibleRows(); },
-        async (): Promise<void> => { await this.store?.openSaveArticleSheet(); },
-        async (): Promise<void> => { await this.store?.cancelUnsaveConfirmation(); },
-        async (): Promise<void> => { await this.store?.undoArticleDeletion(); },
-        async (): Promise<void> => { await this.store?.resumeQueuedCollectionToggle(); },
-        async (): Promise<void> => { await this.store?.retryPullToRefreshAndCompleteSync(); }
+        async (filter: Object): Promise<void> => { await this.store?.selectArticleFilter(String(filter)); this.syncSurface(); },
+        async (): Promise<void> => { await this.store?.selectAllVisibleRows(); this.syncSurface(); },
+        async (): Promise<void> => { await this.store?.openSaveArticleSheet(); this.syncSurface(); },
+        async (): Promise<void> => { await this.store?.cancelUnsaveConfirmation(); this.syncSurface(); },
+        async (): Promise<void> => { await this.store?.undoArticleDeletion(); this.syncSurface(); },
+        async (): Promise<void> => { await this.store?.resumeQueuedCollectionToggle(); this.syncSurface(); },
+        async (): Promise<void> => { await this.store?.retryPullToRefreshAndCompleteSync(); this.syncSurface(); }
       ],
       (): Record<string, Object> => this.store?.currentState() ?? {},
       (): Record<string, Object> => this.store?.currentPersistence() ?? {},

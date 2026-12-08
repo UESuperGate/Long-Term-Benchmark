@@ -54,16 +54,18 @@ def main() -> int:
         raise RuntimeError("Index AbilityKit import ABI is missing or ambiguous")
     text = text.replace(page_import, page_import + "\nimport { hilog } from '@kit.PerformanceAnalysisKit';\nimport { FeatureRuntimeLaunch } from '../evaluator/FeatureRuntimeLaunch';\nimport { runFeatureEpisode } from '../evaluator/FeatureRuntimeEpisode';")
     body = """    const key = FeatureRuntimeLaunch.caseKey;
-    if (key.length === 0) return;
-    const ltbRuntimeContext = getContext(this) as common.UIAbilityContext;
-    const ltbRuntimeOwner = this.createRuntimeOwner();
-    const episode = await runFeatureEpisode(ltbRuntimeContext, key, ltbRuntimeOwner);
-    const payload = encodeURIComponent(JSON.stringify(episode));
-    const size = 2800;
-    const total = Math.ceil(payload.length / size);
-    for (let index = 0; index < total; index++) {
-      const chunk = payload.substring(index * size, (index + 1) * size);
-      hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', 'LTB_YEARREVIEW_CHUNK:' + key + ':' + String(index) + ':' + String(total) + ':' + chunk);
+    if (key.length > 0) {
+      const ltbRuntimeContext = getContext(this) as common.UIAbilityContext;
+      const ltbRuntimeOwner = this.createRuntimeOwner();
+      const episode = await runFeatureEpisode(ltbRuntimeContext, key, ltbRuntimeOwner);
+      const payload = encodeURIComponent(JSON.stringify(episode));
+      const size = 2800;
+      const total = Math.ceil(payload.length / size);
+      for (let index = 0; index < total; index++) {
+        const chunk = payload.substring(index * size, (index + 1) * size);
+        hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', 'LTB_YEARREVIEW_CHUNK:' + key + ':' + String(index) + ':' + String(total) + ':' + chunk);
+      }
+      return;
     }
 """
     lifecycle = re.compile(r"(\s+async aboutToAppear\(\): Promise<void> \{\s*\n)")

@@ -1,0 +1,121 @@
+{
+  "schemaVersion": 1,
+  "projectId": "wordpress-android",
+  "taskId": "12_prepublish_tags_and_rs_taxonomies",
+  "title": "Pre-publish Compose pill tags and wordpress-rs taxonomies",
+  "status": "calibrating",
+  "android": {
+    "repository": "https://github.com/wordpress-mobile/WordPress-Android.git",
+    "baseRef": "27.1",
+    "baseCommit": "52d78ca3a60d3ae77fce80a304416eae65f68523",
+    "finalRef": "27.6",
+    "finalCommit": "e6dbc793f2256380cd7ab3c9210aae0cdd07710b"
+  },
+  "functionalAreas": [
+    "taxonomy_fetch",
+    "taxonomy_errors",
+    "taxonomy_store_isolation",
+    "term_picker",
+    "prepublish_tags",
+    "term_delete",
+    "term_delete_errors",
+    "term_delete_recovery",
+    "e2e_prepublish",
+    "e2e_term_sync",
+    "e2e_multi_site",
+    "e2e_workflow"
+  ],
+  "handoff": {
+    "requirement": "requirement.md",
+    "evidence": "evidence.json",
+    "transitions": "transitions.json",
+    "integrationContract": "integration_contract.md"
+  },
+  "publicScenarioCaseIds": [
+    "pt_001_author_role_fetches_categories_with_view_context",
+    "pt_007_term_picker_auto_fetches_all_pages_and_sorts_hierarchy",
+    "pt_014_prepublish_tags_comma_and_newline_input_inserts_trimmed_pills"
+  ],
+  "agentInputPolicy": {
+    "revision": 1,
+    "publicScenarios": "examples only",
+    "hiddenScenarios": 25,
+    "reason": "built with hidden scenarios from the start"
+  },
+  "construction": "kit-v2: focused ports of upstream 27.1 and 27.6 taxonomy REST client, TaxonomyStore, TermSelectionViewModel, PrepublishingTagsViewModel/PrepublishingViewModel, CategoriesListViewModel/CategoryDetailViewModel/SiteSettingsTagListController, and TermsViewModel behind fixture leaves; ArkTS ports the same code.",
+  "branchException": {
+    "baseIsAncestorOfFinal": true,
+    "mergeBase": "52d78ca3a60d3ae77fce80a304416eae65f68523",
+    "explanation": "In _sources/wordpress-android, git merge-base 27.1 27.6 equals 27.1 (52d78ca3a60d3ae77fce80a304416eae65f68523), so 27.1 is an ancestor of 27.6 (e6dbc793f2256380cd7ab3c9210aae0cdd07710b). Commits 88310c23a3d, c068b427beb, 4e4662a04ed, 670d7e2f711, and 6d315471409 all land between 27.1 and 27.6."
+  },
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_role_aware_taxonomy_fetch_and_row_ids",
+      "order": 1,
+      "title": "Role-aware taxonomy fetch & decoupled local row IDs",
+      "description": "Fetch terms in view context for Author/Contributor roles, map 401/403 to UNAUTHORIZED, and assign distinct local row IDs decoupled from remote term IDs across multi-site stores.",
+      "caseIds": [
+        "pt_001_author_role_fetches_categories_with_view_context",
+        "pt_002_contributor_role_fetches_tags_with_view_context",
+        "pt_003_unauthorized_fetch_maps_to_unauthorized_error",
+        "pt_004_multi_site_terms_assign_distinct_local_row_ids",
+        "pt_005_multi_taxonomy_terms_do_not_collide_on_local_row_id",
+        "pt_006_created_term_uses_auto_local_id_and_maps_forbidden_create"
+      ]
+    },
+    {
+      "checkpointId": "cp2_paginated_editor_term_picker",
+      "order": 2,
+      "title": "Paginated post editor term picker",
+      "description": "Automatically fetch all pages of terms, handle first-page vs mid-pagination failures, cancel stale in-flight loads on search/retry, create terms, and preserve selections.",
+      "caseIds": [
+        "pt_007_term_picker_auto_fetches_all_pages_and_sorts_hierarchy",
+        "pt_008_term_picker_mid_pagination_failure_keeps_partial_pages_and_warns",
+        "pt_009_term_picker_first_page_failure_shows_error_and_retry_recovers",
+        "pt_010_term_picker_search_filters_all_pages_and_cancels_stale_load",
+        "pt_011_term_picker_create_term_auto_selects_and_reloads_all_pages",
+        "pt_012_term_picker_preserves_multi_selection_across_search_and_refresh"
+      ]
+    },
+    {
+      "checkpointId": "cp3_prepublish_compose_pill_tags",
+      "order": 3,
+      "title": "Pre-publish Compose pill tag editor",
+      "description": "Load and deduplicate draft tags as pills, split comma/newline input, prevent case-insensitive duplicates, filter suggestions, throttle bursts, and commit/flush on back/dismiss.",
+      "caseIds": [
+        "pt_013_prepublish_tags_loads_deduplicated_pills_and_reconciles_case_variants",
+        "pt_014_prepublish_tags_comma_and_newline_input_inserts_trimmed_pills",
+        "pt_015_prepublish_tags_prevents_case_insensitive_duplicates_and_filters_suggestions",
+        "pt_016_prepublish_tags_remove_pill_and_backspace_last_pill",
+        "pt_017_prepublish_tags_burst_edits_throttle_and_drag_dismiss_commits_pending",
+        "pt_018_prepublish_tags_reorder_same_set_reports_unchanged_without_analytics"
+      ]
+    },
+    {
+      "checkpointId": "cp4_remote_id_term_deletion_and_errors",
+      "order": 4,
+      "title": "Remote-ID term deletion & failure surfacing",
+      "description": "Delete terms strictly by remoteTermId, emit REMOVE_TERM on failures without clearing local cache or refetching categories, surface tag/category errors, and support retry recovery.",
+      "caseIds": [
+        "pt_019_delete_term_uses_remote_id_when_local_id_differs",
+        "pt_020_failed_category_deletion_emits_remove_term_error_and_keeps_list",
+        "pt_021_failed_tag_deletion_surfaces_error_toast_without_local_removal",
+        "pt_022_delete_failure_while_losing_network_preserves_cached_categories",
+        "pt_023_failed_delete_recovery_on_retry_succeeds_after_server_recovers"
+      ]
+    },
+    {
+      "checkpointId": "cp5_end_to_end_draft_to_publish_sync",
+      "order": 5,
+      "title": "End-to-end draft-to-publish taxonomy sync",
+      "description": "Connect pre-publish sheet, Compose pill tags, RS editor term picker, multi-site taxonomy stores, and remote publish synchronization.",
+      "caseIds": [
+        "pt_024_prepublish_sheet_fetches_tags_with_view_context_and_updates_home_summary",
+        "pt_025_prepublish_device_back_commits_pending_tag_before_publish",
+        "pt_026_editor_term_picker_to_post_settings_and_remote_sync",
+        "pt_027_multi_site_taxonomy_sync_isolates_stores_during_prepublish_and_publish",
+        "pt_028_end_to_end_draft_tags_picker_delete_error_recovery_and_publish"
+      ]
+    }
+  ]
+}

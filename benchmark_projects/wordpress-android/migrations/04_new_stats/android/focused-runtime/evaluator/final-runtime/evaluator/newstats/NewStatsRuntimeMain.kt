@@ -95,6 +95,21 @@ private val invariantNames = mapOf(
         "unauthorized is plan-gated only when the endpoint is gate-eligible and the user already has view-stats capability",
         "plan-gated and auth-error flags are mutually exclusive",
         "loading the gated surface does not discard the already loaded unrestricted surface"
+    ),
+    "metric_reselect_same_noop" to listOf(
+        "tapping the fallback views metric on today does not overwrite persisted visitors",
+        "no redundant period fetch is triggered",
+        "chart remains loaded"
+    ),
+    "bar_tap_toggle_clear" to listOf(
+        "tapping the already-selected bucket clears soft selection",
+        "header and bottom values revert to the whole period",
+        "toggling selection reuses loaded period data without fetching"
+    ),
+    "foreground_error_retry_recovery" to listOf(
+        "initial foreground failure produces error chart and hidden bottom stats",
+        "retry reloads both chart and bottom stats via the production repository",
+        "recovery restores loaded state without altering period selection"
     )
 )
 
@@ -538,6 +553,116 @@ private fun planGate(owner: NewStatsRuntimeOwnerActivity): Outcome {
     ), listOf("StatsApiError.isStatsGatedByPlan", "StatsRepository.fetchRegionViews", "LocationsViewModel.onLocationTypeChanged", "LocationsViewModel.fetchRegionViews"))
 }
 
+private fun metricReselectSameNoop(owner: NewStatsRuntimeOwnerActivity): Outcome {
+    runBlocking { owner.configuration.saveConfiguration(123, StatsCardsConfiguration(selectedPeriodType = "today", selectedMetric = "visitors")) }
+    enqueueToday(owner)
+    val vm = main(owner) { owner.newViews() }
+    waitUntil("restore today") { vm.isPeriodInitialized.value && vm.selectedPeriod.value == StatsPeriod.Today }
+    main(owner) { vm.loadDataIfNeeded() }
+    val beforeContent = loaded(vm)
+    val calls = owner.visitsCalls.size
+    main(owner) { vm.onMetricSelected(StatsMetric.VIEWS) }
+    Thread.sleep(100)
+    val content = loaded(vm)
+    val config = runBlocking { owner.configuration.getConfiguration(123) }
+    val state = mapOf(
+        "period" to "today",
+        "displayedMetric" to content.selectedMetric.storageKey,
+        "chartState" to "loaded",
+        "persistedMetric" to config.selectedMetric,
+        "periodFetchCount" to calls / 4
+    )
+    return Outcome(
+        mapOf("displayedMetric" to beforeContent.selectedMetric.storageKey, "persistedMetric" to "visitors"),
+        state,
+        mapOf(
+            "state" to state,
+            "effects" to emptyList<Any>(),
+            "absentEffects" to listOf("saveSiteStatsConfiguration", "fetchStatsForPeriod", "overwritePersistedMetricWithViews")
+        ),
+        listOf(
+            Check("tapping the fallback views metric on today does not overwrite persisted visitors", config.selectedMetric == "visitors", config.selectedMetric),
+            Check("no redundant period fetch is triggered", owner.visitsCalls.size == calls, owner.visitsCalls.size),
+            Check("chart remains loaded", content.chart is ChartUiState.Loaded, content.chart.toString())
+        ),
+        listOf("ViewsStatsViewModel.chartedMetric", "ViewsStatsViewModel.onMetricSelected", "StatsCardsConfigurationRepository.getConfiguration")
+    )
+}
+
+private fun barTapToggleClear(owner: NewStatsRuntimeOwnerActivity): Outcome {
+    enqueueStandard(owner)
+    val vm = main(owner) { owner.newViews() }; waitUntil("initialized") { vm.isPeriodInitialized.value }
+    main(owner) { vm.loadDataIfNeeded() }; loaded(vm)
+    val calls = owner.visitsCalls.size
+    main(owner) { vm.onBarTapped(0) }
+    waitUntil("bar selected") { (vm.uiState.value as? ViewsStatsCardUiState.Content)?.selectedBar?.index == 0 }
+    val before = (vm.uiState.value as ViewsStatsCardUiState.Content).selectedBar!!.index
+    main(owner) { vm.onBarTapped(0) }
+    waitUntil("bar cleared") { (vm.uiState.value as? ViewsStatsCardUiState.Content)?.selectedBar == null }
+    val content = vm.uiState.value as ViewsStatsCardUiState.Content
+    val chart = content.chart as ChartUiState.Loaded
+    val state = mapOf(
+        "committedPeriod" to "last_7_days",
+        "effectivePeriod" to period(vm.effectivePeriod.value),
+        "selectedBar" to null,
+        "chartHeader" to mapOf("current" to chart.currentPeriodTotal, "previous" to chart.previousPeriodTotal, "difference" to chart.difference),
+        "bottomValues" to statValues(content.bottomStats),
+        "periodFetchCount" to calls / 2
+    )
+    return Outcome(
+        mapOf("selectedBarIndex" to before),
+        state,
+        mapOf(
+            "state" to state,
+            "effects" to listOf(mapOf("name" to "restoreWholePeriodHeader"), mapOf("name" to "publishEffectivePeriod", "period" to "last_7_days")),
+            "absentEffects" to listOf("fetchStatsForPeriod", "commitSelectedPeriod", "savePeriod")
+        ),
+        listOf(
+            Check("tapping the already-selected bucket clears soft selection", content.selectedBar == null && vm.effectivePeriod.value == StatsPeriod.Last7Days, content.selectedBar),
+            Check("header and bottom values revert to the whole period", chart.currentPeriodTotal == 2500L && statValues(content.bottomStats)["views"] == 2500L, state),
+            Check("toggling selection reuses loaded period data without fetching", owner.visitsCalls.size == calls, owner.visitsCalls.size)
+        ),
+        listOf("ViewsStatsViewModel.onBarTapped", "ViewsStatsViewModel.clearSoftSelection")
+    )
+}
+
+private fun foregroundErrorRetryRecovery(owner: NewStatsRuntimeOwnerActivity): Outcome {
+    val vm = main(owner) { owner.newViews() }; waitUntil("initialized") { vm.isPeriodInitialized.value }
+    main(owner) { vm.loadDataIfNeeded() }
+    waitUntil("initial error") {
+        val c = vm.uiState.value as? ViewsStatsCardUiState.Content
+        c?.chart is ChartUiState.Error && c.bottomStats is BottomStatsUiState.Hidden
+    }
+    val before = mapOf("chartState" to "error", "bottomStatsState" to "hidden")
+    enqueueStandard(owner)
+    main(owner) { vm.onRetry() }
+    val content = loaded(vm)
+    val chart = content.chart as ChartUiState.Loaded
+    val calls = owner.visitsCalls.size
+    val state = mapOf(
+        "chartState" to "loaded",
+        "bottomStatsState" to "loaded",
+        "views" to chart.currentPeriodTotal,
+        "previousViews" to chart.previousPeriodTotal,
+        "periodFetchCount" to calls / 2
+    )
+    return Outcome(
+        before,
+        state,
+        mapOf(
+            "state" to state,
+            "effects" to listOf(mapOf("name" to "fetchStatsForPeriod", "period" to "last_7_days", "count" to calls / 2)),
+            "absentEffects" to listOf("retainBlockingErrorAfterSuccess", "discardSelectedPeriod")
+        ),
+        listOf(
+            Check("initial foreground failure produces error chart and hidden bottom stats", before["chartState"] == "error" && before["bottomStatsState"] == "hidden", before),
+            Check("retry reloads both chart and bottom stats via the production repository", calls / 2 == 2 && statValues(content.bottomStats)["views"] == 2500L, state),
+            Check("recovery restores loaded state without altering period selection", vm.selectedPeriod.value == StatsPeriod.Last7Days && chart.currentPeriodTotal == 2500L, state)
+        ),
+        listOf("ViewsStatsViewModel.loadDataIfNeeded", "ViewsStatsViewModel.onRetry", "ViewsStatsViewModel.loadData", "StatsRepository.fetchStatsForPeriod")
+    )
+}
+
 fun runCase(key: String, instrumentation: Instrumentation): String {
     val owner = owner(instrumentation)
     val outcome = try {
@@ -553,6 +678,9 @@ fun runCase(key: String, instrumentation: Instrumentation): String {
                 "cached_revalidation_recovery" -> cachedRecovery(owner)
                 "pull_refresh_inflight_isolation" -> refreshIsolation(owner)
                 "plan_gate_presentation" -> planGate(owner)
+                "metric_reselect_same_noop" -> metricReselectSameNoop(owner)
+                "bar_tap_toggle_clear" -> barTapToggleClear(owner)
+                "foreground_error_retry_recovery" -> foregroundErrorRetryRecovery(owner)
                 else -> error("unknown key $key")
             }
         } catch (error: RuntimeException) {

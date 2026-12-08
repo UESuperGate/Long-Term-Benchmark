@@ -18,13 +18,17 @@ DEFAULT_TARGET = "127.0.0.1:5557"
 MARKER = "LTB_RUNTIME:"
 
 
+def resolve_hdc_target() -> str:
+    return os.environ.get("HDC_TARGET") or os.environ.get("LTB_HDC_TARGET") or DEFAULT_TARGET
+
+
 def run(argv: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, text=True, encoding="utf-8", errors="replace", capture_output=True, check=check)
 
 
 def with_arkts_device_lock(function):
     def locked() -> int:
-        target = os.environ.get("HDC_TARGET", DEFAULT_TARGET)
+        target = resolve_hdc_target()
         suffix = hashlib.sha256(target.encode("utf-8")).hexdigest()[:16]
         legacy_lock = Path("/tmp/long-term-benchmark-arkts-device.lock").open("a+")
         device_lock = Path(f"/tmp/ltb-arkts-device-{suffix}").open("a+")
@@ -129,7 +133,7 @@ def unavailable_report(task_id: str, role: str, diagnostic: str, contract: dict[
     return {
         "schemaVersion": 1, "taskId": task_id, "platform": "arkts", "role": role,
         "observationMode": "runtime_state_transition", "runtime": "OpenHarmony API23 EntryAbility/ArkUI device runtime",
-        "device": {"target": os.environ.get("HDC_TARGET", DEFAULT_TARGET), "apiLevel": None},
+        "device": {"target": resolve_hdc_target(), "apiLevel": None},
         "codeGeneration": {"passed": None, "changedProductionFiles": []},
         "compile": {"passed": None, "command": ["bash", "build.sh"]},
         "semantic": {"summary": semantic_summary(rows), "cases": rows},
@@ -149,8 +153,8 @@ def main() -> int:
     project = args.project.resolve()
     contract = json.loads(args.contract.resolve().read_text(encoding="utf-8"))
     output = args.output.resolve()
-    hdc = os.environ.get("HDC", DEFAULT_HDC)
-    target = os.environ.get("HDC_TARGET", DEFAULT_TARGET)
+    hdc = os.environ.get("HDC") or DEFAULT_HDC
+    target = resolve_hdc_target()
     try:
         listed = run([hdc, "list", "targets"]).stdout.split()
         if target not in listed:

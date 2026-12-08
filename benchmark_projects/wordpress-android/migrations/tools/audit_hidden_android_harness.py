@@ -105,10 +105,11 @@ def audit_sources(project: Path, prepared: dict) -> dict:
 def audit_no_change_report(report_path: Path) -> dict:
     report = load(report_path)
     summary = report.get("semantic", {}).get("summary", {})
-    require(report.get("role") == "agent", "no-change smoke report must use role=agent")
-    require(summary == {"passed": 0, "failed": 10, "notScored": 0, "total": 10},
-            f"no-change agent is not strict base-all-fail: {summary}")
     cases = report["semantic"]["cases"]
+    total = len(cases)
+    require(report.get("role") == "agent", "no-change smoke report must use role=agent")
+    require(total >= 10 and summary == {"passed": 0, "failed": total, "notScored": 0, "total": total},
+            f"no-change agent is not strict base-all-fail: {summary}")
     for case in cases:
         require(case.get("status") == "fail", f"{case.get('caseId')}: expected a semantic fail")
         require(isinstance(case.get("observed"), dict),

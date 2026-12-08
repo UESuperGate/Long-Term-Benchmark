@@ -54,6 +54,12 @@ const givenPassed = (caseId, observed) => {
     case 'mk_state_009_confirmation_cancel':
     case 'mk_state_010_confirmation_send_once':
       return observed.givenEstablished === true && before.confirmation?.packId === 'pack-1' && before.confirmation?.stickerId === 7 && setup.confirmationEstablishedBy === 'ChatStickerConfirmationController.show';
+    case 'mk_state_011_restrict_preserves_included_tab':
+      return observed.givenEstablished === true && JSON.stringify(before.availableTabs) === JSON.stringify(['EMOJI', 'STICKER', 'GIF']) && before.preferredTab === 'GIF' && before.restrictedTo === null;
+    case 'mk_state_012_gif_load_more_failure':
+      return observed.givenEstablished === true && JSON.stringify(before.gifs) === JSON.stringify(['g1', 'g2']) && before.hasMore === true && before.loadFailed === false && setup.firstPageEstablishedBy === 'GifPageViewModel.init/onEvent(Initialize)' && setup.repositoryNextPage?.result === 'network_failure';
+    case 'mk_state_013_sticker_replace_pending_confirmation':
+      return observed.givenEstablished === true && before.confirmation?.packId === 'pack-1' && before.confirmation?.stickerId === 7 && setup.confirmationEstablishedBy === 'ChatStickerConfirmationController.show' && setup.sticker?.packId === 'pack-2' && setup.sticker?.stickerId === 9;
     default:
       return false;
   }
@@ -83,6 +89,9 @@ const invariantFacts = (caseId, observed) => {
     case 'mk_state_008_sticker_tap_defers_send': return [named('onSend').length === 0];
     case 'mk_state_009_confirmation_cancel': return [after.confirmation === null && named('onSend').length === 0];
     case 'mk_state_010_confirmation_send_once': return [after.confirmation === null && effects.findIndex(effect => effect.name === 'confirmationVisibility') < effects.findIndex(effect => effect.name === 'onSend'), named('onSend').length === 1];
+    case 'mk_state_011_restrict_preserves_included_tab': return [after.preferredTab === before.preferredTab && after.selectedTab === 'GIF', Array.isArray(after.availableTabs) && !after.availableTabs.includes('STICKER')];
+    case 'mk_state_012_gif_load_more_failure': return [JSON.stringify(after.gifs) === JSON.stringify(before.gifs), after.isLoadingMore === false && after.hasMore === false && after.loadFailed === false];
+    case 'mk_state_013_sticker_replace_pending_confirmation': return [after.confirmation?.packId === 'pack-2' && after.confirmation?.stickerId === 9 && named('onSend').length === 0];
     default: return [];
   }
 };

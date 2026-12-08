@@ -18,7 +18,7 @@ from typing import Any
 from run_android_semantics import obj, semantic_checks, sha256
 
 HDC = os.environ.get("HDC", str(Path.home() / "Library/OpenHarmony/Sdk/23/toolchains/hdc"))
-TARGET = os.environ.get("HDC_TARGET", "127.0.0.1:10178")
+TARGET = os.environ.get("HDC_TARGET") or os.environ.get("LTB_HDC_TARGET") or "127.0.0.1:10178"
 HVIGOR = os.environ.get("HVIGORW", "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw")
 
 

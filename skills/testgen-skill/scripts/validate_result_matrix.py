@@ -5,9 +5,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
+
+REPO_SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
+if str(REPO_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(REPO_SCRIPTS))
+from ltb_checkpoints import resolve_task_checkpoints, score_checkpoints  # noqa: E402
 
 
 STATUS = {"pass": "pass", "passed": "pass", "fail": "fail", "failed": "fail", "not_scored": "not_scored"}
@@ -51,6 +57,7 @@ def main() -> int:
     parser.add_argument("--base", type=Path, required=True)
     parser.add_argument("--final", type=Path, required=True)
     parser.add_argument("--agent", type=Path, required=True)
+    parser.add_argument("--contract", type=Path, help="Optional transitions.json or task.json defining subtask checkpoints")
     parser.add_argument("--allow-agent-extreme", action="store_true", help="Do not require 0 < agent passes < total")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
@@ -91,12 +98,37 @@ def main() -> int:
     if not args.allow_agent_extreme and not (0 < agent["passed"] < total):
         errors.append("agent result is not discriminative; expected 0 < passed < total")
 
-    metrics = {
+    checkpoints = None
+    if args.contract:
+        contract_data = load(args.contract)
+        checkpoints = resolve_task_checkpoints(contract_data, contract_data)
+    elif isinstance(reports["final"].get("semantic", {}).get("taskCheckpoints"), list):
+        checkpoints = reports["final"]["semantic"]["taskCheckpoints"]
+
+    checkpoint_counts: dict[str, dict[str, int]] | None = None
+    if checkpoints:
+        checkpoint_counts = {}
+        for name in ("base", "final", "agent"):
+            cp_summary, _ = score_checkpoints(checkpoints, reports[name].get("semantic", {}).get("cases", []))
+            checkpoint_counts[name] = cp_summary
+        cp_total = checkpoint_counts["final"]["total"]
+        if checkpoint_counts["base"] != {"passed": 0, "failed": cp_total, "notScored": 0, "total": cp_total}:
+            errors.append("base checkpoint polarity must be 0/M pass and M/M fail")
+        if checkpoint_counts["final"] != {"passed": cp_total, "failed": 0, "notScored": 0, "total": cp_total}:
+            errors.append("final checkpoint polarity must be M/M pass")
+        if checkpoint_counts["agent"]["notScored"]:
+            errors.append("agent contains not_scored checkpoints")
+
+    metrics: dict[str, Any] = {
         "codeGeneration": reports["agent"].get("codeGeneration", {}),
         "compile": reports["agent"].get("compile", {}),
         "semanticTestcase": agent,
     }
-    payload = {"valid": not errors, "counts": summary, "benchmarkMetrics": metrics if not errors else None, "errors": errors}
+    counts_payload: dict[str, Any] = dict(summary)
+    if checkpoint_counts is not None:
+        metrics["semanticCheckpoint"] = checkpoint_counts["agent"]
+        counts_payload["checkpoints"] = checkpoint_counts
+    payload = {"valid": not errors, "counts": counts_payload, "benchmarkMetrics": metrics if not errors else None, "errors": errors}
     rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)

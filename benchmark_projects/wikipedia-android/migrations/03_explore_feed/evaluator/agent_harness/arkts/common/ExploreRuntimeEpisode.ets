@@ -95,6 +95,18 @@ function inputFor(key: string): Record<string, Object> {
   if (key === 'foryou_all_modules_hidden_propagates') {
     return record('{"given":{"selectedTab":"FOR_YOU","pendingAllModulesOffConfirmation":true,"hiddenModules":["BASED_ON_INTEREST","BECAUSE_YOU_READ","CONTINUE_READING"],"forYouBackingModulesPresent":true},"event":{"name":"confirmAllModulesOff"}}');
   }
+  if (key === 'community_preference_restored') {
+    return record('{"given":{"selectedTab":"FOR_YOU","homePreference":"COMMUNITY","forYouCache":null,"configuredLanguages":["en"],"homeLanguage":"en"},"event":{"name":"recreateHomeSurface"}}');
+  }
+  if (key === 'foryou_cache_all_cards_hidden_empty_modules') {
+    return record('{"given":{"clockDate":"2026-05-28","homePreference":"PERSONALIZED","homeLanguage":"en","persistedForYouCache":{"date":"2026-05-28","languages":["en"]},"persistedHiddenCards":["Ada_Lovelace","Grace_Hopper"]},"event":{"name":"recreateHomeSurface"}}');
+  }
+  if (key === 'switch_to_foryou_after_community_error') {
+    return record('{"given":{"selectedTab":"COMMUNITY","community":{"phase":"error","cards":[],"retryAvailable":true},"forYou":{"phase":"idle","modules":[]},"homeLanguage":"en"},"event":{"name":"selectHomeTab","tab":"FOR_YOU"}}');
+  }
+  if (key === 'retry_foryou_preserves_language') {
+    return record('{"given":{"selectedTab":"FOR_YOU","homeLanguage":"de","forYouModules":[],"forYouPhase":"error","forYouError":"IOException","failedBatch":0,"retryAvailable":true,"communityPhase":"unchanged"},"event":{"name":"retryForYouLoad"}}');
+  }
   throw new Error('Unknown runtime case: ' + key);
 }
 
@@ -106,10 +118,10 @@ function fixture(key: string): ExploreFixture {
   const persistence: Record<string, Object> = {};
   persistence['homeLanguage'] = text(given, 'homeLanguage', text(given, 'persistedHomeLanguage', 'en'));
   state['selectedTab'] = text(given, 'selectedTab', 'COMMUNITY');
-  if (key === 'personalized_preference_restored') {
+  if (key === 'personalized_preference_restored' || key === 'community_preference_restored') {
     persistence['homePreference'] = given['homePreference'];
     state['configuredLanguages'] = given['configuredLanguages'];
-  } else if (key === 'switch_tab_lazy_load_preserves_community') {
+  } else if (key === 'switch_tab_lazy_load_preserves_community' || key === 'switch_to_foryou_after_community_error') {
     state['community'] = given['community'];
     state['forYou'] = given['forYou'];
   } else if (key === 'community_initial_retry_same_day' || key === 'community_inline_retry_preserves_content') {
@@ -118,7 +130,7 @@ function fixture(key: string): ExploreFixture {
     state['configuredLanguages'] = given['configuredLanguages'];
     state['community'] = given['community'];
     state['forYou'] = given['forYou'];
-  } else if (key === 'foryou_same_day_cache_restored_and_filtered') {
+  } else if (key === 'foryou_same_day_cache_restored_and_filtered' || key === 'foryou_cache_all_cards_hidden_empty_modules') {
     persistence['homePreference'] = given['homePreference'];
     persistence['forYouCache'] = given['persistedForYouCache'];
     persistence['hiddenCards'] = given['persistedHiddenCards'];
@@ -136,7 +148,7 @@ function fixture(key: string): ExploreFixture {
     if (key === 'unchanged_interest_edit_is_noop') {
       state['forYouPhase'] = 'content';
     }
-  } else if (key === 'foryou_initial_retry_same_batch') {
+  } else if (key === 'foryou_initial_retry_same_batch' || key === 'retry_foryou_preserves_language') {
     state['forYouModules'] = given['forYouModules'];
     state['forYouPhase'] = given['forYouPhase'];
     state['forYouError'] = given['forYouError'];
@@ -189,10 +201,13 @@ export class PreparedExploreEpisode {
     const before = await snapshot(this.context, owner);
     const methods: string[] = ['mount'];
     if (this.key === 'personalized_preference_restored' ||
-      this.key === 'foryou_same_day_cache_restored_and_filtered') {
+      this.key === 'foryou_same_day_cache_restored_and_filtered' ||
+      this.key === 'community_preference_restored' ||
+      this.key === 'foryou_cache_all_cards_hidden_empty_modules') {
       await owner.recreateHomeSurface();
       methods.push('recreateHomeSurface');
-    } else if (this.key === 'switch_tab_lazy_load_preserves_community') {
+    } else if (this.key === 'switch_tab_lazy_load_preserves_community' ||
+      this.key === 'switch_to_foryou_after_community_error') {
       await owner.selectHomeTab(String(this.input.event['tab']));
       methods.push('selectHomeTab');
     } else if (this.key === 'community_initial_retry_same_day') {
@@ -208,7 +223,8 @@ export class PreparedExploreEpisode {
       this.key === 'unchanged_interest_edit_is_noop') {
       await owner.finishInterestEditing();
       methods.push('finishInterestEditing');
-    } else if (this.key === 'foryou_initial_retry_same_batch') {
+    } else if (this.key === 'foryou_initial_retry_same_batch' ||
+      this.key === 'retry_foryou_preserves_language') {
       await owner.retryForYouLoad();
       methods.push('retryForYouLoad');
     } else {

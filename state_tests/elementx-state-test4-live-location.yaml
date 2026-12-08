@@ -89,10 +89,62 @@ quality_gates:
     - a final pass requires state propagation between manager, timeline, map and banner
     - static location behavior is only a regression constraint when live and static items coexist
     - feature_available alone is never sufficient evidence
+checkpoints:
+- id: cp1_composer_entry_and_disclaimer_gate
+  order: 1
+  title: 入口能力限制、免责声明与约束检查
+  description: 校验普通房/Thread 与能力门控、免责声明首次展示与跳过、及定位约束前置拦截。
+  case_ids:
+  - ll_state_001_room_entry_enabled
+  - ll_state_002_thread_entry_disabled
+  - ll_state_004_disclaimer_then_duration
+  - ll_state_010_capability_disabled
+  - ll_state_012_accepted_disclaimer_skips_dialog
+  - ll_state_013_constraints_dialog_blocks_start
+- id: cp2_location_permission_and_start_lifecycle
+  order: 2
+  title: 权限流程与实时分享启动/防重复
+  description: 处理未知/拒绝权限门控、启动成功生成 active session、启动失败零残留及同房覆盖收敛。
+  case_ids:
+  - ll_state_003_permission_denied
+  - ll_state_005_start_share_success
+  - ll_state_006_start_share_failure
+  - ll_state_011_permission_unknown_requests_permission
+  - ll_state_014_start_replaces_existing_share
+  - ll_state_021_final_live_and_static_location_coexist
+- id: cp3_map_timeline_banner_and_notifications
+  order: 3
+  title: 地图实时更新、横幅汇总与推送路由
+  description: 同步地图实时/等待/过期状态、多房间共享横幅、推送通知渲染与点击路由及后台恢复。
+  case_ids:
+  - ll_state_007_map_updates_location
+  - ll_state_015_multi_room_banner_list
+  - ll_state_018_map_no_last_location
+  - ll_state_022_live_location_push_notification
+  - ll_state_024_final_live_location_actionable_timeline_item
+  - ll_state_025_final_positive_live_location_timeline
+  - ll_state_028_background_resume_uses_latest_location
+  - ll_state_029_notification_tap_routes_to_live_location_room
+  - ll_state_030_location_staleness_changes_map_affordance
+- id: cp4_stop_timeout_and_failure_recovery
+  order: 4
+  title: 停止分享、超时过期、权限撤回与容错
+  description: 执行主动停止与超时过期收敛、权限校验（仅停止本人分享）、中途撤回权限及 manager/停止失败容错。
+  case_ids:
+  - ll_state_008_stop_share
+  - ll_state_009_timeout_expiry
+  - ll_state_016_stop_one_room_keeps_other_banner
+  - ll_state_017_stop_failure_keeps_active
+  - ll_state_019_remote_live_share_cannot_stop
+  - ll_state_020_own_live_share_can_stop
+  - ll_state_023_manager_unrecoverable_error_clears_all
+  - ll_state_026_timeout_stop_failure_reports_error
+  - ll_state_027_permission_revoked_mid_share_stops_manager
 cases:
   - id: ll_state_001_room_entry_enabled
     title: 普通房间允许进入实时位置分享
     functional_area: composer_gate
+    checkpoint_id: cp1_composer_entry_and_disclaimer_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -123,6 +175,7 @@ cases:
   - id: ll_state_002_thread_entry_disabled
     title: thread 内禁止启动实时位置分享
     functional_area: composer_gate
+    checkpoint_id: cp1_composer_entry_and_disclaimer_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -146,6 +199,7 @@ cases:
   - id: ll_state_003_permission_denied
     title: 定位权限拒绝时不启动 active share
     functional_area: permission_flow
+    checkpoint_id: cp2_location_permission_and_start_lifecycle
     fixture_kind: sdk_callback_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -176,6 +230,7 @@ cases:
   - id: ll_state_004_disclaimer_then_duration
     title: 首次使用展示免责声明再进入时长选择
     functional_area: composer_gate
+    checkpoint_id: cp1_composer_entry_and_disclaimer_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -204,6 +259,7 @@ cases:
   - id: ll_state_005_start_share_success
     title: 选择时长后启动分享并出现 timeline/bannner
     functional_area: timeline_item
+    checkpoint_id: cp2_location_permission_and_start_lifecycle
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -239,6 +295,7 @@ cases:
   - id: ll_state_006_start_share_failure
     title: 启动失败时不留下 active share
     functional_area: failure_recovery
+    checkpoint_id: cp2_location_permission_and_start_lifecycle
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -267,6 +324,7 @@ cases:
   - id: ll_state_007_map_updates_location
     title: 活跃分享地图跟随 lastLocation 更新
     functional_area: map_view
+    checkpoint_id: cp3_map_timeline_banner_and_notifications
     fixture_kind: sdk_callback_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -300,6 +358,7 @@ cases:
   - id: ll_state_008_stop_share
     title: 停止分享后 banner 消失且 timeline 转为已结束
     functional_area: stop_timeout
+    checkpoint_id: cp4_stop_timeout_and_failure_recovery
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -333,6 +392,7 @@ cases:
   - id: ll_state_009_timeout_expiry
     title: 超时 tick 自动收敛为 expired
     functional_area: stop_timeout
+    checkpoint_id: cp4_stop_timeout_and_failure_recovery
     fixture_kind: timer_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -360,6 +420,7 @@ cases:
   - id: ll_state_010_capability_disabled
     title: 不可分享实时位置时入口禁用但静态位置仍可用
     functional_area: composer_gate
+    checkpoint_id: cp1_composer_entry_and_disclaimer_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -383,6 +444,7 @@ cases:
   - id: ll_state_011_permission_unknown_requests_permission
     title: 权限未知时发起分享先进入权限请求态
     functional_area: permission_flow
+    checkpoint_id: cp2_location_permission_and_start_lifecycle
     fixture_kind: sdk_callback_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -409,6 +471,7 @@ cases:
   - id: ll_state_012_accepted_disclaimer_skips_dialog
     title: 已接受免责声明后直接进入时长选择
     functional_area: composer_gate
+    checkpoint_id: cp1_composer_entry_and_disclaimer_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -436,6 +499,7 @@ cases:
   - id: ll_state_013_constraints_dialog_blocks_start
     title: 定位约束未满足时不能直接启动分享
     functional_area: composer_gate
+    checkpoint_id: cp1_composer_entry_and_disclaimer_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -459,6 +523,7 @@ cases:
   - id: ll_state_014_start_replaces_existing_share
     title: 同房间重复启动分享会收敛为一个 active session
     functional_area: timeline_item
+    checkpoint_id: cp2_location_permission_and_start_lifecycle
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -493,6 +558,7 @@ cases:
   - id: ll_state_015_multi_room_banner_list
     title: 多房间分享时 banner 能表示多个 active shares
     functional_area: banner
+    checkpoint_id: cp3_map_timeline_banner_and_notifications
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -514,6 +580,7 @@ cases:
   - id: ll_state_016_stop_one_room_keeps_other_banner
     title: 停止一个房间分享不影响其它房间 active 状态
     functional_area: banner
+    checkpoint_id: cp4_stop_timeout_and_failure_recovery
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -542,6 +609,7 @@ cases:
   - id: ll_state_017_stop_failure_keeps_active
     title: 停止失败时保留 active share 并展示错误
     functional_area: stop_timeout
+    checkpoint_id: cp4_stop_timeout_and_failure_recovery
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -566,6 +634,7 @@ cases:
   - id: ll_state_018_map_no_last_location
     title: 活跃分享暂无 lastLocation 时地图展示等待态
     functional_area: map_view
+    checkpoint_id: cp3_map_timeline_banner_and_notifications
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -597,6 +666,7 @@ cases:
   - id: ll_state_019_remote_live_share_cannot_stop
     title: 他人的实时位置分享不可由当前用户停止
     functional_area: stop_timeout
+    checkpoint_id: cp4_stop_timeout_and_failure_recovery
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -618,6 +688,7 @@ cases:
   - id: ll_state_020_own_live_share_can_stop
     title: 自己的实时位置分享展示停止入口
     functional_area: stop_timeout
+    checkpoint_id: cp4_stop_timeout_and_failure_recovery
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -639,6 +710,7 @@ cases:
   - id: ll_state_021_final_live_and_static_location_coexist
     title: final 语义中实时位置与静态位置消息共存
     functional_area: timeline_item
+    checkpoint_id: cp2_location_permission_and_start_lifecycle
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -664,6 +736,7 @@ cases:
   - id: ll_state_022_live_location_push_notification
     title: 实时位置开始通知渲染为 live location start
     functional_area: notification
+    checkpoint_id: cp3_map_timeline_banner_and_notifications
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -684,6 +757,7 @@ cases:
   - id: ll_state_023_manager_unrecoverable_error_clears_all
     title: active manager 不可恢复错误会清理本地 active 状态
     functional_area: active_manager
+    checkpoint_id: cp4_stop_timeout_and_failure_recovery
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -709,6 +783,7 @@ cases:
   - id: ll_state_024_final_live_location_actionable_timeline_item
     title: final 语义中实时位置 fixture 必须展示 timeline item 和控制入口
     functional_area: timeline_item
+    checkpoint_id: cp3_map_timeline_banner_and_notifications
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -734,6 +809,7 @@ cases:
   - id: ll_state_025_final_positive_live_location_timeline
     title: final 语义中实时位置 timeline、map、banner 都可达
     functional_area: timeline_item
+    checkpoint_id: cp3_map_timeline_banner_and_notifications
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -758,6 +834,7 @@ cases:
   - id: ll_state_026_timeout_stop_failure_reports_error
     title: 超时自动停止失败时不误报仍在分享成功
     functional_area: stop_timeout
+    checkpoint_id: cp4_stop_timeout_and_failure_recovery
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -785,6 +862,7 @@ cases:
   - id: ll_state_027_permission_revoked_mid_share_stops_manager
     title: 分享中途定位权限被撤回会停止 manager 并提示用户
     functional_area: failure_recovery
+    checkpoint_id: cp4_stop_timeout_and_failure_recovery
     fixture_kind: runtime_permission_change
     base_failure_signal: base lacks active share permission revocation handling
     runtime_oracle:
@@ -819,6 +897,7 @@ cases:
   - id: ll_state_028_background_resume_uses_latest_location
     title: 后台恢复后 timeline 和地图使用最新 lastLocation
     functional_area: active_manager
+    checkpoint_id: cp3_map_timeline_banner_and_notifications
     fixture_kind: lifecycle_resume_with_manager_snapshot
     base_failure_signal: base lacks active manager state resumption
     runtime_oracle:
@@ -860,6 +939,7 @@ cases:
   - id: ll_state_029_notification_tap_routes_to_live_location_room
     title: 实时位置通知点击返回对应房间和地图入口
     functional_area: notification
+    checkpoint_id: cp3_map_timeline_banner_and_notifications
     fixture_kind: notification_intent_routing
     base_failure_signal: base lacks live-location notification semantics
     runtime_oracle:
@@ -891,6 +971,7 @@ cases:
   - id: ll_state_030_location_staleness_changes_map_affordance
     title: 位置过期后地图显示 stale 状态且不误报实时
     functional_area: map_view
+    checkpoint_id: cp3_map_timeline_banner_and_notifications
     fixture_kind: timer_tick_with_location_age
     base_failure_signal: base lacks live-location freshness state
     runtime_oracle:

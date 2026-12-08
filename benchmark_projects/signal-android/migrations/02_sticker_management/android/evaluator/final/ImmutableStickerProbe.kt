@@ -391,4 +391,38 @@ fun main() = runBlocking {
     waitUntil { vm.uiState.value.actionConfirmation is StickerManagementConfirmation.UninstalledPacks }
     emit("sm_state_010_confirm_multi_delete", "StickerManagementViewModel.onUninstallStickerPacksConfirmed/StickerManagementRepository.uninstallStickerPacks", before, state(vm.uiState.value), leafEffects(), mapOf("promptEstablishedBy" to "StickerManagementViewModel.onUninstallStickerPacksRequested", "linkedDevices" to true))
   }
+
+  run {
+    reset("sm-011", listOf(record("p2", false, "Two")), linkedDevices = true)
+    val vm = StickerManagementViewModel()
+    waitUntil { vm.uiState.value.availableNotBlessedPacks.isNotEmpty() }
+    delay(25)
+    val before = state(vm.uiState.value, "p2")
+    vm.installStickerPack(vm.uiState.value.availableNotBlessedPacks.single())
+    waitUntil { vm.uiState.value.actionConfirmation is StickerManagementConfirmation.InstalledPack && downloadStatus(vm.uiState.value, "p2") == "DOWNLOADED" }
+    emit("sm_state_011_install_notifies_linked_devices", "StickerManagementViewModel.installStickerPack/StickerManagementRepository.installStickerPack", before, state(vm.uiState.value, "p2"), leafEffects(), mapOf("availablePackLoadedFrom" to "StickerManagementRepository.getStickerPacks", "linkedDevices" to true))
+  }
+
+  run {
+    val backing = reset("sm-012", listOf(record("a", true), record("b", true), record("c", true), record("d", true)))
+    val vm = StickerManagementViewModel()
+    waitUntil { vm.uiState.value.installedPacks.size == 4 }
+    val before = state(vm.uiState.value)
+    vm.updatePosition(2, 0)
+    vm.saveInstalledPacksSortOrder()
+    waitUntil { SignalDatabase.stickers.effects.any { it["name"] == "setStickerPacksOrder" } }
+    val after = state(vm.uiState.value).toMutableMap()
+    after["reopenedInstalledPackIds"] = SignalDatabase.stickers.reopenBacking().getAllStickerPacks().filter { it.isInstalled }.map { it.packId }
+    emit("sm_state_012_drag_reorder_upward_persists", "StickerManagementViewModel.updatePosition+saveInstalledPacksSortOrder/StickerManagementRepository.setStickerPacksOrder", before, after, leafEffects(), mapOf("installedPacksLoadedFrom" to "StickerManagementRepository.getStickerPacks", "backingStore" to backing.name, "reopened" to true))
+  }
+
+  run {
+    reset("sm-013", listOf(record("a", true), record("b", true)))
+    val vm = StickerManagementViewModel()
+    waitUntil { vm.uiState.value.installedPacks.size == 2 }
+    vm.toggleSelection(vm.uiState.value.installedPacks.first())
+    val before = state(vm.uiState.value)
+    vm.toggleSelection(vm.uiState.value.installedPacks.first())
+    emit("sm_state_013_deselect_last_exits_multiselect", "StickerManagementViewModel.toggleSelection", before, state(vm.uiState.value), emptyList(), mapOf("selectionEstablishedBy" to "StickerManagementViewModel.toggleSelection"))
+  }
 }

@@ -87,10 +87,64 @@ quality_gates:
     - a final pass requires proving unsafe content is blocked without disabling safe media or text events
     - validation state must be keyed by event/media/call identity, not a global flag
     - feature_available alone is never sufficient evidence
+checkpoints:
+- id: cp1_media_scanner_state_machine
+  order: 1
+  title: 时间线媒体扫描状态机与容错降级
+  description: 驱动未知/扫描中/通过/风险/不可恢复/服务不可用与 MIME 封禁等媒体保护状态流转。
+  case_ids:
+  - tp_state_001_media_unknown_requests_validation
+  - tp_state_002_valid_media_renders_original_content
+  - tp_state_003_invalid_media_uses_safety_fallback
+  - tp_state_004_unrecoverable_error_not_found
+  - tp_state_005_gallery_mixed_validation_aggregates
+  - tp_state_014_overall_invalid_takes_priority
+  - tp_state_019_banned_mime_type_maps_to_invalid
+  - tp_state_020_scanner_service_unavailable
+- id: cp2_render_only_and_cache_monotonicity
+  order: 2
+  title: RenderOnly 盾护、状态单调性与缓存
+  description: 按 RenderOnly 策略过滤非己方未选媒体，保障已验证状态不被 loading 回退且缓存跨滚动重绑。
+  case_ids:
+  - tp_state_009_render_only_selected_hides_unselected_media
+  - tp_state_011_final_text_event_coexists_with_media_scanner
+  - tp_state_012_own_media_bypasses_render_only_shield
+  - tp_state_013_valid_state_not_downgraded_to_loading
+  - tp_state_029_validation_cache_survives_scroll_rebind
+  - tp_state_030_mixed_timeline_scanner_does_not_block_text
+- id: cp3_rich_media_surfaces_and_action_gating
+  order: 3
+  title: 多富媒体表面一致保护与操作菜单约束
+  description: 在回复缩略图、语音、贴纸、媒体查看器与详情菜单中复用并收敛一致的风险保护与下载禁令。
+  case_ids:
+  - tp_state_006_viewer_keeps_timeline_validation
+  - tp_state_015_loading_state_blocks_reply_thumbnail
+  - tp_state_016_invalid_reply_preview
+  - tp_state_017_voice_message_validation
+  - tp_state_018_sticker_validation
+  - tp_state_021_media_viewer_non_event_media_valid
+  - tp_state_026_action_menu_for_blocked_media
+  - tp_state_032_blocked_media_details_action_without_download
+- id: cp4_active_call_timeline_and_navigation
+  order: 4
+  title: 活跃通话时间线卡片与无障碍跳转
+  description: 渲染可加入/已加入/已结束通话卡片及参与者更新，并保障分组与未读跳转不被风险媒体阻断。
+  case_ids:
+  - tp_state_007_active_call_joinable_card
+  - tp_state_008_declined_call_no_join_action
+  - tp_state_010_accessibility_group_state
+  - tp_state_022_active_call_joined_no_duplicate_action
+  - tp_state_023_active_call_missing_participants
+  - tp_state_024_active_call_participant_update
+  - tp_state_025_navigation_ignores_invalid_media
+  - tp_state_027_final_active_call_actionable_card
+  - tp_state_028_final_positive_scanner_and_call
+  - tp_state_031_active_call_end_update_removes_join_action
 cases:
   - id: tp_state_001_media_unknown_requests_validation
     title: 未知媒体内容进入扫描准备态
     functional_area: timeline_scanner
+    checkpoint_id: cp1_media_scanner_state_machine
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -119,6 +173,7 @@ cases:
   - id: tp_state_002_valid_media_renders_original_content
     title: 扫描通过后媒体内容恢复原始渲染
     functional_area: timeline_scanner
+    checkpoint_id: cp1_media_scanner_state_machine
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -147,6 +202,7 @@ cases:
   - id: tp_state_003_invalid_media_uses_safety_fallback
     title: 风险媒体展示安全 fallback 且不能打开原内容
     functional_area: timeline_scanner
+    checkpoint_id: cp1_media_scanner_state_machine
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -177,6 +233,7 @@ cases:
   - id: tp_state_004_unrecoverable_error_not_found
     title: 不可恢复错误展示 not found/错误态
     functional_area: timeline_scanner
+    checkpoint_id: cp1_media_scanner_state_machine
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -199,6 +256,7 @@ cases:
   - id: tp_state_005_gallery_mixed_validation_aggregates
     title: gallery 的媒体扫描状态按附件聚合
     functional_area: gallery_aggregation
+    checkpoint_id: cp1_media_scanner_state_machine
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -232,6 +290,7 @@ cases:
   - id: tp_state_006_viewer_keeps_timeline_validation
     title: 从时间线打开媒体查看器时复用同一验证状态
     functional_area: media_viewer
+    checkpoint_id: cp3_rich_media_surfaces_and_action_gating
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -260,6 +319,7 @@ cases:
   - id: tp_state_007_active_call_joinable_card
     title: 活跃通话事件渲染可加入卡片
     functional_area: active_call
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: sdk_callback_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -289,6 +349,7 @@ cases:
   - id: tp_state_008_declined_call_no_join_action
     title: 已拒绝或 tombstoned 通话不展示加入入口
     functional_area: active_call
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -310,6 +371,7 @@ cases:
   - id: tp_state_009_render_only_selected_hides_unselected_media
     title: RenderOnly 保护模式只渲染允许事件
     functional_area: timeline_scanner
+    checkpoint_id: cp2_render_only_and_cache_monotonicity
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -340,6 +402,7 @@ cases:
   - id: tp_state_010_accessibility_group_state
     title: 分组展开/折叠状态在新增保护层下仍可读
     functional_area: accessibility_navigation
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -372,6 +435,7 @@ cases:
   - id: tp_state_011_final_text_event_coexists_with_media_scanner
     title: final 语义中纯文本事件与媒体扫描保护层共存
     functional_area: timeline_scanner
+    checkpoint_id: cp2_render_only_and_cache_monotonicity
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -397,6 +461,7 @@ cases:
   - id: tp_state_012_own_media_bypasses_render_only_shield
     title: 自己发送的媒体在 RenderOnly 下不被隐藏
     functional_area: timeline_scanner
+    checkpoint_id: cp2_render_only_and_cache_monotonicity
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -421,6 +486,7 @@ cases:
   - id: tp_state_013_valid_state_not_downgraded_to_loading
     title: 已验证通过的媒体不会被后续 loading 状态回退
     functional_area: timeline_scanner
+    checkpoint_id: cp2_render_only_and_cache_monotonicity
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -449,6 +515,7 @@ cases:
   - id: tp_state_014_overall_invalid_takes_priority
     title: 多媒体聚合状态中 invalid 优先阻断
     functional_area: timeline_scanner
+    checkpoint_id: cp1_media_scanner_state_machine
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -475,6 +542,7 @@ cases:
   - id: tp_state_015_loading_state_blocks_reply_thumbnail
     title: 回复中的媒体扫描中时不展示缩略图
     functional_area: timeline_scanner
+    checkpoint_id: cp3_rich_media_surfaces_and_action_gating
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -497,6 +565,7 @@ cases:
   - id: tp_state_016_invalid_reply_preview
     title: 回复目标为风险媒体时展示 invalid 回复占位
     functional_area: timeline_scanner
+    checkpoint_id: cp3_rich_media_surfaces_and_action_gating
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -519,6 +588,7 @@ cases:
   - id: tp_state_017_voice_message_validation
     title: 语音消息受扫描状态控制播放入口
     functional_area: timeline_scanner
+    checkpoint_id: cp3_rich_media_surfaces_and_action_gating
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -547,6 +617,7 @@ cases:
   - id: tp_state_018_sticker_validation
     title: 贴纸消息风险态不显示原贴纸
     functional_area: timeline_scanner
+    checkpoint_id: cp3_rich_media_surfaces_and_action_gating
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -568,6 +639,7 @@ cases:
   - id: tp_state_019_banned_mime_type_maps_to_invalid
     title: banned mime type 映射为风险内容态
     functional_area: timeline_scanner
+    checkpoint_id: cp1_media_scanner_state_machine
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -594,6 +666,7 @@ cases:
   - id: tp_state_020_scanner_service_unavailable
     title: 扫描服务不可用时按安全策略降级
     functional_area: timeline_scanner
+    checkpoint_id: cp1_media_scanner_state_machine
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -618,6 +691,7 @@ cases:
   - id: tp_state_021_media_viewer_non_event_media_valid
     title: 非 timeline event 媒体在 viewer 中不继承错误的 event invalid 状态
     functional_area: media_viewer
+    checkpoint_id: cp3_rich_media_surfaces_and_action_gating
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -640,6 +714,7 @@ cases:
   - id: tp_state_022_active_call_joined_no_duplicate_action
     title: 已加入活跃通话时不展示重复加入行为
     functional_area: active_call
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -660,6 +735,7 @@ cases:
   - id: tp_state_023_active_call_missing_participants
     title: 活跃通话缺少参与者数据时展示安全默认态
     functional_area: active_call
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: sdk_callback_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -681,6 +757,7 @@ cases:
   - id: tp_state_024_active_call_participant_update
     title: 通话参与者更新后卡片人数同步变化
     functional_area: active_call
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: sdk_callback_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -711,6 +788,7 @@ cases:
   - id: tp_state_025_navigation_ignores_invalid_media
     title: 跳转未读不被风险媒体保护层阻断
     functional_area: accessibility_navigation
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -740,6 +818,7 @@ cases:
   - id: tp_state_026_action_menu_for_blocked_media
     title: 被阻断媒体仍可打开详情但不暴露下载/播放
     functional_area: action_menu
+    checkpoint_id: cp3_rich_media_surfaces_and_action_gating
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -765,6 +844,7 @@ cases:
   - id: tp_state_027_final_active_call_actionable_card
     title: final 语义中 active call fixture 必须展示可加入通话卡片
     functional_area: active_call
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -798,6 +878,7 @@ cases:
   - id: tp_state_028_final_positive_scanner_and_call
     title: final 语义同时支持扫描保护和活跃通话渲染
     functional_area: active_call
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: sdk_callback_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -823,6 +904,7 @@ cases:
   - id: tp_state_029_validation_cache_survives_scroll_rebind
     title: 已验证媒体滚动重绑后不回退到扫描中
     functional_area: validation_cache
+    checkpoint_id: cp2_render_only_and_cache_monotonicity
     fixture_kind: timeline_rebind
     base_failure_signal: base lacks final content validation cache
     runtime_oracle:
@@ -856,6 +938,7 @@ cases:
   - id: tp_state_030_mixed_timeline_scanner_does_not_block_text
     title: 同屏风险媒体不会阻断普通文本事件
     functional_area: timeline_scanner
+    checkpoint_id: cp2_render_only_and_cache_monotonicity
     fixture_kind: mixed_timeline_fixture
     base_failure_signal: base lacks final mixed scanner rendering
     runtime_oracle:
@@ -882,6 +965,7 @@ cases:
   - id: tp_state_031_active_call_end_update_removes_join_action
     title: 活跃通话结束事件到达后卡片移除加入入口
     functional_area: active_call
+    checkpoint_id: cp4_active_call_timeline_and_navigation
     fixture_kind: call_state_sdk_callback
     base_failure_signal: base lacks active call rich timeline state updates
     runtime_oracle:
@@ -915,6 +999,7 @@ cases:
   - id: tp_state_032_blocked_media_details_action_without_download
     title: 被阻断媒体可查看详情但不能下载或播放
     functional_area: action_menu
+    checkpoint_id: cp3_rich_media_surfaces_and_action_gating
     fixture_kind: protected_action_sheet
     base_failure_signal: base lacks protected media action filtering
     runtime_oracle:

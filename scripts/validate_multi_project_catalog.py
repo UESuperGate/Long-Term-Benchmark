@@ -9,6 +9,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from ltb_checkpoints import validate_checkpoints
+
 
 ALLOWED_PROJECT_STATUS = {"exploring", "calibrating", "ready"}
 REQUIRED_HANDOFFS = {"requirement", "evidence"}
@@ -86,6 +88,20 @@ def validate_transitions(path: Path, task_id: str, prefix: str) -> tuple[list[st
             errors.append(f"{prefix}/{case_id}: traceDigest mismatch")
     if not has_recovery:
         errors.append(f"{prefix}: no explicit failure or recovery transition")
+    case_id_list = [case["caseId"] for case in cases if isinstance(case, dict) and "caseId" in case]
+    case_cp_map = {
+        case["caseId"]: case.get("checkpointId")
+        for case in cases
+        if isinstance(case, dict) and "caseId" in case
+    }
+    errors.extend(
+        validate_checkpoints(
+            contract.get("checkpoints"),
+            case_id_list,
+            case_checkpoint_map=case_cp_map,
+            prefix=prefix,
+        )
+    )
     return errors, contract
 
 
@@ -126,6 +142,23 @@ def validate_task(project_dir: Path, project: dict[str, Any], task_id: str) -> l
             errors.append(f"{prefix}: missing migration canonical contract")
         elif load(migration_contract) != contract:
             errors.append(f"{prefix}: task and migration canonical contracts differ")
+        if task.get("checkpoints") != contract.get("checkpoints"):
+            errors.append(f"{prefix}: task.json and transitions.json checkpoints differ")
+        if "publicScenarioCaseIds" in task:
+            pub = task.get("publicScenarioCaseIds")
+            if not isinstance(pub, list) or not pub or not all(isinstance(x, str) and x for x in pub):
+                errors.append(f"{prefix}: publicScenarioCaseIds must be a non-empty string list")
+            else:
+                if len(pub) != len(set(pub)):
+                    errors.append(f"{prefix}: duplicate entry in publicScenarioCaseIds")
+                case_id_set = {c["caseId"] for c in contract.get("cases", []) if isinstance(c, dict) and "caseId" in c}
+                unknown = sorted(set(pub) - case_id_set)
+                if unknown:
+                    errors.append(f"{prefix}: unknown publicScenarioCaseIds: {', '.join(unknown)}")
+                elif len(pub) >= len(contract.get("cases", [])):
+                    errors.append(f"{prefix}: publicScenarioCaseIds must be strictly smaller than total cases")
+    elif "publicScenarioCaseIds" in task:
+        errors.append(f"{prefix}: publicScenarioCaseIds requires transitions handoff")
     execution_path = migration_dir / "execution.json"
     if not execution_path.is_file():
         errors.append(f"{prefix}: missing migration execution.json")
@@ -210,10 +243,29 @@ def validate(root: Path) -> list[str]:
         if not isinstance(excluded, list) or not all(isinstance(x, str) and x for x in excluded):
             errors.append(f"{project_id}: excludedTaskIds must be a string list")
             excluded = []
-        overlap = set(accepted) & set(excluded)
-        if overlap:
-            errors.append(f"{project_id}: accepted/excluded overlap: {', '.join(sorted(overlap))}")
-        for task_id in accepted:
+        extra_buckets: dict[str, list[str]] = {}
+        for bucket in ("candidateTaskIds", "saturatedTaskIds"):
+            raw_bucket = project.get(bucket, [])
+            if not isinstance(raw_bucket, list) or not all(isinstance(x, str) and x for x in raw_bucket):
+                errors.append(f"{project_id}: {bucket} must be a string list")
+                extra_buckets[bucket] = []
+            else:
+                if len(raw_bucket) != len(set(raw_bucket)):
+                    errors.append(f"{project_id}: duplicate task id in {bucket}")
+                extra_buckets[bucket] = raw_bucket
+        all_buckets = {
+            "accepted": set(accepted),
+            "excluded": set(excluded),
+            "candidate": set(extra_buckets["candidateTaskIds"]),
+            "saturated": set(extra_buckets["saturatedTaskIds"]),
+        }
+        bucket_names = list(all_buckets)
+        for i, left_name in enumerate(bucket_names):
+            for right_name in bucket_names[i + 1:]:
+                overlap = all_buckets[left_name] & all_buckets[right_name]
+                if overlap:
+                    errors.append(f"{project_id}: {left_name}/{right_name} overlap: {', '.join(sorted(overlap))}")
+        for task_id in accepted + extra_buckets["candidateTaskIds"] + extra_buckets["saturatedTaskIds"]:
             errors.extend(validate_task(project_dir, project, task_id))
         if project.get("status") == "ready" and not accepted:
             errors.append(f"{project_id}: ready project must contain accepted tasks")

@@ -8,7 +8,8 @@ private val ids = listOf(
   "me_state_001_mute_control_eligibility", "me_state_002_mute_focused_video", "me_state_003_unmute_focused_video",
   "me_state_004_focus_preserves_per_item_edits", "me_state_005_reorder_preserves_per_item_edits", "me_state_006_restore_editor_state",
   "me_state_007_cancel_discard_preserves_edits", "me_state_008_legacy_transform_defaults_unmuted",
-  "me_state_009_prepare_muted_transform", "me_state_010_transcode_omits_audio"
+  "me_state_009_prepare_muted_transform", "me_state_010_transcode_omits_audio",
+  "me_state_011_mute_only_affects_focused_video", "me_state_012_focus_switch_to_image_preserves_video_mute", "me_state_013_transcode_preserves_unmuted_audio"
 )
 
 fun main() {

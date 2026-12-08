@@ -111,15 +111,43 @@ def semantic_checks(key: str, episode: dict[str, Any]) -> list[bool]:
         return [len(bars) == 100 and bars[:50] == [0] * 50 and bars[50:] == [255] * 50,
                 names.count("generateWaveform") == 1 and names.count("persistGeneratedWaveform") == 1,
                 len(render) == 46 and all(near(value, 0.0) for value in render[:23]) and all(near(value, 1.0) for value in render[23:]) and "uploadAttachment" not in names]
-    exported = obj(state.get("exportedFilePointer")); restored = obj(obj(state.get("restoredAttachment")).get("waveform")); rendered = obj(state.get("renderAfterRestore")); bars = arr(rendered.get("bars"))
-    return [exported.get("audioWaveform") == [0, 85, 170, 255] and near(exported.get("audioDurationSeconds"), 8.5),
-            restored.get("bytes") == [0, 85, 170, 255] and restored.get("senderProvided") is True,
-            rendered.get("result") == "success" and len(bars) == 46 and near(bars[0], 0.0) and near(bars[-1], 1.0) and "generateWaveform" not in names]
+    if key == "backup_round_trip_sender_waveform":
+        exported = obj(state.get("exportedFilePointer")); restored = obj(obj(state.get("restoredAttachment")).get("waveform")); rendered = obj(state.get("renderAfterRestore")); bars = arr(rendered.get("bars"))
+        return [exported.get("audioWaveform") == [0, 85, 170, 255] and near(exported.get("audioDurationSeconds"), 8.5),
+                restored.get("bytes") == [0, 85, 170, 255] and restored.get("senderProvided") is True,
+                rendered.get("result") == "success" and len(bars) == 46 and near(bars[0], 0.0) and near(bars[-1], 1.0) and "generateWaveform" not in names]
+    if key == "generate_half_silence_waveform":
+        waveform = obj(state.get("storedWaveform")); bars = arr(waveform.get("bytes"))
+        return [len(bars) == 100 and bars[:50] == [0] * 50 and bars[50:] == [255] * 50,
+                waveform.get("senderProvided") is False and waveform.get("durationUs") == 4000000,
+                names == ["persistGenerationPlaceholder", "decodeAudio", "persistGeneratedWaveform"]]
+    if key == "persist_max_size_sender_waveform":
+        persisted = obj(obj(state.get("persistedAttachment")).get("waveform")); reloaded = obj(obj(state.get("reloadedAttachment")).get("waveform")); bars = arr(persisted.get("bytes"))
+        return [len(bars) == 100 and set(bars) == {128} and near(persisted.get("durationSeconds"), 5.0),
+                persisted.get("senderProvided") is True and reloaded == persisted,
+                "generateWaveform" not in names and names == ["persistAttachment"]]
+    if key == "cache_hit_local_100bar_resamples_to_46":
+        bars = arr(state.get("renderWaveform"))
+        return [state.get("result") == "success" and len(bars) == 46 and all(near(value, 1.0) for value in bars),
+                near(state.get("durationSeconds"), 5.0) and stored.get("senderProvided") is False,
+                "generateWaveform" not in names and "persistGeneratedWaveform" not in names]
+    raise RuntimeError(f"unknown case key: {key}")
+
+
+def source_inventory(project: Path) -> list[dict[str, Any]]:
+    root = project / "app/src/main"
+    rows: list[dict[str, Any]] = []
+    if not root.is_dir():
+        return rows
+    for path in sorted(p for p in root.rglob("*") if p.is_file() and p.suffix in {".kt", ".java"} and "build" not in p.parts and "androidTest" not in p.parts):
+        rows.append({"path": str(path.relative_to(project)), "sha256": sha256(path), "bytes": path.stat().st_size})
+    return rows
 
 
 def run(project: Path, role: str, output: Path) -> int:
     migration = Path(__file__).resolve().parents[1]
     contract = json.loads((migration / "canonical/transitions.json").read_text())
+    sources = source_inventory(project)
     app_apk = project / "app/build/outputs/apk/debug/app-debug.apk"
     test_apk = project / "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
     package = app_id(project); test_package = package + ".test"
@@ -146,7 +174,7 @@ def run(project: Path, role: str, output: Path) -> int:
                 invariant_checks = [{"invariant": text, "passed": values[index], "evidence": {"before": episode.get("before"), "checkpoint": episode.get("checkpoint"), "after": episode.get("after")}} for index, text in enumerate(case["invariants"])]
                 bound = episode.get("given") == case["given"] and episode.get("event") == case["event"] and episode.get("givenEstablished") is True and bool(episode.get("pageOwnerId")) and episode.get("transitionExecuted") is True and episode.get("storageReopened") is True and bool(episode.get("productionCalls"))
                 passed = bound and all(values) and all(item["passed"] for item in invariant_checks)
-                rows.append({"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"], "status": "pass" if passed else "fail", "observed": episode.get("observed"), "checkpoints": [{"label": "before", "state": episode.get("before")}, {"label": "held", "state": episode.get("checkpoint")}, {"label": "after", "state": episode.get("after")}], "invariantChecks": invariant_checks, "runtimeBoundaryChecks": {"canonicalInputBound": bound, "pageOwnerId": episode.get("pageOwnerId"), "productionCalls": episode.get("productionCalls")}})
+                rows.append({"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"], "status": "pass" if passed else "fail", "productionSources": sources, "observed": episode.get("observed"), "checkpoints": [{"label": "before", "state": episode.get("before")}, {"label": "held", "state": episode.get("checkpoint")}, {"label": "after", "state": episode.get("after")}], "invariantChecks": invariant_checks, "runtimeBoundaryChecks": {"canonicalInputBound": bound, "pageOwnerId": episode.get("pageOwnerId"), "productionCalls": episode.get("productionCalls")}})
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as failure:
             error = str(failure)
             rows = [{"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"], "status": "not_scored", "reason": error} for case in contract["cases"]]

@@ -12,13 +12,16 @@ from typing import Any
 
 
 TASKS = ("03_site_picker", "04_new_stats")
-EXPECTED = {
-    "base": {"passed": 0, "failed": 10, "notScored": 0, "total": 10},
-    "final": {"passed": 10, "failed": 0, "notScored": 0, "total": 10},
-    "no-change-control": {"passed": 0, "failed": 10, "notScored": 0, "total": 10},
-    "known-final-control": {"passed": 10, "failed": 0, "notScored": 0, "total": 10},
-    "fail-closed-control": {"passed": 0, "failed": 0, "notScored": 10, "total": 10},
-}
+
+
+def expected_summaries(total: int) -> dict[str, dict[str, int]]:
+    return {
+        "base": {"passed": 0, "failed": total, "notScored": 0, "total": total},
+        "final": {"passed": total, "failed": 0, "notScored": 0, "total": total},
+        "no-change-control": {"passed": 0, "failed": total, "notScored": 0, "total": total},
+        "known-final-control": {"passed": total, "failed": 0, "notScored": 0, "total": total},
+        "fail-closed-control": {"passed": 0, "failed": 0, "notScored": total, "total": total},
+    }
 
 
 def load(path: Path) -> dict[str, Any]:
@@ -36,7 +39,8 @@ def validate_task(migration: Path) -> None:
     android_audit = load(migration / "provenance/android-runtime-audit.json")
     assert digest(contract_path) == android_audit["canonicalContract"]["sha256"]
     canonical_ids = [(case["caseId"], case["key"], case["traceDigest"]) for case in contract["cases"]]
-    assert len(canonical_ids) == 10 and len(set(canonical_ids)) == 10
+    total = len(canonical_ids)
+    assert total >= 10 and len(set(canonical_ids)) == total
 
     binding = load(migration / "arkts/bindings.json")
     assert binding["taskId"] == task
@@ -45,7 +49,7 @@ def validate_task(migration: Path) -> None:
         (case["caseId"], case["traceDigest"]) for case in contract["cases"]
     ]
 
-    for name, expected in EXPECTED.items():
+    for name, expected in expected_summaries(total).items():
         report = load(migration / "results" / f"arkts-{name}.json")
         assert report["taskId"] == task
         assert report["observationMode"] == "runtime_state_transition"
@@ -112,7 +116,7 @@ def validate_task(migration: Path) -> None:
     assert ownership["arbitraryStandaloneCandidateDirectory"] is True
     parity = load(migration / "provenance/transition-parity.json")
     assert parity["byteIdentical"] is True and parity["assertionsRelaxed"] is False
-    assert len(parity["cases"]) == 10 and all(row["androidBound"] and row["arktsBound"] for row in parity["cases"])
+    assert len(parity["cases"]) >= 10 and all(row["androidBound"] and row["arktsBound"] for row in parity["cases"])
 
 
 def main() -> int:

@@ -31,13 +31,14 @@ class NativeExploreInstrumentation : Instrumentation() {
         owner.enterHome()
         val before = snapshot(runtime)
         when (key) {
-            "personalized_preference_restored", "foryou_same_day_cache_restored_and_filtered" -> owner.recreateHomeSurface()
-            "switch_tab_lazy_load_preserves_community" -> owner.selectHomeTab(event.getString("tab"))
+            "personalized_preference_restored", "foryou_same_day_cache_restored_and_filtered",
+            "community_preference_restored", "foryou_cache_all_cards_hidden_empty_modules" -> owner.recreateHomeSurface()
+            "switch_tab_lazy_load_preserves_community", "switch_to_foryou_after_community_error" -> owner.selectHomeTab(event.getString("tab"))
             "community_initial_retry_same_day" -> owner.retryCommunityLoad()
             "community_inline_retry_preserves_content" -> owner.retryCommunityLoadMore()
             "unavailable_language_falls_back" -> owner.resumeHomeSurface()
             "interest_edit_refreshes_foryou", "unchanged_interest_edit_is_noop" -> owner.finishInterestEditing()
-            "foryou_initial_retry_same_batch" -> owner.retryForYouLoad()
+            "foryou_initial_retry_same_batch", "retry_foryou_preserves_language" -> owner.retryForYouLoad()
             "foryou_all_modules_hidden_propagates" -> owner.confirmAllModulesOff()
             else -> error("unknown case key: $key")
         }
@@ -68,11 +69,11 @@ class NativeExploreInstrumentation : Instrumentation() {
         persistence.put("homeLanguage", given.optString("homeLanguage", given.optString("persistedHomeLanguage", "en")))
         state.put("selectedTab", given.optString("selectedTab", "COMMUNITY"))
         when (key) {
-            "personalized_preference_restored" -> {
+            "personalized_preference_restored", "community_preference_restored" -> {
                 persistence.put("homePreference", given.getString("homePreference"))
                 state.put("configuredLanguages", given.getJSONArray("configuredLanguages"))
             }
-            "switch_tab_lazy_load_preserves_community" -> {
+            "switch_tab_lazy_load_preserves_community", "switch_to_foryou_after_community_error" -> {
                 state.put("community", given.getJSONObject("community"))
                 state.put("forYou", given.getJSONObject("forYou"))
             }
@@ -83,7 +84,7 @@ class NativeExploreInstrumentation : Instrumentation() {
                 state.put("community", given.getJSONObject("community"))
                 state.put("forYou", given.getJSONObject("forYou"))
             }
-            "foryou_same_day_cache_restored_and_filtered" -> {
+            "foryou_same_day_cache_restored_and_filtered", "foryou_cache_all_cards_hidden_empty_modules" -> {
                 persistence.put("homePreference", given.getString("homePreference"))
                 persistence.put("forYouCache", given.getJSONObject("persistedForYouCache"))
                 persistence.put("hiddenCards", given.getJSONArray("persistedHiddenCards"))
@@ -95,7 +96,7 @@ class NativeExploreInstrumentation : Instrumentation() {
                 given.optJSONObject("forYouCache")?.let { persistence.put("forYouCache", it) }
                 if (key == "unchanged_interest_edit_is_noop") state.put("forYouPhase", "content")
             }
-            "foryou_initial_retry_same_batch" -> {
+            "foryou_initial_retry_same_batch", "retry_foryou_preserves_language" -> {
                 state.put("forYouModules", given.getJSONArray("forYouModules"))
                 state.put("forYouPhase", given.getString("forYouPhase"))
                 state.put("forYouError", given.getString("forYouError"))

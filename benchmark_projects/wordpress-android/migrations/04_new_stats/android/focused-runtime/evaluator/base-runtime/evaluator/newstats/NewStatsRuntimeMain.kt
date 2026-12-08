@@ -16,7 +16,10 @@ private val invariants = mapOf(
     "period_origin_restore" to listOf("the persisted configuration is read through the production repository after recreation", "a paged rolling window remains rolling even when its concrete dates form a calendar month", "forward navigation cannot pass the present edge"),
     "cached_revalidation_recovery" to listOf("the failed-revalidation precondition is established through the real screen-entry and refresh path", "request identity includes surface, site, current day, period, and variant", "only a complete successful retry replaces the cached value and marks it revalidated"),
     "pull_refresh_inflight_isolation" to listOf("cache invalidation happens synchronously before visible cards dispatch refreshes", "a result that started before invalidation cannot repopulate refreshed cached state", "the refresh indicator stops even when competing work completes later"),
-    "plan_gate_presentation" to listOf("unauthorized is plan-gated only when the endpoint is gate-eligible and the user already has view-stats capability", "plan-gated and auth-error flags are mutually exclusive", "loading the gated surface does not discard the already loaded unrestricted surface")
+    "plan_gate_presentation" to listOf("unauthorized is plan-gated only when the endpoint is gate-eligible and the user already has view-stats capability", "plan-gated and auth-error flags are mutually exclusive", "loading the gated surface does not discard the already loaded unrestricted surface"),
+    "metric_reselect_same_noop" to listOf("tapping the fallback views metric on today does not overwrite persisted visitors", "no redundant period fetch is triggered", "chart remains loaded"),
+    "bar_tap_toggle_clear" to listOf("tapping the already-selected bucket clears soft selection", "header and bottom values revert to the whole period", "toggling selection reuses loaded period data without fetching"),
+    "foreground_error_retry_recovery" to listOf("initial foreground failure produces error chart and hidden bottom stats", "retry reloads both chart and bottom stats via the production repository", "recovery restores loaded state without altering period selection")
 )
 
 fun runCase(key: String, instrumentation: Instrumentation): String {

@@ -123,5 +123,25 @@ export async function runFocusedSemanticObserver(owner: MediaEditorPageOwner, co
   emit(owner, 'me_state_010_transcode_omits_audio', 'transcodePreparedVideo', given10, before, after, effects,
     [output['audioTrack'] === false && named(effects, 'setSkipAudio').length === 1, output['videoTrack'] === true]);
 
+  const given11 = record('{"selectedItemIds":["video-1","video-2"],"focusedItemId":"video-1","editorStateByItem":{"video-1":{"kind":"video_trim","isMuted":false},"video-2":{"kind":"video_trim","isMuted":true}},"preUpload":{"video-1":"uploaded","video-2":"uploaded"}}');
+  prepare(owner, leaf, [video('video-1'), video('video-2')], ['video-1', 'video-2'], 'video-1', record('{"video-1":{"kind":"video_trim","isMuted":false},"video-2":{"kind":"video_trim","isMuted":true}}'), record('{"video-1":"uploaded","video-2":"uploaded"}'));
+  before = owner.state(); cursor = leaf.effectCursor(); owner.toggleVideoMuted(); after = owner.state(); effects = leaf.effectsAfter(cursor);
+  emit(owner, 'me_state_011_mute_only_affects_focused_video', 'toggleVideoMuted', given11, before, after, effects,
+    [named(effects, 'cancelPreUpload').length === 1 && named(effects, 'cancelPreUpload')[0]['itemId'] === 'video-1', muted(after, 'video-1') && muted(after, 'video-2')]);
+
+  const given12 = record('{"selectedItemIds":["video-1","image-1"],"focusedItemId":"video-1","editorStateByItem":{"video-1":{"kind":"video_trim","isMuted":true}}}');
+  prepare(owner, leaf, [video('video-1'), image('image-1')], ['video-1', 'image-1'], 'video-1', record('{"video-1":{"kind":"video_trim","isMuted":true}}'));
+  before = owner.state(); cursor = leaf.effectCursor(); owner.setFocusedItem('image-1'); after = owner.state(); effects = leaf.effectsAfter(cursor);
+  emit(owner, 'me_state_012_focus_switch_to_image_preserves_video_mute', 'setFocusedItem', given12, before, after, effects,
+    [muted(after, 'video-1'), effects.length === 0]);
+
+  const given13 = record('{"preparedVideo":{"id":"video-1","videoTrack":true,"audioTrack":true,"transformProperties":{"videoMuted":false,"videoEdited":true}},"transcoder":{"allowAudioRemux":true}}');
+  prepare(owner, leaf, [video('video-1')], ['video-1'], 'video-1', record('{}'));
+  leaf.preparedVideo = record('{"id":"video-1","videoTrack":true,"audioTrack":true,"transformProperties":{"videoMuted":false,"videoEdited":true}}');
+  before = record('{"output":{"videoTrack":true,"audioTrack":true}}'); cursor = leaf.effectCursor(); after = owner.transcodePreparedVideo(); effects = leaf.effectsAfter(cursor);
+  const output13 = after['output'] as Record<string, Object>;
+  emit(owner, 'me_state_013_transcode_preserves_unmuted_audio', 'transcodePreparedVideo', given13, before, after, effects,
+    [output13['audioTrack'] === true && named(effects, 'setSkipAudio').some((e: MediaEffect): boolean => e['value'] === false), output13['videoTrack'] === true]);
+
   hilog.info(0x0B03, 'BenchmarkObserver', 'BENCHMARK_COMPLETE:03_media_editor');
 }

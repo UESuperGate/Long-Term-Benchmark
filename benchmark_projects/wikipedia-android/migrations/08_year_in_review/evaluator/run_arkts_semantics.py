@@ -87,7 +87,7 @@ def main() -> int:
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--role", choices=("base", "final", "agent", "no-change", "known-final"), required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--target", default=os.environ.get("HDC_TARGET", DEFAULT_TARGET))
+    parser.add_argument("--target", default=os.environ.get("HDC_TARGET") or os.environ.get("LTB_HDC_TARGET") or DEFAULT_TARGET)
     parser.add_argument("--hdc", default=os.environ.get("HDC", DEFAULT_HDC))
     args = parser.parse_args()
     project = args.project.resolve()

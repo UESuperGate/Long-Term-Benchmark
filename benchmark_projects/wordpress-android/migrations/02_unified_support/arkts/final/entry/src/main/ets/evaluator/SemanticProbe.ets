@@ -77,6 +77,16 @@ interface DraftFrame {
 interface DraftObserved { surface: string; afterRecreate: DraftFrame; afterSwitch: DraftFrame; }
 interface AffordanceObserved { id: number; composer: string; typingIndicatorSupported?: boolean; closedBanner?: boolean; }
 interface DetailObserved { surface: string; affordances: AffordanceObserved[]; }
+interface ListEmptyObserved {
+  surface: string; entryLabel: string; loading: boolean; error: null; emptyState: boolean; rows: ListRow[]; serviceEffect: NamedEffect;
+}
+interface BotFailureObserved {
+  surface: string; selectedConversationId: number; selectedMessages: number[]; listSize: number;
+  draft: string; error: string; sending: boolean; serviceEffect: CreateEffect;
+}
+interface NewerDraftObserved {
+  surface: string; selectedMessages: number[]; draft: string; error: string; sending: boolean;
+}
 
 class ControlledNetwork implements NetworkLeaf {
   isOnline: boolean = true;
@@ -132,6 +142,7 @@ class ControlledSupportService implements SupportServiceLeaf {
   replyCalls: ReplyCall[] = [];
   holdReply: boolean = false;
   failHeldReply: boolean = false;
+  failCreateBot: boolean = false;
   replyEffectIncludesMessage: boolean = true;
   private replyResolve?: (value: SupportConversation) => void;
   private replyReject?: (reason: Error) => void;
@@ -161,6 +172,7 @@ class ControlledSupportService implements SupportServiceLeaf {
     this.calls.push({ name: 'createBotConversation', detail: JSON.stringify(detail) });
     const effect: CreateEffect = { name: 'createBotConversation', botId: botId, message: message };
     this.effects.push(effect);
+    if (this.failCreateBot) throw new Error('controlled_create_bot_failure');
     return this.createResult;
   }
 
@@ -263,6 +275,16 @@ export function prepareSemanticCase(key: string): void {
   } else if (key === 'detail_affordances') {
     service.listResults.push([conversation(11, 'bot', true, []), conversation(12, 'open', true, []),
       conversation(13, 'closed', false, [])]);
+  } else if (key === 'list_empty_state') {
+    service.listResults.push([]);
+  } else if (key === 'bot_reply_failure_rollback') {
+    service.listResults.push([]);
+    service.failCreateBot = true;
+  } else if (key === 'reply_preserves_newer_draft') {
+    service.listResults.push([conversation(14, 'open', true, [])]);
+    service.conversationResults.push(conversation(14, 'open', true, [40]));
+    service.holdReply = true;
+    service.failHeldReply = true;
   } else {
     throw new Error(`unknown semantic case: ${key}`);
   }
@@ -332,6 +354,9 @@ export async function runSemanticCase(key: string, recreator?: PageRecreator): P
     return draftLifecycle(key, owner, recreator);
   }
   if (key === 'detail_affordances') return detailAffordances(key, owner);
+  if (key === 'list_empty_state') return listEmptyState(key, owner);
+  if (key === 'bot_reply_failure_rollback') return botReplyFailureRollback(key, owner);
+  if (key === 'reply_preserves_newer_draft') return replyPreservesNewerDraft(key, owner);
   throw new Error(`unknown semantic case: ${key}`);
 }
 
@@ -541,4 +566,71 @@ async function detailAffordances(key: string, owner: UnifiedSupportPageOwner): P
       passed: rendered.length > 2 && rendered[2].composer === 'none' && rendered[2].closedBanner,
       evidence: rendered.length > 2 ? JSON.stringify(rendered[2]) : 'no closed-ticket affordance' }
   ], ['UnifiedSupportPageOwner.renderedAffordances', 'UnifiedSupportController.detailState']);
+}
+
+async function listEmptyState(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
+  const serviceEffect: NamedEffect = effectLog.length > 0 ? effectLog[0] as NamedEffect : { name: 'none' };
+  const observed: ListEmptyObserved = {
+    surface: owner.store().surface,
+    entryLabel: owner.store().entryLabel,
+    loading: owner.store().loading,
+    error: null,
+    emptyState: owner.store().error === '' && owner.store().conversations.length === 0,
+    rows: [],
+    serviceEffect: serviceEffect
+  };
+  const before: RowsSnapshot = { rows: [] };
+  return payload(key, owner, before, observed, observed, effectLog.slice(), [
+    { invariant: 'an empty conversation list resolves without error', passed: owner.store().error === '' && owner.store().conversations.length === 0, evidence: JSON.stringify(observed) },
+    { invariant: 'the repository body reaches the controlled service leaf', passed: owner.store().requestCount === 1, evidence: `${owner.store().requestCount} request` }
+  ], ['UnifiedSupportPageOwner.aboutToAppear', 'UnifiedSupportController.open', 'UnifiedSupportRepository.loadConversations']);
+}
+
+async function botReplyFailureRollback(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
+  const before: SurfaceSnapshot = { surface: owner.store().surface };
+  owner.createBotConversation();
+  owner.updateDraft('How do I upgrade?');
+  const effectStart = effectLog.length;
+  await owner.sendReply('How do I upgrade?');
+  const selected = owner.store().selected === undefined ? emptyConversation() : owner.store().selected as SupportConversation;
+  const effects = eventEffects(effectStart);
+  const serviceEffect: CreateEffect = effects.length > 0 ? effects[0] as CreateEffect :
+    { name: 'none', botId: '', message: '' };
+  const observed: BotFailureObserved = {
+    surface: owner.store().surface,
+    selectedConversationId: selected.id,
+    selectedMessages: messageIds(owner),
+    listSize: owner.store().conversations.length,
+    draft: owner.store().replyForm.message,
+    error: owner.store().error,
+    sending: owner.store().sending,
+    serviceEffect: serviceEffect
+  };
+  return payload(key, owner, before, observed, observed, effects, [
+    { invariant: 'failed bot creation rolls back the optimistic user question', passed: selected.id === 0 && messageIds(owner).length === 0, evidence: JSON.stringify(observed) },
+    { invariant: 'the unsent bot question is restored to the draft and no conversation is added to the list', passed: owner.store().replyForm.message === 'How do I upgrade?' && owner.store().conversations.length === 0, evidence: JSON.stringify(observed) }
+  ], ['UnifiedSupportPageOwner.createBotConversation', 'UnifiedSupportPageOwner.sendReply', 'UnifiedSupportController.createNewBotConversation', 'UnifiedSupportController.sendReply', 'UnifiedSupportRepository.createBot']);
+}
+
+async function replyPreservesNewerDraft(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
+  await owner.openConversation(14);
+  owner.updateDraft('First draft');
+  const before: RowsSnapshot = { rows: messageIds(owner) };
+  const effectStart = effectLog.length;
+  const send = owner.sendReply('First draft');
+  await allowAsyncProgress();
+  owner.updateDraft('Newer text');
+  activeService.releaseReply();
+  await send;
+  const observed: NewerDraftObserved = {
+    surface: owner.store().surface,
+    selectedMessages: messageIds(owner),
+    draft: owner.store().replyForm.message,
+    error: owner.store().error,
+    sending: owner.store().sending
+  };
+  return payload(key, owner, before, observed, observed, eventEffects(effectStart), [
+    { invariant: 'a failed reply does not overwrite newer draft text typed while sending', passed: observed.draft === 'Newer text', evidence: observed.draft },
+    { invariant: 'only the optimistic message is rolled back', passed: observed.selectedMessages.length === 1 && observed.selectedMessages[0] === 40, evidence: JSON.stringify(observed.selectedMessages) }
+  ], ['UnifiedSupportPageOwner.openConversation', 'UnifiedSupportPageOwner.sendReply', 'UnifiedSupportController.sendReply', 'UnifiedSupportRepository.reply']);
 }

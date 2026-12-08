@@ -7,10 +7,15 @@ import argparse
 import hashlib
 import json
 import shutil
+import sys
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ltb_checkpoints import resolve_task_checkpoints, score_checkpoints  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +53,22 @@ def semantic(report: Path) -> dict[str, Any]:
         "expectedTotal": len(rows),
         "available": counts["not_scored"] == 0,
         "failedCaseIds": [row["caseId"] for row in rows if row["status"] != "pass"],
+    }
+
+
+def checkpoint_semantic(report: Path, task_id: str) -> dict[str, Any] | None:
+    task_meta_path = ROOT / "benchmark_tasks" / task_id / "task.json"
+    if not task_meta_path.is_file():
+        return None
+    checkpoints = resolve_task_checkpoints(load(task_meta_path), None)
+    if not checkpoints:
+        return None
+    rows = load(report)["semantic"]["cases"]
+    cp_summary, task_cps = score_checkpoints(checkpoints, rows)
+    return {
+        **cp_summary,
+        "scoredTotal": cp_summary["passed"] + cp_summary["failed"],
+        "taskCheckpoints": task_cps,
     }
 
 
@@ -213,7 +234,11 @@ def main() -> int:
     tasks: list[dict[str, Any]] = []
     diagnostics: list[dict[str, Any]] = []
     generated = compiled = semantic_passed = semantic_total = 0
-    platform_counts = {platform: {"generated": 0, "compiled": 0, "runs": 0, "passed": 0, "total": 0} for platform in ("android", "arkts")}
+    cp_passed = cp_total = 0
+    platform_counts = {
+        platform: {"generated": 0, "compiled": 0, "runs": 0, "passed": 0, "total": 0, "cp_passed": 0, "cp_total": 0}
+        for platform in ("android", "arkts")
+    }
     discriminative = 0
     semantic_available_runs = 0
     unavailable = 0
@@ -251,6 +276,12 @@ def main() -> int:
             compiled += int(compile_ok)
             semantic_passed += result["passed"]
             semantic_total += result["total"]
+            cp_result = checkpoint_semantic(source, task_id) if available and source.exists() else None
+            if cp_result is not None:
+                cp_passed += cp_result["passed"]
+                cp_total += cp_result["scoredTotal"]
+                platform_counts[platform]["cp_passed"] += cp_result["passed"]
+                platform_counts[platform]["cp_total"] += cp_result["scoredTotal"]
             platform_counts[platform]["generated"] += int(code_ok)
             platform_counts[platform]["compiled"] += int(compile_ok)
             platform_counts[platform]["runs"] += 1
@@ -266,6 +297,7 @@ def main() -> int:
                 "codeGeneration": "passed" if code_ok else "failed",
                 "compile": "passed" if compile_ok else "failed",
                 "semanticTestcase": result,
+                **({"semanticCheckpoint": {k: v for k, v in cp_result.items() if k != "taskCheckpoints"}, "taskCheckpoints": cp_result["taskCheckpoints"]} if cp_result is not None else {}),
                 "discriminative": is_discriminative,
             }
             if run.get("agentTimedOut") or run.get("runnerError") or run.get("workspacePathLeakDetected") or not compile_ok:
@@ -297,6 +329,7 @@ def main() -> int:
             "codeGeneration": metric(generated, total_runs),
             "compile": metric(compiled, total_runs),
             "semanticTestcase": {**metric(semantic_passed, semantic_total), "failed": semantic_total - semantic_passed},
+            **({"semanticCheckpoint": {**metric(cp_passed, cp_total), "failed": cp_total - cp_passed}} if cp_total else {}),
         },
         "coverage": {"availableRuns": total_runs, "expectedRuns": expected_runs, "unavailableRuns": unavailable},
         "platforms": {
@@ -304,6 +337,7 @@ def main() -> int:
                 "codeGeneration": metric(values["generated"], values["runs"]),
                 "compile": metric(values["compiled"], values["runs"]),
                 "semanticTestcase": {**metric(values["passed"], values["total"]), "failed": values["total"] - values["passed"]},
+                **({"semanticCheckpoint": {**metric(values["cp_passed"], values["cp_total"]), "failed": values["cp_total"] - values["cp_passed"]}} if values["cp_total"] else {}),
             }
             for platform, values in platform_counts.items()
         },
@@ -358,7 +392,11 @@ def main() -> int:
                 return "unavailable"
             semantic_result = result["semanticTestcase"]
             compile_mark = "pass" if result["compile"] == "passed" else "fail"
-            return f"{semantic_result['passed']}/{semantic_result['total']} (compile {compile_mark})"
+            cp_part = ""
+            if "semanticCheckpoint" in result:
+                cp_res = result["semanticCheckpoint"]
+                cp_part = f", cp {cp_res['passed']}/{cp_res['total']}"
+            return f"{semantic_result['passed']}/{semantic_result['total']}{cp_part} (compile {compile_mark})"
 
         task_table.append(
             f"| `{task['id']}` | {task_meta['title']} | {task['caseCountPerPlatform']} | {cell(android)} | {cell(arkts)} |"

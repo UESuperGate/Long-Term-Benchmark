@@ -35,10 +35,10 @@ function semanticScore(report) {
   };
 }
 
-function requireCalibration(role, report) {
+function requireCalibration(role, report, totalCases) {
   const expected = role === 'base'
-    ? { passed: 0, failed: 10, notScored: 0, total: 10 }
-    : { passed: 10, failed: 0, notScored: 0, total: 10 };
+    ? { passed: 0, failed: totalCases, notScored: 0, total: totalCases }
+    : { passed: totalCases, failed: 0, notScored: 0, total: totalCases };
   const actual = semanticScore(report);
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     throw new Error(`${report.taskId} ${role} is not calibrated: ${JSON.stringify(actual)}`);
@@ -97,10 +97,11 @@ function generatedResidue(taskDir) {
 
 for (const taskId of taskIds) {
   const taskDir = path.join(migrationsDir, taskId);
+  const totalCases = readJson(path.join(taskDir, 'canonical/transitions.json')).cases.length;
   const base = readJson(path.join(taskDir, 'results/arkts-base.json'));
   const final = readJson(path.join(taskDir, 'results/arkts-final.json'));
-  requireCalibration('base', base);
-  requireCalibration('final', final);
+  requireCalibration('base', base, totalCases);
+  requireCalibration('final', final, totalCases);
 
   const auditPath = path.join(taskDir, 'provenance/arkts-page-owner-audit.json');
   const parityPath = path.join(taskDir, 'provenance/transition-parity.json');

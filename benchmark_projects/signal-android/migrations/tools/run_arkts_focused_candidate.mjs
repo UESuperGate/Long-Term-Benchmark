@@ -15,8 +15,11 @@ const contract = JSON.parse(fs.readFileSync(path.join(migration, 'canonical', 't
 const app = JSON.parse(fs.readFileSync(path.join(project, 'AppScope', 'app.json5'), 'utf8'));
 const hap = path.join(project, 'entry', 'build', 'default', 'outputs', 'default', 'entry-default-unsigned.hap');
 const hdc = process.env.HDC ?? path.join(process.env.HOME, 'Library/OpenHarmony/Sdk/23/toolchains/hdc');
-const target = process.env.HDC_TARGET;
-if (!target) throw new Error('HDC_TARGET is required');
+const requestedTarget = process.env.HDC_TARGET || process.env.LTB_HDC_TARGET || null;
+const listTargets = spawnSync(hdc, ['list', 'targets'], { encoding: 'utf8', timeout: 30000 });
+const connectedTargets = (listTargets.stdout ?? '').split(/\r?\n/).map(item => item.trim()).filter(item => item && item !== '[Empty]');
+const target = requestedTarget ?? connectedTargets[0];
+if (!target) throw new Error('HDC_TARGET or LTB_HDC_TARGET is required (no connected OpenHarmony target found)');
 const command = (args, check = true) => {
   const result = spawnSync(hdc, ['-t', target, ...args], { encoding: 'utf8', timeout: 120000 });
   if (check && result.status !== 0) throw new Error(`hdc ${args.join(' ')} failed: ${result.stderr || result.stdout}`);

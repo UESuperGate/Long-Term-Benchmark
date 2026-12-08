@@ -6,8 +6,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 from typing import Any
+
+REPO_SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
+if str(REPO_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(REPO_SCRIPTS))
+from ltb_checkpoints import validate_checkpoints  # noqa: E402
 
 
 REQUIRED_CASE_FIELDS = ("caseId", "key", "given", "event", "expected")
@@ -73,6 +79,17 @@ def build(draft: dict[str, Any]) -> dict[str, Any]:
         case["taskId"] = task_id
         case["traceDigest"] = digest(canonical(task_id, case))
         cases.append(case)
+
+    if "checkpoints" in draft:
+        case_checkpoint_map = {case["caseId"]: case.get("checkpointId") for case in cases}
+        cp_errors = validate_checkpoints(
+            draft["checkpoints"],
+            [case["caseId"] for case in cases],
+            case_checkpoint_map=case_checkpoint_map,
+            prefix=task_id,
+        )
+        if cp_errors:
+            raise ValueError("; ".join(cp_errors))
 
     return {
         **draft,

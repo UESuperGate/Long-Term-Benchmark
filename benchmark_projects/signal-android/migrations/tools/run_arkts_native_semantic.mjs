@@ -14,7 +14,7 @@ const contract = JSON.parse(fs.readFileSync(path.join(migration, 'canonical', 't
 const app = JSON.parse(fs.readFileSync(path.join(project, 'AppScope', 'app.json5'), 'utf8'));
 const hap = path.join(project, 'entry', 'build', 'default', 'outputs', 'default', 'entry-default-unsigned.hap');
 const hdc = process.env.HDC ?? '/Users/z1an/Library/OpenHarmony/Sdk/23/toolchains/hdc';
-const requestedTarget = process.env.HDC_TARGET ?? null;
+const requestedTarget = process.env.HDC_TARGET || process.env.LTB_HDC_TARGET || null;
 
 const command = (args, check = true) => {
   const result = spawnSync(hdc, args, { encoding: 'utf8', timeout: 120000 });
@@ -48,6 +48,9 @@ const invariantFacts = (caseId, observed) => {
       const sendIndex = (observed.effects ?? []).findIndex(effect => effect.name === 'onSend');
       return [after.confirmation === null && sendIndex > visibilityIndex && named(observed, 'onSend')[0]?.confirmationAtCallback === null, named(observed, 'onSend').length === 1];
     }
+    case 'mk_state_011_restrict_preserves_included_tab': return [after.preferredTab === before.preferredTab && after.selectedTab === 'GIF', Array.isArray(after.availableTabs) && after.availableTabs.includes('GIF') && !after.availableTabs.includes('STICKER')];
+    case 'mk_state_012_gif_load_more_failure': return [JSON.stringify(after.gifs) === JSON.stringify(['g1', 'g2']), after.hasMore === false && after.loadFailed === false && after.isLoadingMore === false];
+    case 'mk_state_013_sticker_replace_pending_confirmation': return [after.confirmation?.packId === 'pack-2' && after.confirmation?.stickerId === 9 && named(observed, 'onSend').length === 0];
     case 'sm_state_001_exit_multiselect': return [after.multiSelectEnabled === false && after.selectedPackIds?.length === 0 && JSON.stringify(after.installedPackIds) === JSON.stringify(before.installedPackIds)];
     case 'sm_state_002_install_lifecycle': return [JSON.stringify(observed.orderedTimeline) === JSON.stringify(['state:IN_PROGRESS', 'effect:installStickerPack', 'state:DOWNLOADED']), JSON.stringify(after.installedPackIds) === JSON.stringify(before.installedPackIds)];
     case 'sm_state_003_install_status_settles': return [named(observed, 'uninstallStickerPacks').length === 0, after.installedPackIds?.includes('p1') === true];
@@ -58,6 +61,9 @@ const invariantFacts = (caseId, observed) => {
     case 'sm_state_008_request_multi_delete': return [named(observed, 'uninstallStickerPacks').length === 0 && JSON.stringify(after.installedPackIds) === JSON.stringify(before.installedPackIds)];
     case 'sm_state_009_cancel_multi_delete': return [JSON.stringify(after.installedPackIds) === JSON.stringify(before.installedPackIds) && JSON.stringify(after.selectedPackIds) === JSON.stringify(before.selectedPackIds) && named(observed, 'uninstallStickerPacks').length === 0 && named(observed, 'enqueueLinkedOperation').length === 0];
     case 'sm_state_010_confirm_multi_delete': return [after.selectedPackIds?.every(id => !['a', 'c'].includes(id)) === true, named(observed, 'enqueueLinkedOperation').filter(effect => ['a', 'c'].includes(effect.packId) && effect.operation === 'REMOVE').length === 2];
+    case 'sm_state_011_install_notifies_linked_devices': return [named(observed, 'enqueueLinkedOperation').filter(effect => effect.packId === 'p2' && effect.operation === 'INSTALL').length === 1, after.confirmation?.type === 'INSTALLED' && after.confirmation?.title === 'Two'];
+    case 'sm_state_012_drag_reorder_upward_persists': return [JSON.stringify(after.installedPackIds) === JSON.stringify(['c', 'b', 'a', 'd']), observed.persistenceReopened === true && JSON.stringify(named(observed, 'setStickerPacksOrder')[0]?.packIds) === JSON.stringify(after.installedPackIds)];
+    case 'sm_state_013_deselect_last_exits_multiselect': return [after.multiSelectEnabled === false && after.selectedPackIds?.length === 0 && JSON.stringify(after.installedPackIds) === JSON.stringify(['a', 'b'])];
     default: return [];
   }
 };

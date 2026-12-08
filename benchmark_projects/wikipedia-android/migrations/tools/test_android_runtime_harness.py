@@ -104,10 +104,11 @@ class AndroidRuntimeHarnessAuditTest(unittest.TestCase):
             migration = migrations / task_id
             with self.subTest(task_id=task_id):
                 contract = json_load(migration / "canonical/transitions.json")
-                self.assertEqual(10, len(contract["cases"]))
-                self.assertEqual(10, len({case["traceDigest"] for case in contract["cases"]}))
-                for name, expected in (("android-no-change-control.json", (0, 10, 0)),
-                                       ("android-known-final-control.json", (10, 0, 0))):
+                total = len(contract["cases"])
+                self.assertGreaterEqual(total, 13)
+                self.assertEqual(total, len({case["traceDigest"] for case in contract["cases"]}))
+                for name, expected in (("android-no-change-control.json", (0, total, 0)),
+                                       ("android-known-final-control.json", (total, 0, 0))):
                     report = json_load(migration / "results" / name)
                     semantic = report["semantic"]
                     self.assertEqual(expected, (semantic["passed"], semantic["failed"], semantic["notScored"]))

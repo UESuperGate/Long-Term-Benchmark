@@ -1,0 +1,1337 @@
+{
+  "schemaVersion": 1,
+  "taskId": "03_read_notification_cleanup",
+  "owner": "evaluator",
+  "description": "Element X cross-device read notification cleanup and home unread count, v26.09.4 -> v26.10.0",
+  "cases": [
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_001_sync_dismisses_only_fully_read_rooms",
+      "key": "sync_dismisses_only_fully_read_rooms",
+      "functionalArea": "read_cleanup",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [
+          {
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          },
+          {
+            "kind": "message",
+            "tag": "!bravo:example.org"
+          },
+          {
+            "kind": "message",
+            "tag": "!charlie:example.org"
+          },
+          {
+            "kind": "message",
+            "tag": "!delta:example.org"
+          },
+          {
+            "kind": "summary"
+          }
+        ],
+        "totalUnreadCount": 0
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "syncResponse"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "activeNotifications": [
+            {
+              "kind": "message",
+              "tag": "!bravo:example.org"
+            },
+            {
+              "kind": "message",
+              "tag": "!charlie:example.org"
+            },
+            {
+              "kind": "message",
+              "tag": "!delta:example.org"
+            },
+            {
+              "kind": "summary",
+              "tag": null
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "cancelNotification",
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          }
+        ]
+      },
+      "invariants": [
+        "a room notification is dismissed once the room has no unread notifications, messages or mentions",
+        "rooms with any unread count keep their notification"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_002_last_dismissal_also_clears_summary",
+      "key": "last_dismissal_also_clears_summary",
+      "functionalArea": "summary",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [
+          {
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          },
+          {
+            "kind": "summary"
+          }
+        ],
+        "totalUnreadCount": 0
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "syncResponse"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "activeNotifications": []
+        },
+        "effects": [
+          {
+            "name": "cancelNotification",
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          },
+          {
+            "name": "cancelNotification",
+            "kind": "summary",
+            "tag": null
+          }
+        ]
+      },
+      "invariants": [
+        "the group summary is dismissed when it is the only notification left"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_003_thread_notification_of_read_room_dismissed",
+      "key": "thread_notification_of_read_room_dismissed",
+      "functionalArea": "thread_tags",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [
+          {
+            "kind": "message",
+            "tag": "!alpha:example.org|$thread1"
+          },
+          {
+            "kind": "message",
+            "tag": "!bravo:example.org"
+          },
+          {
+            "kind": "summary"
+          }
+        ],
+        "totalUnreadCount": 0
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "syncResponse"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "activeNotifications": [
+            {
+              "kind": "message",
+              "tag": "!bravo:example.org"
+            },
+            {
+              "kind": "summary",
+              "tag": null
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "cancelNotification",
+            "kind": "message",
+            "tag": "!alpha:example.org|$thread1"
+          }
+        ]
+      },
+      "invariants": [
+        "thread notification tags are mapped back to their room before checking read state"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_004_unknown_room_and_fallback_notifications_kept",
+      "key": "unknown_room_and_fallback_notifications_kept",
+      "functionalArea": "read_cleanup",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [
+          {
+            "kind": "message",
+            "tag": "!gone:example.org"
+          },
+          {
+            "kind": "fallback",
+            "tag": "FALLBACK"
+          },
+          {
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          },
+          {
+            "kind": "summary"
+          }
+        ],
+        "totalUnreadCount": 0
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "syncResponse"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "activeNotifications": [
+            {
+              "kind": "message",
+              "tag": "!gone:example.org"
+            },
+            {
+              "kind": "fallback",
+              "tag": "FALLBACK"
+            },
+            {
+              "kind": "summary",
+              "tag": null
+            }
+          ]
+        },
+        "effects": [
+          {
+            "name": "cancelNotification",
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          }
+        ]
+      },
+      "invariants": [
+        "notifications of rooms the client cannot resolve, and non-room tags, are left alone"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_005_room_read_on_later_sync_is_dismissed",
+      "key": "room_read_on_later_sync_is_dismissed",
+      "functionalArea": "read_cleanup",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [
+          {
+            "kind": "message",
+            "tag": "!bravo:example.org"
+          },
+          {
+            "kind": "summary"
+          }
+        ],
+        "totalUnreadCount": 0
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "syncResponse"
+          },
+          {
+            "name": "syncResponse",
+            "rooms": [
+              {
+                "roomId": "!bravo:example.org",
+                "name": "Bravo",
+                "unread": {
+                  "notifications": 0,
+                  "messages": 0,
+                  "mentions": 0
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "activeNotifications": []
+        },
+        "effects": [
+          {
+            "name": "cancelNotification",
+            "kind": "message",
+            "tag": "!bravo:example.org"
+          },
+          {
+            "name": "cancelNotification",
+            "kind": "summary",
+            "tag": null
+          }
+        ]
+      },
+      "invariants": [
+        "every sync heartbeat re-checks read state, so a room read on another device is dismissed on the next sync"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_006_client_restore_failure_retried_next_sync",
+      "key": "client_restore_failure_retried_next_sync",
+      "functionalArea": "read_cleanup_recovery",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [
+          {
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          },
+          {
+            "kind": "summary"
+          }
+        ],
+        "totalUnreadCount": 0,
+        "clientRestoreFailures": 1
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "syncResponse"
+          },
+          {
+            "name": "syncResponse"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "activeNotifications": []
+        },
+        "effects": [
+          {
+            "name": "cancelNotification",
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          },
+          {
+            "name": "cancelNotification",
+            "kind": "summary",
+            "tag": null
+          }
+        ]
+      },
+      "invariants": [
+        "if the session client cannot be restored nothing is dismissed and the next heartbeat tries again"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_007_cleanup_runs_only_while_flow_observes",
+      "key": "cleanup_runs_only_while_flow_observes",
+      "functionalArea": "lifecycle",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [
+          {
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          },
+          {
+            "kind": "summary"
+          }
+        ],
+        "totalUnreadCount": 0
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "syncResponse"
+          },
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "flowDestroyed"
+          },
+          {
+            "name": "syncResponse"
+          },
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "syncResponse"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "activeNotifications": []
+        },
+        "effects": [
+          {
+            "name": "cancelNotification",
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          },
+          {
+            "name": "cancelNotification",
+            "kind": "summary",
+            "tag": null
+          }
+        ]
+      },
+      "invariants": [
+        "heartbeats before creation or after destruction of the logged in flow do nothing",
+        "observation restarts when the flow is created again"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_008_repeated_creation_does_not_duplicate_snackbars",
+      "key": "repeated_creation_does_not_duplicate_snackbars",
+      "functionalArea": "lifecycle",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [],
+        "totalUnreadCount": 0
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "membershipChanged",
+            "roomId": "!alpha:example.org",
+            "isSpace": false,
+            "isUserInRoom": false,
+            "change": "LEFT"
+          }
+        ]
+      },
+      "expected": {
+        "state": {},
+        "effects": [
+          {
+            "name": "snackbar",
+            "message": "common_current_user_left_room"
+          }
+        ]
+      },
+      "invariants": [
+        "observing twice keeps a single observation"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_009_destroy_stops_every_observation",
+      "key": "destroy_stops_every_observation",
+      "functionalArea": "lifecycle",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [
+          {
+            "kind": "message",
+            "tag": "!alpha:example.org"
+          },
+          {
+            "kind": "summary"
+          }
+        ],
+        "totalUnreadCount": 0
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "flowDestroyed"
+          },
+          {
+            "name": "membershipChanged",
+            "roomId": "!bravo:example.org",
+            "isSpace": false,
+            "isUserInRoom": false,
+            "change": "LEFT"
+          },
+          {
+            "name": "syncResponse"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "activeNotifications": [
+            {
+              "kind": "message",
+              "tag": "!alpha:example.org"
+            },
+            {
+              "kind": "summary",
+              "tag": null
+            }
+          ]
+        },
+        "effects": [],
+        "absentEffects": [
+          "snackbar",
+          "cancelNotification"
+        ]
+      },
+      "invariants": [
+        "stopping cancels all observation, including membership snackbars and heartbeat cleanup"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_010_home_shows_total_unread_count",
+      "key": "home_shows_total_unread_count",
+      "functionalArea": "home_unread",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [],
+        "totalUnreadCount": 7
+      },
+      "event": {
+        "name": "flowCreated"
+      },
+      "expected": {
+        "state": {
+          "home": {
+            "totalUnreadCount": 7,
+            "chatsCounter": 7
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "the Chats navigation item shows the total unread count known by the client"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_011_home_count_refreshes_and_hides_zero",
+      "key": "home_count_refreshes_and_hides_zero",
+      "functionalArea": "home_unread",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [],
+        "totalUnreadCount": 4
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "syncResponse",
+            "totalUnreadCount": 0
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "home": {
+            "totalUnreadCount": 0,
+            "chatsCounter": null
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "the count is re-read after each sync heartbeat",
+        "no counter is shown when nothing is unread"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "rn_012_home_count_failure_defaults_to_zero_then_recovers",
+      "key": "home_count_failure_defaults_to_zero_then_recovers",
+      "functionalArea": "home_unread_recovery",
+      "given": {
+        "sessionId": "@me:example.org",
+        "rooms": [
+          {
+            "roomId": "!alpha:example.org",
+            "name": "Alpha",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!bravo:example.org",
+            "name": "Bravo",
+            "unread": {
+              "notifications": 2,
+              "messages": 2,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!charlie:example.org",
+            "name": "Charlie",
+            "unread": {
+              "notifications": 0,
+              "messages": 1,
+              "mentions": 0
+            }
+          },
+          {
+            "roomId": "!delta:example.org",
+            "name": "Delta",
+            "unread": {
+              "notifications": 0,
+              "messages": 0,
+              "mentions": 1
+            }
+          }
+        ],
+        "notifications": [],
+        "totalUnreadCount": "unavailable"
+      },
+      "event": {
+        "name": "sessionSequence",
+        "steps": [
+          {
+            "name": "flowCreated"
+          },
+          {
+            "name": "syncResponse",
+            "totalUnreadCount": 3
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "home": {
+            "totalUnreadCount": 3,
+            "chatsCounter": 3
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "a failed unread count read is treated as zero and a later heartbeat recovers it"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/DefaultNotificationDrawerManager.kt",
+          "libraries/push/impl/src/main/kotlin/io/element/android/libraries/push/impl/notifications/factories/NotificationCreator.kt",
+          "libraries/push/api/src/main/kotlin/io/element/android/libraries/push/api/notifications/NotificationCleaner.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInEventProcessor.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/LoggedInFlowNode.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomePresenter.kt",
+          "features/home/impl/src/main/kotlin/io/element/android/features/home/impl/HomeView.kt"
+        ],
+        "upstreamCommits": [
+          "b76548f9a2",
+          "9cc5cf9a01",
+          "9ac71fd35d"
+        ]
+      }
+    }
+  ]
+}

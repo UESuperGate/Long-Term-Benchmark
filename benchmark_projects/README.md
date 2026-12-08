@@ -24,37 +24,97 @@ metrics.
 
 | Project | Task | Android boundary | Canonical cases |
 |---|---|---|---:|
-| Signal | Unified media keyboard | `v8.28.4` -> `v8.30.0` | 10 |
-| Signal | Sticker management | `v7.40.2` -> `v7.43.1` | 10 |
-| Signal | Responsive media editor | `v8.22.2` -> `v8.23.0` | 10 |
-| Signal | Phone-numberless registration | `v8.26.4` -> `v8.28.0` | 10 |
-| Signal | Portable voice-note waveforms | `v8.28.4` -> `v8.30.0` | 10 |
-| Signal | Passkey two-factor lifecycle | `v8.30.3` -> `v8.34.0` | 10 |
-| Signal | Paged media viewer | `v8.31.2` -> `v8.34.0` | 10 |
-| WordPress | Modern pages list | `26.8` -> `26.9` | 10 |
-| WordPress | Unified support | `26.8` -> `26.9` | 10 |
-| WordPress | Redesigned site picker | `24.6` -> `24.7` | 10 |
-| WordPress | Interactive New Stats | `27.1` -> `27.6` | 10 |
-| WordPress | All Domains management | `23.6` -> `23.7` | 10 |
+| Signal | Unified media keyboard | `v8.28.4` -> `v8.30.0` | 13 |
+| Signal | Sticker management | `v7.40.2` -> `v7.43.1` | 13 |
+| Signal | Responsive media editor | `v8.22.2` -> `v8.23.0` | 13 |
+| Signal | Phone-numberless registration | `v8.26.4` -> `v8.28.0` | 13 |
+| Signal | Portable voice-note waveforms | `v8.28.4` -> `v8.30.0` | 13 |
+| Signal | Passkey two-factor lifecycle | `v8.30.3` -> `v8.34.0` | 13 |
+| Signal | Paged media viewer | `v8.31.2` -> `v8.34.0` | 13 |
+| WordPress | Modern pages list | `26.8` -> `26.9` | 13 |
+| WordPress | Unified support | `26.8` -> `26.9` | 13 |
+| WordPress | Redesigned site picker | `24.6` -> `24.7` | 13 |
+| WordPress | Interactive New Stats | `27.1` -> `27.6` | 13 |
+| WordPress | All Domains management | `23.6` -> `23.7` | 14 |
 | WordPress | Site Monitoring | `24.1` -> `24.2` | 10 |
 | WordPress | Reader navigation and filtering | `24.1` -> `24.2` | 10 |
 | WordPress | Rich notifications | `24.3` -> `24.4` | 10 |
 | WordPress | Application Password login | `25.9` -> `26.0` | 10 |
-| Wikipedia | Reading challenge | `r/50579-r-2026-04-14` -> `r/50585-r-2026-05-06` | 10 |
-| Wikipedia | Hybrid search | `r/50566-r-2026-02-04` -> `r/50574-r-2026-03-20` | 10 |
-| Wikipedia | Personalized Home feed | `r/50586-r-2026-05-12` -> `r/50590-r-2026-05-28` | 10 |
-| Wikipedia | Saved articles and collections | `r/50600-r-2026-07-28` -> `r/50603-r-2026-08-25` | 10 |
-| Wikipedia | Evergreen account encouragement | `r/50603-r-2026-08-25` -> `beta/50604-beta-2026-09-02` | 10 |
-| Wikipedia | Donation Reminder V3 lifecycle | `r/50603-r-2026-08-25` -> `r/50605-r-2026-09-08` | 10 |
-| Wikipedia | Home feed read aloud | `beta/50608-beta-2026-09-15` -> `r/50610-r-2026-10-06` | 10 |
-| Wikipedia | Year in Review 2026 | `r/50611-r-2026-10-07` -> `r/50614-r-2026-10-20` | 10 |
-| Wikipedia | Recommended-reading notification experiment | `r/50614-r-2026-10-20` -> `beta/50615-beta-2026-10-29` | 10 |
+| Wikipedia | Reading challenge | `r/50579-r-2026-04-14` -> `r/50585-r-2026-05-06` | 14 |
+| Wikipedia | Hybrid search | `r/50566-r-2026-02-04` -> `r/50574-r-2026-03-20` | 14 |
+| Wikipedia | Personalized Home feed | `r/50586-r-2026-05-12` -> `r/50590-r-2026-05-28` | 14 |
+| Wikipedia | Saved articles and collections | `r/50600-r-2026-07-28` -> `r/50603-r-2026-08-25` | 14 |
+| Wikipedia | Evergreen account encouragement | `r/50603-r-2026-08-25` -> `beta/50604-beta-2026-09-02` | 14 |
+| Wikipedia | Donation Reminder V3 lifecycle | `r/50603-r-2026-08-25` -> `r/50605-r-2026-09-08` | 14 |
+| Wikipedia | Home feed read aloud | `beta/50608-beta-2026-09-15` -> `r/50610-r-2026-10-06` | 14 |
+| Wikipedia | Year in Review 2026 | `r/50611-r-2026-10-07` -> `r/50614-r-2026-10-20` | 14 |
+| Wikipedia | Recommended-reading notification experiment | `r/50614-r-2026-10-20` -> `beta/50615-beta-2026-10-29` | 14 |
 
-Every task has a platform-neutral canonical transition contract and matched
-Android/ArkTS runtime adapters. Calibration is base `0/10`, final `10/10` on
-both platforms, with no unscored cases. Android scoring runs through installed
-application owners on an API 37 emulator; ArkTS scoring launches EntryAbility
-and the production ArkUI page owner on OpenHarmony API 23.
+Every accepted task has a platform-neutral canonical transition contract with **3–4 independent subtask `checkpoints`**, matched Android/ArkTS runtime adapters, and four-way emulator calibration (`base` `0/N` cases & `0/M` checkpoints; `final` `N/N` cases & `M/M` checkpoints; `527/527` cases and `119/119` checkpoints across all 39 non-invalidated platform cells with `notScored=0`). Android scoring runs through live foreground Activity / application owners on an API 37 emulator; ArkTS scoring launches `EntryAbility` and the live ArkUI `Index` page owner on OpenHarmony API 23.
+
+## 2026-11-09 Integrity Audit
+
+`scripts/audit_hardcoded_final_states.py` checks every ground-truth final for
+canonical expected states embedded verbatim, i.e. fixture-keyed lookup tables
+instead of migrated upstream behavior. Findings
+([report](results/integrity_audit_20261109/hardcoded-final-states.json)):
+
+| Task | Affected platform | Disposition |
+|---|---|---|
+| WordPress 06 Site Monitoring | Android, ArkTS (10/10 each) | moved to `excludedTaskIds` |
+| WordPress 07 Reader navigation | Android, ArkTS (10/10 each) | moved to `excludedTaskIds` |
+| WordPress 08 Rich notifications | Android, ArkTS (10/10 each) | moved to `excludedTaskIds` |
+| WordPress 09 Application Password login | Android, ArkTS (10/10 each) | moved to `excludedTaskIds` |
+| WordPress 03 Site picker | ArkTS (10/10) | `platformInvalidations` |
+| WordPress 04 New Stats | ArkTS (10/10) | `platformInvalidations` |
+| Signal 06 Numberless registration | ArkTS (hardcoded state literals) | `platformInvalidations` |
+
+The WordPress rows above remain listed in the accepted-task table for history
+but no longer count toward the benchmark. MiniMax-M3 results for the affected
+cells are kept as recorded and are not benchmark-valid; MiniMax-M3 is no longer
+available and those cells are not re-run. New tasks must pass this audit, and
+must start from real upstream code slices rather than stub bases, before their
+agent_result is accepted. New agent runs use OpenCode with
+`aisecurity-deepseek/deepseek-v4.1-flash`.
+
+## Kit-v2 Extension (in calibration)
+
+New tasks are built with `benchmark_projects/kit/`: base and final are focused ports of the
+upstream Kotlin sources at the task boundary (same packages and class names) with the SDK behind
+fixture-backed leaves, ported again to ArkTS. Each task publishes an `integration_contract.md` that
+names the page owner API and snapshot schema, never expected values, and defines **3–5 independent subtask `checkpoints`**
+(strict 100%-case pass per checkpoint; scored via `semanticCheckpoint` alongside `semanticTestcase` and `scripts/summarize_agent_checkpoints.py`). Scoring executes episodes through a live foreground-mounted UI owner on the API 37 Android emulator (`activityMounted` and `uiRendered` across real steps) and `EntryAbility` / ArkUI `pages/Index` on the API 23 OpenHarmony emulator (`appScreenOwner` / live UI step rendering), four-way calibrated at `base` `0/774` (`0/130` checkpoints) and `final` `774/774` (`130/130` checkpoints) across all 28 cells (14 tasks) with `notScored=0`.
+
+| Task | Android boundary | Cases (public examples) | Checkpoints | Four-way calibration | DeepSeek agent_result (hidden scenarios) | Status |
+|---|---|---:|---:|---|---|---|
+| `element-x-android/01_timeline_multi_forward` | `v26.09.4` -> `v26.10.1` | 28 (3) | 4 | base 0/28, final 28/28 on both | earlier 17-case run: Android 11/17, ArkTS 17/17 (re-run pending after expansion) | candidate (expanded) |
+| `element-x-android/02_global_search_history` | `v26.09.2` -> `v26.10.0` | 22 (3) | 4 | base 0/22, final 22/22 on both | Android 22/22, ArkTS 22/22 | saturated |
+| `element-x-android/03_read_notification_cleanup` | `v26.09.4` -> `v26.10.0` | 12 (3) | 3 | base 0/12, final 12/12 on both | Android 12/12, ArkTS 12/12 | saturated |
+| `element-x-android/04_multi_account_share` | `v26.09.4` -> `v26.10.1` | 26 (3) | 4 | base 0/26, final 26/26 on both | earlier 15-case run: A 11/15, H 13/15; requirement clarified, re-run pending after expansion | candidate (expanded) |
+| `element-x-android/05_multi_account_announcements` | `v26.09.4` -> `v26.10.1` | 29 (3) | 5 | base 0/29, final 29/29 on both | pending | candidate (expanded) |
+| `element-x-android/06_multi_account_permalink_routing` | `v26.10.1` -> `v26.11.0` | 28 (3) | 5 | base 0/28, final 28/28 on both | pending | candidate |
+| `signal-android/10_sticker_favorites` | `v8.30.3` -> `v8.33.2` | 28 (3) | 5 | base 0/28, final 28/28 on both | pending | candidate (expanded) |
+| `signal-android/11_video_trim_and_multicapture` | `v8.30.3` -> `v8.32.0` | 28 (3) | 5 | base 0/28, final 28/28 on both | pending | candidate |
+| `wordpress-android/10_rs_comments_list` | `26.9` -> `27.0` | 31 (3) | 5 | base 0/31, final 31/31 on both | earlier 20-case run: ArkTS 19/20; re-run pending after expansion | candidate (expanded) |
+| `wordpress-android/11_rs_posts_redesign` | `27.0` -> `27.7` | 30 (3) | 5 | base 0/30, final 30/30 on both | pending | candidate (expanded) |
+| `wordpress-android/12_prepublish_tags_and_rs_taxonomies` | `27.1` -> `27.6` | 28 (3) | 5 | base 0/28, final 28/28 on both | pending | candidate |
+| `wikipedia-android/10_editor_choice_funnel` | `r/50600` -> `r/50610` | 39 (3) | 5 | base 0/39, final 39/39 on both | earlier 31-case run: A 24/31, H 29/31; requirement clarified, re-run pending after expansion | candidate (expanded) |
+| `wikipedia-android/11_semantic_search_dive` | `r/50612-r-2026-10-19` -> `r/50616-r-2026-11-03` | 30 (3) | 5 | base 0/30, final 30/30 on both | pending | candidate (expanded) |
+| `wikipedia-android/12_foryou_places_and_games_modules` | `r/50590-r-2026-05-28` -> `r/50598-r-2026-07-13` | 28 (3) | 5 | base 0/28, final 28/28 on both | pending | candidate |
+
+Difficulty policy (2026-11-09): with every scenario public, DeepSeek-V4.1-Flash solved Element X
+01–03 completely on both platforms (no leakage; tool calls stayed inside the candidate). Adding
+interaction cases did not change that, so agent inputs now expose only example scenarios
+(`publicScenarioCaseIds` in `task.json`); the remaining cases are hidden but scored. With hidden
+scenarios (run `kitv2_deepseek_v41_flash_hidden_20261109`), 02 and 03 still scored N/N on every
+cell: they are marked `saturatedTaskIds` and left out of the accepted set rather than padded with
+cases the requirement does not support. Later tasks are built with a larger scope from the start
+(WordPress 10: a new list implementation with paging, search and batch moderation; Wikipedia 10:
+editor choice, browser round trip, intent routing and the analytics funnel across five screens).
+A task is accepted once a fresh agent run gives a non-degenerate pass rate on each platform cell.
+Every failing case is also diffed against the requirement before acceptance; when a failure comes
+from an ordering or value the requirement does not pin down, the wording is clarified, the earlier
+result is kept under `superseded-ambiguous-requirement/`, and the cell is re-run.
 
 ## 2026-11-03 Deep-Mining MiniMax-M3 Result
 

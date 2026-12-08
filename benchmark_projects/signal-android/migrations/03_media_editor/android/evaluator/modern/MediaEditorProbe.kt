@@ -173,4 +173,41 @@ fun main() = runBlocking {
     transcoder.transcode({ }, ByteArrayOutputStream(), null)
     emit("me_state_010_transcode_omits_audio", "StreamingTranscoder.createManuallyForTesting/transcode", "{\"audioTrack\":true}", "{\"output\":{\"videoTrack\":true,\"audioTrack\":${!MediaConverter.lastSkipAudio}},\"transcodeRequired\":$required}", "[{\"name\":\"setSkipAudio\",\"value\":${MediaConverter.lastSkipAudio},\"count\":1},{\"name\":\"convertVideo\",\"count\":${if (MediaConverter.converted) 1 else 0}}]")
   }
+
+  run {
+    val fx = fixture(MediaSendFlowState(selectedMedia = listOf(one, two), focusedMedia = one, editorStateMap = mapOf(one.uri to trimAudible, two.uri to trimMuted)))
+    fx.viewModel.onEvent(MediaSendFlowEvent.ToggleVideoMuted)
+    fx.viewModel.toastEvents.first()
+    val oneMuted = (fx.viewModel.state.value.editorStateMap[one.uri] as EditorState.VideoTrim).videoTrimData.isMuted
+    val twoMuted = (fx.viewModel.state.value.editorStateMap[two.uri] as EditorState.VideoTrim).videoTrimData.isMuted
+    val cancelEffects = fx.upload.cancelled.joinToString(",") { "{\"name\":\"cancelPreUpload\",\"itemId\":${q(it)},\"count\":1}" }
+    emit("me_state_011_mute_only_affects_focused_video", "MediaSendFlowViewModel.onEvent(ToggleVideoMuted)", "{\"focusedItemId\":\"video-1\"}", "{\"focusedItemId\":\"${fx.viewModel.state.value.focusedMedia?.uri}\",\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":$oneMuted},\"video-2\":{\"kind\":\"video_trim\",\"isMuted\":$twoMuted}}}", "[$cancelEffects,{\"name\":\"showMutedFeedback\",\"count\":1}]")
+  }
+
+  run {
+    val fx = fixture(MediaSendFlowState(selectedMedia = listOf(one, image), focusedMedia = one, editorStateMap = mapOf(one.uri to trimMuted)))
+    fx.viewModel.onEvent(MediaSendFlowEvent.SetFocusedMedia(image))
+    val state = fx.viewModel.state.value
+    val oneMuted = (state.editorStateMap[one.uri] as EditorState.VideoTrim).videoTrimData.isMuted
+    val ids = state.selectedMedia.joinToString(",") { q(it.uri.toString()) }
+    emit("me_state_012_focus_switch_to_image_preserves_video_mute", "MediaSendFlowViewModel.onEvent(SetFocusedMedia)", "{\"focusedItemId\":\"video-1\"}", "{\"selectedItemIds\":[$ids],\"focusedItemId\":\"${state.focusedMedia?.uri}\",\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":$oneMuted}}}")
+  }
+
+  run {
+    val bytes = Base64.getDecoder().decode(TINY_H264_MP4_BASE64)
+    val source = object : MediaDataSource() {
+      override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+        if (position >= bytes.size) return -1
+        val count = minOf(size, bytes.size - position.toInt())
+        bytes.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
+        return count
+      }
+      override fun getSize() = bytes.size.toLong()
+      override fun close() = Unit
+    }
+    MediaConverter.reset()
+    val transcoder = StreamingTranscoder.createManuallyForTesting(source, null, "video/avc", 800, 200, 720, true, false)
+    transcoder.transcode({ }, ByteArrayOutputStream(), null)
+    emit("me_state_013_transcode_preserves_unmuted_audio", "StreamingTranscoder.createManuallyForTesting/transcode", "{\"audioTrack\":true}", "{\"output\":{\"videoTrack\":true,\"audioTrack\":${!MediaConverter.lastSkipAudio}}}", "[{\"name\":\"setSkipAudio\",\"value\":${MediaConverter.lastSkipAudio},\"count\":1},{\"name\":\"convertVideo\",\"count\":${if (MediaConverter.converted) 1 else 0}}]")
+  }
 }

@@ -17,7 +17,7 @@ from typing import Any
 
 
 HDC = os.environ.get("HDC", "/Users/z1an/Library/OpenHarmony/Sdk/23/toolchains/hdc")
-TARGET = os.environ.get("HDC_TARGET", "127.0.0.1:10178")
+TARGET = os.environ.get("HDC_TARGET") or os.environ.get("LTB_HDC_TARGET") or "127.0.0.1:10178"
 MARKER = "LTB_RUNTIME:"
 
 
@@ -58,6 +58,10 @@ def checks(case: dict[str, Any], episode: dict[str, Any]) -> list[dict[str, Any]
         "read_after_reset": [pb.get("streak") == 0 and pa.get("streak") == 1, pa.get("streak") != 4],
         "goal_completion": [state.get("name") == "challenge_completed" and state.get("streak") == 25, pa.get("streak") == state.get("streak")],
         "post_end_broken_rejected": [pa.get("unchanged") is True, effects == []],
+        "not_enrolled_read_ignored": [pa.get("enrolled") is False and pa.get("unchanged") is True, effects == []],
+        "post_completion_read_ignored": [state.get("name") == "challenge_completed" and pa.get("streak") == 25, pa.get("unchanged") is True and effects == []],
+        "post_end_active_buffer_continues": [state.get("name") == "streak_read_today" and state.get("streak") == 11, pa.get("lastReadDate") == after.get("clockDate") and effects == ["heartbeat_requested", "widget_update_requested"]],
+        "after_remove_date_removed": [state.get("name") == "challenge_removed" and pa.get("unchanged") is True, effects == []],
     }[case["key"]]
     return [{
         "invariant": text,

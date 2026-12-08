@@ -23,6 +23,9 @@ BODY_SOURCES = {
     "concurrent_guard": ["UnifiedSupportViewModel.kt", "UnifiedSupportRepository.kt"],
     "draft_lifecycle": ["ConversationsSupportViewModel.kt", "UnifiedSupportViewModel.kt", "AttachmentStateValidator.kt", "ConversationReplyFormState.kt"],
     "detail_affordances": ["UnifiedConversationDetailScreen.kt", "UnifiedConversation.kt", "ConversationStatus.kt"],
+    "list_empty_state": ["ConversationsSupportViewModel.kt", "UnifiedSupportRepository.kt"],
+    "bot_reply_failure_rollback": ["ConversationsSupportViewModel.kt", "UnifiedSupportViewModel.kt", "UnifiedSupportRepository.kt"],
+    "reply_preserves_newer_draft": ["UnifiedSupportViewModel.kt", "UnifiedSupportRepository.kt"],
 }
 
 

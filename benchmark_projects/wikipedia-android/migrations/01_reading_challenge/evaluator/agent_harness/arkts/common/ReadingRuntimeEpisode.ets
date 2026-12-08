@@ -113,6 +113,22 @@ function fixture(key: string): ReadingFixture {
     return { date: '2026-06-20', event: 'openArticle',
       preferences: { enrolled: true, streak: 10, lastReadDate: '2026-06-18' } };
   }
+  if (key === 'not_enrolled_read_ignored') {
+    return { date: '2026-05-11', event: 'openArticle',
+      preferences: { enrolled: false, streak: 0 } };
+  }
+  if (key === 'post_completion_read_ignored') {
+    return { date: '2026-06-05', event: 'openArticle',
+      preferences: { enrolled: true, streak: 25, lastReadDate: '2026-06-04' } };
+  }
+  if (key === 'post_end_active_buffer_continues') {
+    return { date: '2026-06-19', event: 'openArticle',
+      preferences: { enrolled: true, streak: 10, lastReadDate: '2026-06-18' } };
+  }
+  if (key === 'after_remove_date_removed') {
+    return { date: '2026-07-28', event: 'refresh',
+      preferences: { enrolled: true, streak: 10, lastReadDate: '2026-06-18' } };
+  }
   throw new Error('Unknown runtime case: ' + key);
 }
 

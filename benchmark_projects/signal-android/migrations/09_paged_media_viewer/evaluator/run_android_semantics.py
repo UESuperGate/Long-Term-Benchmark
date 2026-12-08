@@ -34,7 +34,11 @@ def semantic_checks(key:str,ep:dict[str,Any])->list[bool]:
  if key=="finish_when_current_deleted": return [count(ep,"attachmentExists")==1 and bool(e) and e[0].get("attachmentId")==20,s.get("finished") is True and s.get("action")=={"name":"finish"},s.get("dataSourceGeneration")==1 and count(ep,"rebuildPagedData")==0]
  if key=="stay_open_when_out_of_gallery": return [s.get("finished") is False and s.get("currentAttachmentId")==20,s.get("dataSourceGeneration")==2 and count(ep,"rebuildPagedData")==1,count(ep,"attachmentExists")==1]
  if key=="media_ready_is_monotonic": return [s.get("mediaReady") is True,s.get("items")==[10,20] and s.get("currentAttachmentId")==20,count(ep,"applyPagedData")==1]
- return [s.get("finished") is True and s.get("action")=={"name":"finish_after_drag_dismiss"},s.get("isReturningToSharedElement") is False,count(ep,"completeDragDismiss")==1 and s.get("items")==[10,20]]
+ if key in ("drag_dismiss", "drag_dismiss_away"): return [s.get("finished") is True and s.get("action")=={"name":"finish_after_drag_dismiss"},s.get("isReturningToSharedElement") is False,count(ep,"completeDragDismiss")==1 and s.get("items")==[10,20]]
+ if key=="missing_anchor_falls_back_to_first": return [s.get("items")==[10,20,30] and s.get("position")==0 and s.get("currentAttachmentId")==10,s.get("scrollRequest") is None,count(ep,"findDisplayIndex")==1 and bool(e) and e[0].get("attachmentId")==99]
+ if key=="rail_tap_unknown_item_noop": return [s.get("position")==0 and s.get("currentAttachmentId")==10,s.get("scrollRequest") is None,e==[] and count(ep,"railSelectionChanged")==0]
+ if key=="drag_dismiss_to_shared_element": return [s.get("finished") is True and s.get("action")=={"name":"finish_after_transition"},s.get("isReturningToSharedElement") is True,count(ep,"completeDragDismiss")==1 and bool(e) and e[0].get("toSharedElement") is True and s.get("items")==[10,20]]
+ raise RuntimeError(f"unknown case key: {key}")
 def run(project:Path,role:str,output:Path)->int:
  mig=Path(__file__).resolve().parents[1]; contract=json.loads((mig/"canonical/transitions.json").read_text()); package=app_id(project); tp=package+".test"; app=project/"app/build/outputs/apk/debug/app-debug.apk"; test=project/"app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"; sources=source_inventory(project)
  rows=[]; episodes=[]; installed=False; error=""; api=None; ext=os.environ.get("LTB_ANDROID_DEVICE_LOCK_HELD")=="1"; ctx=contextlib.nullcontext(None) if ext else open("/tmp/long-term-benchmark-android-device.lock","a+")

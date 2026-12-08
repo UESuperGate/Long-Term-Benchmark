@@ -97,10 +97,71 @@ quality_gates:
     - a final pass requires proving QR is both protected before verification and available after successful verification
     - stale timer/SDK events must be tied to attempt identity
     - feature_available alone is never sufficient evidence
+checkpoints:
+- id: cp1_capability_and_owner_verification_gate
+  order: 1
+  title: 能力探测与设备所有者生物识别门控
+  description: 处理连接能力加载/不支持/容错降级，并强制先完成设备所有者生物识别或 PIN 降级认证再暴露二维码。
+  case_ids:
+  - lnd_state_001_support_loading
+  - lnd_state_002_unsupported
+  - lnd_state_003_owner_verification_required
+  - lnd_state_004_owner_verification_failure_retry
+  - lnd_state_011_support_failure_error_recoverable
+  - lnd_state_012_owner_cancel_cleans_flow
+  - lnd_state_029_final_supported_capability_creates_qr_after_owner_gate
+  - lnd_state_030_retry_after_error_requires_owner_policy
+  - lnd_state_031_biometric_lockout_falls_back_to_device_pin
+- id: cp2_mobile_qr_scan_and_desktop_qr_display
+  order: 2
+  title: 移动端扫码与桌面端二维码展示
+  description: 处理移动端扫码及无效重试（保留安全提示）、桌面端二维码生成/失败以及与扫码页对齐的取消清理。
+  case_ids:
+  - lnd_state_005_mobile_scan_success
+  - lnd_state_006_mobile_scan_invalid_retry
+  - lnd_state_013_mobile_scan_warning_persists
+  - lnd_state_014_desktop_qr_loading_success
+  - lnd_state_015_qr_data_failure
+  - lnd_state_024_desktop_notice_cancel
+- id: cp3_timeout_retry_and_stale_event_guard
+  order: 3
+  title: 流程级超时控制与陈旧事件防串扰
+  description: 管理二维码 notice 与扫描共享的流级超时、重试新建 attempt，并丢弃旧 attempt 遗留的定时与 SDK 事件。
+  case_ids:
+  - lnd_state_007_desktop_notice_uses_same_timeout
+  - lnd_state_008_show_qr_timeout_no_unbounded_rotation
+  - lnd_state_009_retry_creates_new_attempt
+  - lnd_state_016_timer_before_deadline_no_timeout
+  - lnd_state_017_stale_timer_ignored_after_retry
+  - lnd_state_027_final_qr_timeout_notice_and_retry
+  - lnd_state_028_final_positive_owner_gate_timeout
+  - lnd_state_032_stale_sdk_done_ignored_after_timeout_retry
+- id: cp4_digits_and_sdk_error_mapping
+  order: 4
+  title: Digits 数字确认与 SDK 错误语义映射
+  description: 处理 Digits 匹配等待与不匹配重试（保持超时），并将各类 SDK 异常映射为精准可恢复错误状态。
+  case_ids:
+  - lnd_state_018_sdk_already_signed_in_error
+  - lnd_state_019_sdk_other_device_signed_out_error
+  - lnd_state_020_sdk_continuation_failure
+  - lnd_state_021_sdk_cancellation_failure
+  - lnd_state_022_digits_waiting_confirmation
+  - lnd_state_023_digits_mismatch_error
+  - lnd_state_033_desktop_digits_mismatch_keeps_timeout_and_allows_retry
+- id: cp5_completion_and_resource_cleanup
+  order: 5
+  title: 连接完成、返回刷新与资源彻底清理
+  description: 支持扫码直接完成或验证后完成连接，返回后刷新会话列表，并在完成或取消时彻底释放定时器/句柄与临时 QR。
+  case_ids:
+  - lnd_state_010_complete_and_cleanup
+  - lnd_state_025_complete_from_scan_without_digits
+  - lnd_state_026_back_from_success_to_sessions
+  - lnd_state_034_cancel_during_qr_generation_cleans_handler
 cases:
   - id: lnd_state_001_support_loading
     title: 入口检查支持能力时展示加载状态
     functional_area: capability
+    checkpoint_id: cp1_capability_and_owner_verification_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -131,6 +192,7 @@ cases:
   - id: lnd_state_002_unsupported
     title: homeserver 或 SDK 不支持时隐藏或禁用连接入口
     functional_area: capability
+    checkpoint_id: cp1_capability_and_owner_verification_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -153,6 +215,7 @@ cases:
   - id: lnd_state_003_owner_verification_required
     title: 未完成设备所有者验证前不得展示二维码
     functional_area: owner_gate
+    checkpoint_id: cp1_capability_and_owner_verification_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -190,6 +253,7 @@ cases:
   - id: lnd_state_004_owner_verification_failure_retry
     title: 生物识别第二次及后续失败仍允许重试或取消
     functional_area: owner_gate
+    checkpoint_id: cp1_capability_and_owner_verification_gate
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -221,6 +285,7 @@ cases:
   - id: lnd_state_005_mobile_scan_success
     title: 扫码成功后进入 SDK split step 后续流程
     functional_area: mobile_scan
+    checkpoint_id: cp2_mobile_qr_scan_and_desktop_qr_display
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -255,6 +320,7 @@ cases:
   - id: lnd_state_006_mobile_scan_invalid_retry
     title: 无效二维码展示错误并支持 TryAgain
     functional_area: mobile_scan
+    checkpoint_id: cp2_mobile_qr_scan_and_desktop_qr_display
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -287,6 +353,7 @@ cases:
   - id: lnd_state_007_desktop_notice_uses_same_timeout
     title: 桌面 notice 与扫码页共享 flow-level timeout
     functional_area: desktop_qr
+    checkpoint_id: cp3_timeout_retry_and_stale_event_guard
     fixture_kind: timer_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -320,6 +387,7 @@ cases:
   - id: lnd_state_008_show_qr_timeout_no_unbounded_rotation
     title: 展示二维码超时后进入 timeout 而不是无限轮换
     functional_area: desktop_qr
+    checkpoint_id: cp3_timeout_retry_and_stale_event_guard
     fixture_kind: timer_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -355,6 +423,7 @@ cases:
   - id: lnd_state_009_retry_creates_new_attempt
     title: timeout 后重试会创建新的连接尝试并清理旧状态
     functional_area: timeout_retry
+    checkpoint_id: cp3_timeout_retry_and_stale_event_guard
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -385,6 +454,7 @@ cases:
   - id: lnd_state_010_complete_and_cleanup
     title: 完成连接后进入成功页并清理临时状态
     functional_area: cleanup
+    checkpoint_id: cp5_completion_and_resource_cleanup
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -413,6 +483,7 @@ cases:
   - id: lnd_state_011_support_failure_error_recoverable
     title: 能力检查失败展示可恢复错误并允许关闭
     functional_area: capability
+    checkpoint_id: cp1_capability_and_owner_verification_gate
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -440,6 +511,7 @@ cases:
   - id: lnd_state_012_owner_cancel_cleans_flow
     title: 用户取消设备所有者验证后清理连接流程
     functional_area: owner_gate
+    checkpoint_id: cp1_capability_and_owner_verification_gate
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -468,6 +540,7 @@ cases:
   - id: lnd_state_013_mobile_scan_warning_persists
     title: 扫码页在 idle/loading/failure 中都保留安全警告
     functional_area: mobile_scan
+    checkpoint_id: cp2_mobile_qr_scan_and_desktop_qr_display
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -500,6 +573,7 @@ cases:
   - id: lnd_state_014_desktop_qr_loading_success
     title: 桌面连接二维码从 loading 到 available
     functional_area: desktop_qr
+    checkpoint_id: cp2_mobile_qr_scan_and_desktop_qr_display
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -530,6 +604,7 @@ cases:
   - id: lnd_state_015_qr_data_failure
     title: 生成二维码失败进入错误态并允许重试
     functional_area: desktop_qr
+    checkpoint_id: cp2_mobile_qr_scan_and_desktop_qr_display
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -558,6 +633,7 @@ cases:
   - id: lnd_state_016_timer_before_deadline_no_timeout
     title: 超时前的 timer tick 不改变可用界面
     functional_area: timeout_retry
+    checkpoint_id: cp3_timeout_retry_and_stale_event_guard
     fixture_kind: timer_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -588,6 +664,7 @@ cases:
   - id: lnd_state_017_stale_timer_ignored_after_retry
     title: 重试后旧连接尝试的 timer tick 被忽略
     functional_area: stale_event_protection
+    checkpoint_id: cp3_timeout_retry_and_stale_event_guard
     fixture_kind: timer_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -616,6 +693,7 @@ cases:
   - id: lnd_state_018_sdk_already_signed_in_error
     title: already signed in 错误映射为明确错误态
     functional_area: sdk_error_mapping
+    checkpoint_id: cp4_digits_and_sdk_error_mapping
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -643,6 +721,7 @@ cases:
   - id: lnd_state_019_sdk_other_device_signed_out_error
     title: 另一个设备已退出错误映射为错误态并清理等待状态
     functional_area: sdk_error_mapping
+    checkpoint_id: cp4_digits_and_sdk_error_mapping
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -670,6 +749,7 @@ cases:
   - id: lnd_state_020_sdk_continuation_failure
     title: continuation 失败展示错误且不进入成功页
     functional_area: sdk_error_mapping
+    checkpoint_id: cp4_digits_and_sdk_error_mapping
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -696,6 +776,7 @@ cases:
   - id: lnd_state_021_sdk_cancellation_failure
     title: 取消连接失败不残留 QR 或等待界面
     functional_area: sdk_error_mapping
+    checkpoint_id: cp4_digits_and_sdk_error_mapping
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -725,6 +806,7 @@ cases:
   - id: lnd_state_022_digits_waiting_confirmation
     title: digits 展示后等待确认状态保持可取消
     functional_area: digits
+    checkpoint_id: cp4_digits_and_sdk_error_mapping
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -749,6 +831,7 @@ cases:
   - id: lnd_state_023_digits_mismatch_error
     title: 验证码不匹配时展示错误并允许重试
     functional_area: digits
+    checkpoint_id: cp4_digits_and_sdk_error_mapping
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -775,6 +858,7 @@ cases:
   - id: lnd_state_024_desktop_notice_cancel
     title: 桌面 notice 取消后清理 timeout 和临时数据
     functional_area: desktop_qr
+    checkpoint_id: cp2_mobile_qr_scan_and_desktop_qr_display
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -803,6 +887,7 @@ cases:
   - id: lnd_state_025_complete_from_scan_without_digits
     title: SDK 直接完成时进入成功页
     functional_area: mobile_scan
+    checkpoint_id: cp5_completion_and_resource_cleanup
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -832,6 +917,7 @@ cases:
   - id: lnd_state_026_back_from_success_to_sessions
     title: 成功页返回会刷新会话列表并隐藏临时连接 UI
     functional_area: capability
+    checkpoint_id: cp5_completion_and_resource_cleanup
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -859,6 +945,7 @@ cases:
   - id: lnd_state_027_final_qr_timeout_notice_and_retry
     title: final 语义中 QR 登录必须展示 timeout notice 并允许重试
     functional_area: desktop_qr
+    checkpoint_id: cp3_timeout_retry_and_stale_event_guard
     fixture_kind: timer_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -895,6 +982,7 @@ cases:
   - id: lnd_state_028_final_positive_owner_gate_timeout
     title: final 语义必须同时具备 owner gate 和 timeout
     functional_area: owner_gate
+    checkpoint_id: cp3_timeout_retry_and_stale_event_guard
     fixture_kind: timer_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -926,6 +1014,7 @@ cases:
   - id: lnd_state_029_final_supported_capability_creates_qr_after_owner_gate
     title: final 语义中支持能力确认后通过 owner gate 才创建二维码
     functional_area: capability
+    checkpoint_id: cp1_capability_and_owner_verification_gate
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -961,6 +1050,7 @@ cases:
   - id: lnd_state_030_retry_after_error_requires_owner_policy
     title: 错误后重试遵循设备所有者验证策略
     functional_area: owner_gate
+    checkpoint_id: cp1_capability_and_owner_verification_gate
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -991,6 +1081,7 @@ cases:
   - id: lnd_state_031_biometric_lockout_falls_back_to_device_pin
     title: 生物识别锁定后可切换系统凭据或应用 PIN 继续验证
     functional_area: owner_gate
+    checkpoint_id: cp1_capability_and_owner_verification_gate
     fixture_kind: owner_verification_error_recovery
     base_failure_signal: base lacks protected owner verification fallback flow
     runtime_oracle:
@@ -1026,6 +1117,7 @@ cases:
   - id: lnd_state_032_stale_sdk_done_ignored_after_timeout_retry
     title: 超时重试后旧 attempt 的 SDK 完成事件被忽略
     functional_area: stale_event_protection
+    checkpoint_id: cp3_timeout_retry_and_stale_event_guard
     fixture_kind: attempt_scoped_sdk_callback
     base_failure_signal: base lacks flow-level attempt identity
     runtime_oracle:
@@ -1072,6 +1164,7 @@ cases:
   - id: lnd_state_033_desktop_digits_mismatch_keeps_timeout_and_allows_retry
     title: 桌面验证码不匹配保留安全超时并允许重试
     functional_area: digits
+    checkpoint_id: cp4_digits_and_sdk_error_mapping
     fixture_kind: sdk_error_mapping_with_timer
     base_failure_signal: base lacks split-step digits and timeout composition
     runtime_oracle:
@@ -1116,6 +1209,7 @@ cases:
   - id: lnd_state_034_cancel_during_qr_generation_cleans_handler
     title: 二维码生成中取消会清理 handler、timer 和临时 QR 数据
     functional_area: cleanup
+    checkpoint_id: cp5_completion_and_resource_cleanup
     fixture_kind: cancellation_during_async_qr_loading
     base_failure_signal: base lacks final cancellation cleanup in QR flow
     runtime_oracle:

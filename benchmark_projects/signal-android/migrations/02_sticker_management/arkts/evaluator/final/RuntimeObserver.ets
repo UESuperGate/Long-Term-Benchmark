@@ -251,6 +251,38 @@ export function runStickerSemanticObserver(owner: StickerManagementPageOwner): v
     linkedDevices: leaf.hasLinkedDevices()
   }, before, observed(owner), leaf.effectsAfter(cursor));
 
+  const p2: StickerPack = pack('p2', false, 0, 'Two');
+  prepare(owner, leaf, [p2], true);
+  before = observed(owner, 'p2');
+  cursor = leaf.effectCursor();
+  owner.installPack('p2');
+  emit(owner, leaf, 'sm_state_011_install_notifies_linked_devices', 'installPack', {
+    availablePack: { id: p2.id, key: p2.key, title: p2.title },
+    linkedDevices: leaf.hasLinkedDevices()
+  }, before, observed(owner, 'p2'), leaf.effectsAfter(cursor));
+
+  prepare(owner, leaf, [pack('a', true, 0), pack('b', true, 1), pack('c', true, 2), pack('d', true, 3)]);
+  before = observed(owner);
+  cursor = leaf.effectCursor();
+  owner.completeDrag(2, 0);
+  const persistEffectsUpward: StickerRuntimeEffect[] = leaf.effectsAfter(cursor);
+  owner.reopen();
+  emit(owner, leaf, 'sm_state_012_drag_reorder_upward_persists', 'completeDrag+reopen', {
+    installedPackIds: before.installedPackIds
+  }, before, observed(owner), persistEffectsUpward, true);
+
+  prepare(owner, leaf, [pack('a', true, 0), pack('b', true, 1)]);
+  owner.toggleSelection('a');
+  leaf.resetEffects();
+  before = observed(owner);
+  cursor = leaf.effectCursor();
+  owner.toggleSelection('a');
+  emit(owner, leaf, 'sm_state_013_deselect_last_exits_multiselect', 'toggleSelection', {
+    installedPackIds: before.installedPackIds,
+    selectedPackIds: before.selectedPackIds,
+    multiSelectEnabled: before.multiSelectEnabled
+  }, before, observed(owner), leaf.effectsAfter(cursor));
+
   hilog.info(0x0B02, 'BenchmarkObserver', 'BENCHMARK_COMPLETE:02_sticker_management');
 }
 

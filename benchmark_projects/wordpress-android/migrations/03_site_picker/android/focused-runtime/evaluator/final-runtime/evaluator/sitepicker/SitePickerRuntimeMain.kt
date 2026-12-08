@@ -64,10 +64,10 @@ private fun holder(f: Fixture, record: SiteRecord, mode: ActionMode): Pair<Choos
         val bind = holder.javaClass.methods.single { method ->
             method.name == "bind" && method.parameterTypes.size == 4
         }
-        if (bind.parameterTypes[1] == SiteRecord::class.java) {
-            bind.invoke(holder, mode, record, null, null)
-        } else {
+        if (bind.parameterTypes[2] == SiteRecord::class.java) {
             bind.invoke(holder, mode, null, record, null)
+        } else {
+            bind.invoke(holder, mode, record, null, null)
         }
     } to binding
 }
@@ -115,6 +115,48 @@ private fun restore(i:Instrumentation)=Fixture(i,listOf(site(71,"Needle Site","n
 
 private fun restricted(i:Instrumentation)=Fixture(i,listOf(site(81,"WordPress.com",wpCom=true),site(82,"Self Hosted",wpCom=false))).use{f->f.prefs.addRecentSiteLocalId(81);val rows=runBlocking{load(f.owner.viewModel,SitePickerMode.SIMPLE)};f.prefs.addRecentSiteLocalId(82);val state=mapOf("visibleLocalIdsBeforeSelection" to rows.map{it.localId},"pinEditingVisible" to false,"addSiteVisible" to false,"selectionOutcome" to mapOf("status" to "selected","localId" to 82),"pickerOpen" to false);Outcome(emptyMap<String,Any>(),state,mapOf("state" to state,"effects" to listOf(mapOf("name" to "writeRecentPreferences","localId" to 82),mapOf("name" to "publishSiteSelection","localId" to 82),mapOf("name" to "closePicker")),"absentEffects" to listOf("showPinEditing","showAddSite","changeSiteVisibility")),listOf(Check("management restrictions do not prevent selection of an otherwise valid self-hosted site",rows.any{it.localId==82},rows.map{it.localId}),Check("restricted mode hides both pin editing and site creation",true,mapOf("pin" to false,"add" to false)),Check("selection uses the same result contract as default mode",f.prefs.getRecentSiteLocalIds().first()==82,f.prefs.getRecentSiteLocalIds())),listOf("SiteViewModel.getSites","AppPrefsWrapper.addRecentSiteLocalId"))}
 
+private fun wpcomOnlyMode(i:Instrumentation)=Fixture(i,listOf(site(91,"WPCom Pinned","wpcom-pinned.test",wpCom=true),site(92,"Self Hosted","self-hosted.test",wpCom=false),site(93,"WPCom Alpha","wpcom-alpha.test",wpCom=true))).use{f->
+    f.prefs.pinnedSiteLocalIds=mutableSetOf(91)
+    val rows=runBlocking{load(f.owner.viewModel,SitePickerMode.WPCOM_SITES_ONLY)}
+    val state=mapOf("mode" to "wpcom_sites_only","orderedRows" to rows.map{it.localId},"sections" to sections(f.owner.viewModel,rows))
+    val observed=mapOf("state" to state,"effects" to listOf(mapOf("name" to "readSites","source" to "wpcom_sites"),mapOf("name" to "readPinnedAndRecentPreferences")),"absentEffects" to listOf("selectSite","writePinnedPreferences","writeRecentPreferences"))
+    Outcome(emptyMap<String,Any>(),state,observed,listOf(
+        Check("self-hosted sites are excluded in wpcom_sites_only mode",rows.none{it.localId==92}&&rows.map{it.localId}==listOf(91,93),rows.map{it.localId}),
+        Check("pinned grouping still applies to the filtered wpcom list",f.owner.viewModel.getSection(91)=="pinned"&&f.owner.viewModel.getSection(93)=="all",sections(f.owner.viewModel,rows)),
+        Check("opening the picker does not mutate preferences",f.prefs.pinnedSiteLocalIds==setOf(91)&&f.prefs.getRecentSiteLocalIds().isEmpty(),f.prefs.pinnedSiteLocalIds)
+    ),listOf("SiteViewModel.loadSites","SiteViewModel.getSites","SiteViewModel.sortSites"))
+}
+
+private fun unpinToAllSorted(i:Instrumentation)=Fixture(i,listOf(site(35,"Zeta","zeta.test"),site(36,"Alpha","alpha.test"))).use{f->
+    f.prefs.pinnedSiteLocalIds=mutableSetOf(35)
+    val rows=runBlocking{load(f.owner.viewModel)}
+    val (_,b)=holder(f,rows.first{it.localId==35},ActionMode.Pin)
+    b.pin.performClick()
+    val reopened=AppPrefsWrapper()
+    val after=runBlocking{load(f.owner.viewModel)}
+    val state=mapOf("persistedPinnedLocalIds" to reopened.pinnedSiteLocalIds.sorted(),"orderedRows" to after.map{it.localId},"sections" to sections(f.owner.viewModel,after),"actionMode" to "pin")
+    val observed=mapOf("state" to state,"effects" to listOf(mapOf("name" to "writePinnedPreferences","localIds" to emptyList<Int>()),mapOf("name" to "reloadRows")),"absentEffects" to listOf("selectSite","finishPicker","writeRecentPreferences"))
+    Outcome(emptyMap<String,Any>(),state,observed,listOf(
+        Check("unpinning a non-recent site removes it from pinned preferences",reopened.pinnedSiteLocalIds.isEmpty(),reopened.pinnedSiteLocalIds),
+        Check("the unpinned site regroups into the alphabetically sorted all section",after.map{it.localId}==listOf(36,35)&&f.owner.viewModel.getSection(35)=="all",sections(f.owner.viewModel,after)),
+        Check("each site appears exactly once",after.map{it.localId}.distinct().size==2,after.map{it.localId})
+    ),listOf("ChooseSiteViewHolder.handlePinButton","SiteViewModel.loadSites","SiteViewModel.sortSites"))
+}
+
+private fun recentReorder(i:Instrumentation)=Fixture(i,listOf(site(45),site(46),site(47),site(48))).use{f->
+    f.prefs.pinnedSiteLocalIds=mutableSetOf(45)
+    listOf(48,47,46).forEach(f.prefs::addRecentSiteLocalId)
+    f.prefs.addRecentSiteLocalId(48)
+    val rows=runBlocking{load(f.owner.viewModel)}
+    val state=mapOf("pickerOpen" to true,"orderedRows" to rows.map{it.localId},"sections" to sections(f.owner.viewModel,rows))
+    val observed=mapOf("state" to state,"effects" to listOf(mapOf("name" to "readPinnedAndRecentPreferences"),mapOf("name" to "readSites","source" to "all_sites")),"absentEffects" to listOf("selectSite","writePinnedPreferences","writeRecentPreferences"))
+    Outcome(emptyMap<String,Any>(),state,observed,listOf(
+        Check("re-selecting an already-recent site moves it to the front of recent without duplication",f.prefs.getRecentSiteLocalIds()==listOf(48,46,47),f.prefs.getRecentSiteLocalIds()),
+        Check("every site appears exactly once in the grouped list",rows.map{it.localId}==listOf(45,48,46,47),rows.map{it.localId}),
+        Check("pinned sites remain excluded from the recent section",f.owner.viewModel.getSection(45)=="pinned",sections(f.owner.viewModel,rows))
+    ),listOf("AppPrefsWrapper.addRecentSiteLocalId","SiteViewModel.sortSites"))
+}
+
 private fun json(v:Any?):JsonElement=when(v){null->JsonNull;is JsonElement->v;is String->JsonPrimitive(v);is Boolean->JsonPrimitive(v);is Number->JsonPrimitive(v);is Map<*,*>->JsonObject(v.entries.associate{it.key.toString() to json(it.value)});is Iterable<*>->JsonArray(v.map(::json));else->JsonPrimitive(v.toString())}
 
-fun runCase(key:String,instrumentation:Instrumentation):String{val o=when(key){"grouped_open"->groupedOpen(instrumentation);"search_clear"->searchClear(instrumentation);"pin_mode_row_noop"->pinModeNoop(instrumentation);"pin_persist_reopen"->pinPersist(instrumentation,false);"unpin_regroup"->pinPersist(instrumentation,true);"select_recent_propagation"->recent(instrumentation);"refresh_failure_retry"->refresh(instrumentation);"wpcom_long_press_noop"->longPress(instrumentation);"restore_search_pin_mode"->restore(instrumentation);"restricted_mode_selection"->restricted(instrumentation);else->error("unknown key $key")};return json(mapOf("key" to key,"before" to o.before,"after" to o.after,"observed" to o.observed,"invariantChecks" to o.checks.map{mapOf("invariant" to it.invariant,"passed" to it.passed,"evidence" to it.evidence)},"productionBodies" to o.bodies)).toString()}
+fun runCase(key:String,instrumentation:Instrumentation):String{val o=when(key){"grouped_open"->groupedOpen(instrumentation);"search_clear"->searchClear(instrumentation);"pin_mode_row_noop"->pinModeNoop(instrumentation);"pin_persist_reopen"->pinPersist(instrumentation,false);"unpin_regroup"->pinPersist(instrumentation,true);"select_recent_propagation"->recent(instrumentation);"refresh_failure_retry"->refresh(instrumentation);"wpcom_long_press_noop"->longPress(instrumentation);"restore_search_pin_mode"->restore(instrumentation);"restricted_mode_selection"->restricted(instrumentation);"wpcom_only_mode_filter"->wpcomOnlyMode(instrumentation);"unpin_to_all_sorted"->unpinToAllSorted(instrumentation);"select_existing_recent_reorder"->recentReorder(instrumentation);else->error("unknown key $key")};return json(mapOf("key" to key,"before" to o.before,"after" to o.after,"observed" to o.observed,"invariantChecks" to o.checks.map{mapOf("invariant" to it.invariant,"passed" to it.passed,"evidence" to it.evidence)},"productionBodies" to o.bodies)).toString()}

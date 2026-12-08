@@ -30,7 +30,10 @@ fun main() {
     "mk_state_007_gif_pagination",
     "mk_state_008_sticker_tap_defers_send",
     "mk_state_009_confirmation_cancel",
-    "mk_state_010_confirmation_send_once"
+    "mk_state_010_confirmation_send_once",
+    "mk_state_011_restrict_preserves_included_tab",
+    "mk_state_012_gif_load_more_failure",
+    "mk_state_013_sticker_replace_pending_confirmation"
   )
 
   for (caseId in cases) {

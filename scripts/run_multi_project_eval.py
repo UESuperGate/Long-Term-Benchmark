@@ -12,16 +12,22 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ltb_checkpoints import score_checkpoints  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parents[1]
 REGISTRY = ROOT / "benchmark_projects"
-MODEL = "minimax-token-plan/MiniMax-M3"
+MODEL = "aisecurity-deepseek/deepseek-v4.1-flash"
+HISTORICAL_MODELS = ("minimax-token-plan/MiniMax-M3",)
 MIN_FREE_BYTES = 8 * 1024**3
 BUILD_LOCK = Path("/tmp/long-term-benchmark-android-full-build.lock")
 HVIGOR = Path("/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw")
@@ -46,22 +52,43 @@ def project_entry(project_id: str) -> tuple[Path, dict[str, Any]]:
     return path.parent, load(path)
 
 
-def public_transitions(contract: dict[str, Any]) -> dict[str, Any]:
-    return {
+def public_transitions(contract: dict[str, Any], public_case_ids: list[str] | None = None) -> dict[str, Any]:
+    """Public scenarios. With [public_case_ids], only those example scenarios are exposed; the rest stay hidden."""
+    description = "Public scenarios; evaluator expected observations and bindings are private."
+    if public_case_ids is not None:
+        description = ("Example scenarios only. The evaluator also scores hidden scenarios covering the whole requirement; "
+                       "expected observations and bindings are private.")
+    payload: dict[str, Any] = {
         "schemaVersion": 1,
         "taskId": contract["taskId"],
-        "description": "Public scenarios; evaluator expected observations and bindings are private.",
-        "cases": [
-            {
-                "caseId": case["caseId"],
-                "functionalArea": case.get("functionalArea"),
-                "given": case["given"],
-                "event": case["event"],
-                "invariants": case.get("invariants", []),
-            }
-            for case in contract["cases"]
-        ],
+        "description": description,
     }
+    if isinstance(contract.get("checkpoints"), list) and contract["checkpoints"]:
+        payload["checkpoints"] = [
+            {
+                "checkpointId": cp["checkpointId"],
+                "order": cp["order"],
+                "title": cp["title"],
+                "description": cp["description"],
+            }
+            for cp in contract["checkpoints"]
+        ]
+    public_cases = []
+    for case in contract["cases"]:
+        if public_case_ids is not None and case["caseId"] not in public_case_ids:
+            continue
+        item: dict[str, Any] = {
+            "caseId": case["caseId"],
+            "functionalArea": case.get("functionalArea"),
+        }
+        if case.get("checkpointId"):
+            item["checkpointId"] = case["checkpointId"]
+        item["given"] = case["given"]
+        item["event"] = case["event"]
+        item["invariants"] = case.get("invariants", [])
+        public_cases.append(item)
+    payload["cases"] = public_cases
+    return payload
 
 
 def environment(overrides: dict[str, str] | None = None) -> dict[str, str]:
@@ -118,6 +145,8 @@ def command_owns_android_build_lock(platform: str, command: list[str]) -> bool:
     """Return true when the invoked wrapper already serializes the heavy build."""
     if platform != "android":
         return False
+    if str(BUILD_LOCK) in command:
+        return True
     for part in command[1:]:
         path = Path(part)
         if not path.is_file():
@@ -146,6 +175,7 @@ def run_logged(
             command,
             cwd=cwd,
             env=env,
+            stdin=subprocess.DEVNULL,
             stdout=stream,
             stderr=subprocess.STDOUT,
             text=True,
@@ -189,10 +219,15 @@ def validate_report(
         ("taskId", task_id),
         ("platform", platform),
         ("role", role),
-        ("observationMode", "runtime_state_transition"),
     ):
         if report.get(key) != expected:
             errors.append(f"{key}: expected {expected!r}, got {report.get(key)!r}")
+    if report.get("observationMode") not in {
+        "runtime_state_transition",
+        "api37_art_runtime_state_transition",
+        "api23_arkvm_runtime_state_transition",
+    }:
+        errors.append(f"observationMode: unexpected value {report.get('observationMode')!r}")
     rows = report.get("semantic", {}).get("cases", [])
     if not isinstance(rows, list) or not rows:
         errors.append("semantic.cases must be non-empty")
@@ -222,6 +257,15 @@ def validate_report(
         errors.append("base polarity must be all fail with no unscored rows")
     if role == "final" and any(status != "pass" for status in statuses):
         errors.append("final polarity must be all pass with no unscored rows")
+    if contract is not None and isinstance(contract.get("checkpoints"), list) and contract["checkpoints"]:
+        cp_summary, _ = score_checkpoints(contract["checkpoints"], rows)
+        reported_cp_summary = report.get("semantic", {}).get("checkpointSummary")
+        if reported_cp_summary is not None and reported_cp_summary != cp_summary:
+            errors.append("semantic.checkpointSummary disagrees with scored cases")
+        if role == "base" and (cp_summary["passed"] != 0 or cp_summary["failed"] != cp_summary["total"]):
+            errors.append("base checkpoint polarity must be 0/M passed and M/M failed")
+        if role == "final" and cp_summary["passed"] != cp_summary["total"]:
+            errors.append("final checkpoint polarity must be M/M passed")
     if role == "agent":
         for metric in ("codeGeneration", "compile"):
             if not isinstance(report.get(metric, {}).get("passed"), bool):
@@ -242,8 +286,9 @@ def compile_failed_agent_report(
     generation_audit: dict[str, Any],
     visible_build: list[str],
 ) -> dict[str, Any]:
-    cases = [
-        {
+    cases = []
+    for case in contract["cases"]:
+        row: dict[str, Any] = {
             "caseId": case["caseId"],
             "traceDigest": case["traceDigest"],
             "status": "not_scored",
@@ -251,8 +296,20 @@ def compile_failed_agent_report(
             "checkpoints": [],
             "productionSources": [],
         }
-        for case in contract["cases"]
-    ]
+        if case.get("checkpointId"):
+            row["checkpointId"] = case["checkpointId"]
+        cases.append(row)
+    semantic_payload: dict[str, Any] = {
+        "passed": 0,
+        "failed": 0,
+        "notScored": len(cases),
+        "total": len(cases),
+        "cases": cases,
+    }
+    if isinstance(contract.get("checkpoints"), list) and contract["checkpoints"]:
+        cp_summary, task_cps = score_checkpoints(contract["checkpoints"], cases)
+        semantic_payload["checkpointSummary"] = cp_summary
+        semantic_payload["taskCheckpoints"] = task_cps
     return {
         "schemaVersion": 1,
         "taskId": task_id,
@@ -265,13 +322,7 @@ def compile_failed_agent_report(
             "auditIssues": generation_audit["issues"],
         },
         "compile": {"passed": False, "command": shlex.join(visible_build)},
-        "semantic": {
-            "passed": 0,
-            "failed": 0,
-            "notScored": len(cases),
-            "total": len(cases),
-            "cases": cases,
-        },
+        "semantic": semantic_payload,
         "diagnostics": {
             "sourceObserver": False,
             "adapter": "not_started",
@@ -394,8 +445,13 @@ def prepare_agent(
     if integration_contract.is_file():
         shutil.copy2(integration_contract, inputs / "integration_contract.md")
     contract = load(task_dir / "transitions.json")
+    public_case_ids = load(task_dir / "task.json").get("publicScenarioCaseIds") if (task_dir / "task.json").is_file() else None
+    if public_case_ids is not None:
+        unknown = set(public_case_ids) - {case["caseId"] for case in contract["cases"]}
+        if unknown or not public_case_ids:
+            raise ValueError(f"invalid publicScenarioCaseIds: {sorted(unknown)}")
     (inputs / "public_transitions.json").write_text(
-        json.dumps(public_transitions(contract), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        json.dumps(public_transitions(contract, public_case_ids), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     prompt = f"""Implement {contract['taskId']} completely in this {platform} candidate.
 
@@ -430,6 +486,25 @@ def changed_production(candidate: Path, platform: str) -> list[str]:
         if path.endswith(suffixes) and not any(part in {"build", ".gradle", ".hvigor"} for part in Path(path).parts):
             result.append(path)
     return result
+
+
+def provider_errors(log: Path) -> list[dict[str, Any]]:
+    """Provider/transport errors reported by OpenCode; such a session did not end on the model's own terms."""
+    errors: list[dict[str, Any]] = []
+    if not log.is_file():
+        return errors
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        error = row.get("error") if row.get("type") == "error" else None
+        if isinstance(error, dict) and str(error.get("type", "")).startswith("provider"):
+            errors.append({"type": error.get("type"), "message": str(error.get("message", ""))[:500]})
+    return errors
 
 
 def audit_generated_production(candidate: Path, generated_files: list[str]) -> dict[str, Any]:
@@ -569,17 +644,19 @@ def main() -> int:
         help="run only the selected platform(s); repeat to select both",
     )
     parser.add_argument("--phase", choices=("calibration", "agent", "all"), default="all")
-    parser.add_argument("--run-id", default=f"multi_project_minimax_m3_{datetime.now():%Y%m%d_%H%M%S}")
+    parser.add_argument("--model", default=MODEL, help="OpenCode provider/model used for agent_result")
+    parser.add_argument("--run-id", default=f"multi_project_deepseek_v41_flash_{datetime.now():%Y%m%d_%H%M%S}")
     parser.add_argument("--agent-timeout", type=int, default=3600)
     parser.add_argument("--build-timeout", type=int, default=3600)
     args = parser.parse_args()
 
     project_dir, catalog = project_entry(args.project)
+    invalidations = catalog.get("platformInvalidations", {})
     tasks = args.task or catalog["acceptedTaskIds"]
     platforms = args.platform or ["android", "arkts"]
     run_root = ROOT / "eval_runs" / args.run_id / args.project
     candidate_root = ROOT.parent / f"{ROOT.name}-multi-project-eval" / args.run_id / args.project
-    summary: dict[str, Any] = {"projectId": args.project, "model": MODEL, "tasks": {}}
+    summary: dict[str, Any] = {"projectId": args.project, "model": args.model, "tasks": {}}
     overall_ok = True
 
     for task_id in tasks:
@@ -590,6 +667,9 @@ def main() -> int:
         out = run_root / task_id
         out.mkdir(parents=True, exist_ok=True)
         for platform in platforms:
+            if platform in invalidations.get(task_id, []):
+                task_result[f"{platform}-invalidated"] = {"skipped": True, "reason": "platformInvalidations"}
+                continue
             config = execution[platform]
             if args.phase in {"calibration", "all"}:
                 for role in ("base", "final"):
@@ -643,7 +723,7 @@ def main() -> int:
                     cleanup_builds(candidate, out / f"{platform}-agent-base-preflight-artifacts.json")
                     started = time.monotonic()
                     agent_exit = run_logged(
-                        ["opencode", "run", "--standalone", "--model", MODEL, "--format", "json", "--title", f"{args.project} {task_id} {platform}",
+                        ["opencode", "run", "--standalone", "--model", args.model, "--format", "json", "--title", f"{args.project} {task_id} {platform}",
                          (candidate / "_benchmark_inputs/prompt.md").read_text(encoding="utf-8")],
                         candidate,
                         out / f"{platform}-agent-opencode.jsonl",
@@ -651,6 +731,26 @@ def main() -> int:
                         config.get("environment"),
                     )
                     generated_files = changed_production(candidate, platform)
+                    interrupted = provider_errors(out / f"{platform}-agent-opencode.jsonl")
+                    if interrupted:
+                        # Provider quota/auth/transport failure: unavailable, excluded from metrics, resumable.
+                        archive_candidate(candidate, out, generated_files, platform)
+                        (out / f"{platform}-agent-provider-unavailable.json").write_text(json.dumps({
+                            "status": "provider_unavailable",
+                            "model": args.model,
+                            "agentExit": agent_exit,
+                            "durationSeconds": round(time.monotonic() - started, 3),
+                            "providerErrors": interrupted,
+                            "partialGeneratedProductionFiles": generated_files,
+                            "policy": "not scored; excluded from benchmark denominators; resume under the same model",
+                        }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                        task_result[f"{platform}-agent"] = {
+                            "status": "provider_unavailable",
+                            "validation": {"valid": False, "errors": ["provider unavailable"]},
+                            "candidateRetained": False,
+                        }
+                        overall_ok = False
+                        continue
                     generation_audit = audit_generated_production(candidate, generated_files)
                     production_compile_exit = run_logged(
                         visible_build,

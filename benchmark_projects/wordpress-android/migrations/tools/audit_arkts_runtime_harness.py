@@ -41,11 +41,13 @@ def load(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def audit_report(path: Path, expected_passed: int, expected_role: str | None = None,
+def audit_report(path: Path, expect_all_passed: bool, expected_role: str | None = None,
                  expected_target: str | None = None) -> None:
     report = load(path)
     summary = report["semantic"]["summary"]
-    require(summary == {"passed": expected_passed, "failed": 10 - expected_passed, "notScored": 0, "total": 10},
+    total = len(report["semantic"]["cases"])
+    expected_passed = total if expect_all_passed else 0
+    require(total >= 10 and summary == {"passed": expected_passed, "failed": total - expected_passed, "notScored": 0, "total": total},
             f"{path}: unexpected semantic summary {summary}")
     require(report["device"]["apiLevel"] == 23, f"{path}: calibration was not run on API23")
     if expected_role is not None:
@@ -73,7 +75,7 @@ def audit_report(path: Path, expected_passed: int, expected_role: str | None = N
 
 
 def audit_no_change_report(path: Path, task_id: str, expected_target: str) -> None:
-    audit_report(path, 0, expected_role="agent", expected_target=expected_target)
+    audit_report(path, False, expected_role="agent", expected_target=expected_target)
     report = load(path)
     require(report["taskId"] == task_id, f"{path}: wrong taskId")
     require(report.get("diagnostics", {}).get("transport") == "hdc",
@@ -207,14 +209,14 @@ def main() -> int:
     for task_id in TASKS:
         audit_task(args.migrations.resolve(), task_id)
     reports = (
-        (args.pages_base_report, 0),
-        (args.pages_final_report, 10),
-        (args.support_base_report, 0),
-        (args.support_final_report, 10),
+        (args.pages_base_report, False),
+        (args.pages_final_report, True),
+        (args.support_base_report, False),
+        (args.support_final_report, True),
     )
-    for path, expected_passed in reports:
+    for path, expect_all_passed in reports:
         if path is not None:
-            audit_report(path.resolve(), expected_passed)
+            audit_report(path.resolve(), expect_all_passed)
     no_change_reports = (
         (args.pages_no_change_report, "01_pages_list"),
         (args.support_no_change_report, "02_unified_support"),

@@ -71,6 +71,14 @@ def checks(case: dict[str, Any], episode: dict[str, Any]) -> list[dict[str, Any]
         values = [prior.get("phase") == "error" and state.get("phase") == "success", [item.get("attempt") for item in effects] == [2, 2]]
     elif key == "feedback_mapping":
         values = [state.get("semanticTitles") == prior.get("semanticTitles"), bool(effects) and effects[0].get("payload", {}).get("position") == 1]
+    elif key == "positive_feedback_second_item":
+        values = [state.get("semanticTitles") == prior.get("semanticTitles"), bool(effects) and effects[0].get("payload", {}).get("position") == 2 and effects[0].get("payload", {}).get("elementId") == "thumb_up"]
+    elif key == "prefix_sufficient_skips_fulltext":
+        values = [state.get("lexicalTitles") == ["Paris", "Paris_commune", "Paris_Metro"], [item.get("leaf") for item in effects] == ["prefix_http", "semantic_http"]]
+    elif key == "semantic_empty_response_notice":
+        values = [state.get("notice") == "semantic_empty" and state.get("sections") == ["lexical"], state.get("lexicalTitles") == ["Paris", "Paris,_Texas", "Paris_Commune"]]
+    elif key == "retry_partial_recovery":
+        values = [prior.get("phase") == "error" and state.get("phase") == "success" and state.get("notice") == "lexical_empty", [item.get("attempt") for item in effects] == [2, 2]]
     else:
         values = [state.get("query") == prior.get("query"), after.get("persistence", {}).get("hybridEnabled") is False]
     return [{
@@ -144,7 +152,21 @@ def main() -> int:
                     and episode.get("storageReopened") is True
                     and bool(episode.get("invokedProductionMethods"))
                 )
-                passed = runtime_bound and contains(episode["observed"], case["expected"]) and all(row["passed"] for row in invariant_checks)
+                absent = set(case["expected"].get("absentEffects", []))
+                expected_projection = {k: v for k, v in case["expected"].items() if k != "absentEffects"}
+                effect_tokens = {
+                    token
+                    for item in episode["observed"].get("effects", [])
+                    if isinstance(item, dict)
+                    for token in (item.get("leaf"), item.get("name"))
+                    if token
+                }
+                passed = (
+                    runtime_bound
+                    and contains(episode["observed"], expected_projection)
+                    and absent.isdisjoint(effect_tokens)
+                    and all(row["passed"] for row in invariant_checks)
+                )
                 rows.append({
                     "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
                     "status": "pass" if passed else "fail", "productionSources": sources,

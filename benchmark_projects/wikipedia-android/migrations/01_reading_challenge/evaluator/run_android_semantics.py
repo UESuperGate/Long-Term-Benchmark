@@ -74,6 +74,10 @@ def checks(case: dict[str, Any], episode: dict[str, Any]) -> list[dict[str, Any]
         "read_after_reset": [pb.get("streak") == 0 and pa.get("streak") == 1, pa.get("streak") != 4],
         "goal_completion": [state.get("name") == "challenge_completed" and state.get("streak") == 25, pa.get("streak") == state.get("streak")],
         "post_end_broken_rejected": [pb == pa, effects == []],
+        "not_enrolled_read_ignored": [pa.get("enrolled") is False and pb == pa, effects == []],
+        "post_completion_read_ignored": [state.get("name") == "challenge_completed" and pa.get("streak") == 25, pb == pa and effects == []],
+        "post_end_active_buffer_continues": [state.get("name") == "streak_read_today" and state.get("streak") == 11, pa.get("lastReadDate") == after.get("clockDate") and effects == ["heartbeat_requested", "widget_update_requested"]],
+        "after_remove_date_removed": [state.get("name") == "challenge_removed" and pb == pa, effects == []],
     }[case["key"]]
     return [{
         "invariant": text,

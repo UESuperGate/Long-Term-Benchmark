@@ -3,6 +3,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import yaml
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ltb_checkpoints import validate_checkpoints  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE_TEST_DIR = ROOT / "state_tests"
@@ -12,6 +17,7 @@ REQUIRED_TOP_LEVEL_KEYS = (
     "source:",
     "platform_bindings:",
     "state_dimensions:",
+    "checkpoints:",
     "cases:",
 )
 
@@ -43,6 +49,24 @@ def validate_file(path: Path) -> list[str]:
 
     if "platform_bindings:\n  android:" not in text or "\n  arkts:" not in text:
         errors.append("missing android/arkts platform bindings")
+
+    parsed = yaml.safe_load(text)
+    if not isinstance(parsed, dict):
+        errors.append("YAML root must be a mapping")
+        return errors
+    yaml_cases = parsed.get("cases") or []
+    yaml_case_ids = [str(c.get("id")) for c in yaml_cases if isinstance(c, dict) and c.get("id")]
+    case_cp_map = {str(c["id"]): c.get("checkpoint_id") for c in yaml_cases if isinstance(c, dict) and c.get("id")}
+    errors.extend(
+        validate_checkpoints(
+            parsed.get("checkpoints"),
+            yaml_case_ids,
+            case_checkpoint_map=case_cp_map,
+            prefix=path.name,
+            id_key="id",
+            case_ids_key="case_ids",
+        )
+    )
 
     return errors
 

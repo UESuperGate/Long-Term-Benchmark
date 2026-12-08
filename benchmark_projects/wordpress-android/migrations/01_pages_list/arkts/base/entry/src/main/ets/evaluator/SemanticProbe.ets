@@ -32,6 +32,9 @@ function invariantNames(key: string): string[] {
   if (key === 'menu_eligibility') return ['destructive actions are not rendered for the homepage', 'action eligibility is derived from page and site state'];
   if (key === 'trash_success') return ['the service mutation is not called before confirmation', 'the application-owned mutation body is invoked exactly once'];
   if (key === 'trash_failure_retry') return ['failure does not optimistically remove the page', 'retry uses the same page identity', 'only the controlled external leaf supplies outcomes'];
+  if (key === 'scheduled_date_order') return ['scheduled requests sort by date ascending', 'non-published tabs keep rows flat even when parentId is set', 'no posts request is dispatched'];
+  if (key === 'blank_search_clears_results') return ['blanking the search query clears prior search results without dispatching a request', 'search mode and the selected tab remain active'];
+  if (key === 'trashed_page_menu') return ['trashed pages expose only restore and permanent delete', 'standard editing actions are excluded for trashed pages'];
   throw new Error(`unknown semantic case: ${key}`);
 }
 

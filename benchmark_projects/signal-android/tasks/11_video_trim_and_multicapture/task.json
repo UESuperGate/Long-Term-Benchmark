@@ -1,0 +1,108 @@
+{
+  "schemaVersion": 1,
+  "projectId": "signal-android",
+  "taskId": "11_video_trim_and_multicapture",
+  "title": "Video trim bar, drag tooltip, multi-capture camera flow, and abortable transcoding",
+  "status": "calibrating",
+  "android": {
+    "repository": "https://github.com/signalapp/Signal-Android.git",
+    "baseRef": "v8.30.3",
+    "baseCommit": "9a8f9ba79a3218ba2bddab1dabe7d23bae4cbc66",
+    "finalRef": "v8.32.0",
+    "finalCommit": "db06ef04799796836b773164b49e018f5ec87dc9"
+  },
+  "functionalAreas": [
+    "multicapture_hud_and_tray",
+    "video_trim_geometry_and_handles",
+    "drag_duration_tooltip_and_playback",
+    "transcode_abort_and_error_recovery",
+    "multi_item_edit_and_send_commit"
+  ],
+  "handoff": {
+    "requirement": "requirement.md",
+    "evidence": "evidence.json",
+    "transitions": "transitions.json",
+    "integrationContract": "integration_contract.md"
+  },
+  "publicScenarioCaseIds": [
+    "vt_003_multicapture_burst_photos_and_video_preserve_capture_order_in_tray",
+    "vt_010_max_range_pulls_opposite_handle_along_on_start_and_end_drag",
+    "vt_018_user_cancels_running_transcode_aborts_and_preserves_trim_and_tray"
+  ],
+  "agentInputPolicy": {
+    "revision": 1,
+    "publicScenarios": "examples only",
+    "hiddenScenarios": 25
+  },
+  "construction": "kit-v2: faithful ports of Signal-Android v8.30.3 base and v8.32.0 MultiCaptureMode, StandardCameraHud, CameraScreenViewModel, MediaCaptureViewModel, MediaSendFlowViewModel, MediaEditViewModel, VideoTrimBarPresenter, VideoTrimBarGeometry, VideoThumbnailRepository, VideoPlayerCommand, and watchdog-abortable MediaConverter/StreamingTranscoder with deterministic fixture-backed SDK leaves; ArkTS ports the exact same state machines.",
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_multicapture_hud_and_tray",
+      "order": 1,
+      "title": "Multi-capture HUD toggling and media tray",
+      "description": "Toggle MultiCaptureMode in camera HUD, capture multiple photos/videos into media tray in order, enforce max-selection limit, route single vs multi captures, and delete tray items.",
+      "caseIds": [
+        "vt_001_camera_hud_offers_multicapture_off_by_default_and_toggles_on",
+        "vt_002_single_capture_routes_to_edit_while_multicapture_stays_on_camera",
+        "vt_003_multicapture_burst_photos_and_video_preserve_capture_order_in_tray",
+        "vt_004_multicapture_toggle_hidden_while_recording_and_next_hidden",
+        "vt_005_multicapture_enforces_max_selection_limit_and_shows_snackbar",
+        "vt_006_multicapture_next_opens_edit_and_tray_delete_shifts_focus"
+      ]
+    },
+    {
+      "checkpointId": "cp2_video_trim_geometry_and_handles",
+      "order": 2,
+      "title": "Video trim geometry, handle clamping & thumbnails",
+      "description": "VideoTrimBarPresenter start/end handle drag lifecycle, minimum duration and max range pull-along clamping via VideoTrimBarGeometry, playhead scrubbing, and thumbnail strip decoding/caching.",
+      "caseIds": [
+        "vt_007_trim_bar_measures_strip_decodes_thumbnails_and_learns_duration",
+        "vt_008_start_and_end_handle_drag_lifecycle_updates_trim_and_commits_on_release",
+        "vt_009_handle_drag_clamps_to_minimum_500ms_range",
+        "vt_010_max_range_pulls_opposite_handle_along_on_start_and_end_drag",
+        "vt_011_playhead_scrub_and_tap_clamp_within_trimmed_selection",
+        "vt_012_thumbnail_preloading_and_lru_cache_reuses_decoded_strips_without_redecode"
+      ]
+    },
+    {
+      "checkpointId": "cp3_drag_duration_tooltip_and_playback",
+      "order": 3,
+      "title": "Drag duration tooltip & player playback sync",
+      "description": "Live trim handle timestamp tooltip visibility, formatted clock duration & handle offset updates strictly while pressed/dragging, hidden when idle/released/playhead-dragged, and VideoPlayerCommand seek/clip/loop sync.",
+      "caseIds": [
+        "vt_013_pressing_trim_handle_shows_formatted_tooltip_at_handle_offset",
+        "vt_014_releasing_handle_hides_tooltip_while_keeping_last_pressed_handle",
+        "vt_015_dragging_playhead_does_not_show_tooltip_and_preserves_last_pressed_handle",
+        "vt_016_host_playback_updates_ignored_mid_drag_so_tooltip_stays_locked_to_drag",
+        "vt_017_trim_commit_clips_player_and_playback_loops_within_trimmed_range"
+      ]
+    },
+    {
+      "checkpointId": "cp4_transcode_abort_and_error_recovery",
+      "order": 4,
+      "title": "Transcode abort & error recovery",
+      "description": "Initiate transcode on send, abort stuck or user-cancelled transcode operations, preserve trim state and media tray on abort/failure, and handle unavailable transcoding cleanly.",
+      "caseIds": [
+        "vt_018_user_cancels_running_transcode_aborts_and_preserves_trim_and_tray",
+        "vt_019_stalled_transcode_watchdog_force_releases_codecs_and_aborts_after_30s",
+        "vt_020_wedged_worker_past_abort_grace_is_abandoned_without_decoder_retry",
+        "vt_021_aborted_transcode_allows_adjusting_trim_and_retrying_send_to_succeed",
+        "vt_022_encoding_failure_preserves_tray_and_surfaces_error_without_dropping_edits",
+        "vt_023_unavailable_transcoding_disables_trim_timeline_and_sends_untrimmed"
+      ]
+    },
+    {
+      "checkpointId": "cp5_multi_item_edit_and_send_commit",
+      "order": 5,
+      "title": "Multi-item editing, state preservation & send commit",
+      "description": "Switch active media item across multi-captured photos and trimmed videos, preserve per-item trim ranges and captions, handle quality/view-once updates, and commit final send payload and cleanup.",
+      "caseIds": [
+        "vt_024_switching_between_trimmed_videos_and_photo_preserves_per_item_trim_ranges",
+        "vt_025_switching_source_mid_drag_finishes_outgoing_video_trim_cleanly",
+        "vt_026_quality_switch_reclamps_videos_and_view_once_stashes_and_restores_message",
+        "vt_027_multicapture_mixed_items_preserve_captions_trim_mute_and_commit_send_payload",
+        "vt_028_closing_unsent_flow_cancels_preuploads_and_deletes_abandoned_attachments"
+      ]
+    }
+  ]
+}

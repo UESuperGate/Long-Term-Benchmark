@@ -1,0 +1,32 @@
+import { common } from '@kit.AbilityKit';
+import { SearchOwner } from '../benchmark/SearchOwner';
+
+/** Screen entry: registers the screen owner and renders reactive live state updates. */
+@Entry
+@Component
+struct Index {
+  @StorageProp('appManagedByHarness') managedByHarness: boolean = false;
+  @StorageProp('appLiveStep') liveStep: string = 'Ready';
+  @StorageProp('appLiveSummary') summary: string = 'Loading';
+
+  aboutToAppear(): void {
+    const owner = new SearchOwner(getContext(this) as common.UIAbilityContext);
+    AppStorage.setOrCreate('appScreenOwner', owner);
+    if (!this.managedByHarness) {
+      const given: Record<string, Object> = {};
+      owner.mount(given);
+      AppStorage.setOrCreate('appLiveStep', 'preview');
+      AppStorage.setOrCreate('appLiveSummary', JSON.stringify(owner.snapshot(), null, 2));
+    }
+  }
+
+  build() {
+    Column({ space: 10 }) {
+      Text('Wikipedia semantic search').fontSize(22).fontWeight(FontWeight.Bold)
+      Text(this.liveStep).fontSize(14).fontColor('#3366CC')
+      Scroll() {
+        Text(this.summary).fontSize(11)
+      }.layoutWeight(1).width('100%')
+    }.width('100%').height('100%').padding(20)
+  }
+}

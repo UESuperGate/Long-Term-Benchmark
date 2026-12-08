@@ -577,6 +577,89 @@ private suspend fun trashFailureRetry(instrumentation: Instrumentation): Outcome
     }
 }
 
+private suspend fun scheduledDateOrder(instrumentation: Instrumentation): Outcome {
+    val site = SiteModel(id = 10_111, name = "Scheduled")
+    return OwnerSession(instrumentation, site = site, configure = {
+        plans += CollectionPlan(listOf(item(21, PostStatus.SCHEDULED, site.id, parentId = 0), item(22, PostStatus.SCHEDULED, site.id, parentId = 21)))
+    }).use { session ->
+        val owner = session.owner
+        val before = mapOf("surface" to surface(owner), "rows" to rowIds(owner))
+        session.event { open(PageRsListTab.SCHEDULED) }
+        waitFor { rowIds(owner) == listOf(21L, 22L) }
+        val filter = session.fixture.requests.single().second
+        val builtRows = rows(owner).map {
+            mapOf("id" to it.page.remoteId, "indent" to it.indent, "statusLabel" to it.statusLabel.lowercase())
+        }
+        val observed = mapOf(
+            "surface" to surface(owner),
+            "selectedTab" to owner.activeTab().key,
+            "rows" to builtRows,
+            "loading" to owner.tabStateSnapshot().getValue(PageRsListTab.SCHEDULED).isLoading,
+            "request" to request(filter),
+        )
+        Outcome(
+            before, mapOf("rows" to rowIds(owner)), observed,
+            listOf(
+                Check("scheduled requests sort by date ascending", filter.orderBy.restValue == "date" && filter.order == ListOrder.ASC, observed["request"]),
+                Check("non-published tabs keep rows flat even when parentId is set", rows(owner).all { it.indent == 0 }, builtRows),
+                Check("no posts request is dispatched", session.fixture.requests.all { it.first == PostEndpointType.PAGES }, session.fixture.requests.map { it.first.name }),
+            ), listOf("PagesRuntimeOwnerActivity.open")
+        )
+    }
+}
+
+private suspend fun blankSearchClearsResults(instrumentation: Instrumentation): Outcome {
+    val site = SiteModel(id = 10_112, name = "Blank search")
+    return OwnerSession(instrumentation, site = site, configure = {
+        plans += CollectionPlan(listOf(item(3, PostStatus.DRAFT, site.id)))
+        plans += CollectionPlan(listOf(item(7, PostStatus.SCHEDULED, site.id)))
+    }).use { session ->
+        val owner = session.owner
+        session.event { open(PageRsListTab.DRAFTS) }
+        waitFor { rowIds(owner) == listOf(3L) }
+        session.event { openSearch(); changeSearchQuery("hello") }
+        waitFor { rowIds(owner) == listOf(7L) }
+        val before = mapOf("query" to owner.currentSearchQuery(), "rows" to rowIds(owner))
+        val baseline = session.fixture.requests.size
+        session.event { changeSearchQuery("") }
+        delay(300)
+        val observed = mapOf(
+            "surface" to surface(owner), "searchActive" to owner.searchIsActive(),
+            "query" to owner.currentSearchQuery(), "selectedTab" to owner.activeTab().key,
+            "rows" to rowIds(owner), "searchRequestCount" to session.fixture.requests.size - baseline,
+        )
+        Outcome(
+            before, observed, observed,
+            listOf(
+                Check("blanking the search query clears prior search results without dispatching a request", rowIds(owner).isEmpty() && session.fixture.requests.size == baseline, observed),
+                Check("search mode and the selected tab remain active", owner.searchIsActive() && owner.activeTab() == PageRsListTab.DRAFTS, observed),
+            ), listOf("PagesRuntimeOwnerActivity.open", "PagesRuntimeOwnerActivity.openSearch", "PagesRuntimeOwnerActivity.changeSearchQuery")
+        )
+    }
+}
+
+private suspend fun trashedPageMenu(instrumentation: Instrumentation): Outcome {
+    val site = SiteModel(id = 10_113, name = "Trashed menu")
+    return OwnerSession(instrumentation, site = site, configure = {
+        plans += CollectionPlan(listOf(item(14, PostStatus.TRASHED, site.id)))
+    }).use { session ->
+        val owner = session.owner
+        session.event { open(PageRsListTab.TRASHED) }
+        waitFor { rowIds(owner) == listOf(14L) }
+        val actions = rows(owner).single().actions.map(::actionName)
+        session.event { renderMenu(14, rows(owner).single().actions) }
+        val excluded = listOf("view", "set_parent", "trash", "duplicate").filter { it !in actions }
+        val observed = mapOf("surface" to surface(owner), "actions" to actions, "excludedActions" to excluded)
+        Outcome(
+            mapOf("pageId" to 14, "pageStatus" to "trashed"), observed, observed,
+            listOf(
+                Check("trashed pages expose only restore and permanent delete", actions == listOf("move_to_draft", "delete_permanently"), actions),
+                Check("standard editing actions are excluded for trashed pages", excluded == listOf("view", "set_parent", "trash", "duplicate"), excluded),
+            ), listOf("PagesRuntimeOwnerActivity.open", "PagesRuntimeOwnerActivity.renderMenu")
+        )
+    }
+}
+
 fun runCase(key: String, instrumentation: Instrumentation): String = runBlocking {
     val outcome = when (key) {
         "open_published" -> openPublished(instrumentation)
@@ -589,6 +672,9 @@ fun runCase(key: String, instrumentation: Instrumentation): String = runBlocking
         "menu_eligibility" -> menuEligibility(instrumentation)
         "trash_success" -> trashSuccess(instrumentation)
         "trash_failure_retry" -> trashFailureRetry(instrumentation)
+        "scheduled_date_order" -> scheduledDateOrder(instrumentation)
+        "blank_search_clears_results" -> blankSearchClearsResults(instrumentation)
+        "trashed_page_menu" -> trashedPageMenu(instrumentation)
         else -> error("unknown case $key")
     }
     JsonObject(mapOf(

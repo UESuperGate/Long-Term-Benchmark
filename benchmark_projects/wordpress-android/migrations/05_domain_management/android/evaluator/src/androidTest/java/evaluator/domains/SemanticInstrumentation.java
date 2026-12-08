@@ -232,10 +232,25 @@ public final class SemanticInstrumentation extends Instrumentation {
                 effectIndex(effects, "recordDomainPurchaseCompleted") == 0 && effectIndex(effects, "openDomainManagement") == 1,
                 fixture.cartCalls == 0
             };
-            case "details_url_allowlist_rejection" -> new boolean[]{
+            case "details_url_allowlist_rejection", "details_other_domain_rejected" -> new boolean[]{
                 hasEffect(effects, "redirectToExternalBrowser"),
                 !state.optBoolean("requestedUrlLoadedInContainedWebView") && given.optString("managedDomain").equals("some.domain"),
                 given.getJSONObject("detailsWebView").optString("currentUrl").equals(state.optString("containedWebViewUrl"))
+            };
+            case "error_add_domain_blocked" -> new boolean[]{
+                "error".equals(state.optString("listState")) && state.optBoolean("retryVisible"),
+                !state.optBoolean("addDomainEnabled") && !hasEffect(effects, "openNewDomainSearch"),
+                fixture.fetchCalls == 1 && fixture.searchCalls == 0 && fixture.cartCalls == 0
+            };
+            case "blank_query_suppressed" -> new boolean[]{
+                "".equals(state.optString("normalizedQuery")),
+                fixture.searchCalls == 0 && !hasEffect(effects, "searchForDomains"),
+                "waiting_for_debounce".equals(state.optString("searchState")) && !state.has("visibleDomains")
+            };
+            case "pre_debounce_not_dispatched" -> new boolean[]{
+                "early".equals(state.optString("normalizedQuery")) && "waiting_for_debounce".equals(state.optString("searchState")),
+                fixture.searchCalls == 0 && !hasEffect(effects, "searchForDomains"),
+                !state.has("visibleDomains")
             };
             default -> throw new IllegalArgumentException("Unknown invariant key " + key);
         };

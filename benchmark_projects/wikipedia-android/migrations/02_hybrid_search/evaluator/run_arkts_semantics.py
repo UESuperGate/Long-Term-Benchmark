@@ -17,7 +17,7 @@ from typing import Any
 
 
 HDC = os.environ.get("HDC", "/Users/z1an/Library/OpenHarmony/Sdk/23/toolchains/hdc")
-TARGET = os.environ.get("HDC_TARGET", "127.0.0.1:10178")
+TARGET = os.environ.get("HDC_TARGET") or os.environ.get("LTB_HDC_TARGET") or "127.0.0.1:10178"
 MARKER = "LTB_RUNTIME:"
 
 
@@ -66,6 +66,14 @@ def checks(case: dict[str, Any], episode: dict[str, Any]) -> list[dict[str, Any]
         values = [prior.get("phase") == "error" and state.get("phase") == "success", [item.get("attempt") for item in effects] == [2, 2]]
     elif key == "feedback_mapping":
         values = [state.get("semanticTitles") == prior.get("semanticTitles"), bool(effects) and effects[0].get("payload", {}).get("position") == 1]
+    elif key == "positive_feedback_second_item":
+        values = [state.get("semanticTitles") == prior.get("semanticTitles"), bool(effects) and effects[0].get("payload", {}).get("position") == 2 and effects[0].get("payload", {}).get("elementId") == "thumb_up"]
+    elif key == "prefix_sufficient_skips_fulltext":
+        values = [state.get("lexicalTitles") == ["Paris", "Paris_commune", "Paris_Metro"], [item.get("leaf") for item in effects] == ["prefix_http", "semantic_http"]]
+    elif key == "semantic_empty_response_notice":
+        values = [state.get("notice") == "semantic_empty" and state.get("sections") == ["lexical"], state.get("lexicalTitles") == ["Paris", "Paris,_Texas", "Paris_Commune"]]
+    elif key == "retry_partial_recovery":
+        values = [prior.get("phase") == "error" and state.get("phase") == "success" and state.get("notice") == "lexical_empty", [item.get("attempt") for item in effects] == [2, 2]]
     else:
         values = [state.get("query") == prior.get("query"), after.get("persistence", {}).get("hybridEnabled") is False]
     return [{
@@ -191,7 +199,17 @@ def main() -> int:
                     episode = read_episode(bundle, case["key"])
                     invariant_checks = checks(case, episode)
                     runtime_checks = boundary_checks(episode)
-                    passed = contains(episode["observed"], case["expected"]) and \
+                    absent = set(case["expected"].get("absentEffects", []))
+                    expected_projection = {k: v for k, v in case["expected"].items() if k != "absentEffects"}
+                    effect_tokens = {
+                        token
+                        for item in episode["observed"].get("effects", [])
+                        if isinstance(item, dict)
+                        for token in (item.get("leaf"), item.get("name"))
+                        if token
+                    }
+                    passed = contains(episode["observed"], expected_projection) and \
+                        absent.isdisjoint(effect_tokens) and \
                         all(row["passed"] for row in invariant_checks) and \
                         all(row["passed"] for row in runtime_checks)
                     rows.append({

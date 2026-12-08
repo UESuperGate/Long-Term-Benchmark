@@ -265,4 +265,37 @@ fun main() = runBlocking {
     controller.send()
     emit("mk_state_010_confirmation_send_once", "ChatStickerConfirmationController.send", before, confirmationState(controller), leaf.calls.toList(), mapOf("confirmationEstablishedBy" to "ChatStickerConfirmationController.show"))
   }
+
+  run {
+    val repository = MediaRepository(MediaKeyboardTab.entries.toSet())
+    val vm = MediaKeyboardViewModel(repository, MutableStateFlow(false), MediaKeyboardTab.GIF)
+    waitUntil { vm.state.value.initialized }
+    val before = keyboardState(vm.state.value)
+    vm.restrictTabs(setOf(MediaKeyboardTab.EMOJI, MediaKeyboardTab.GIF))
+    emit("mk_state_011_restrict_preserves_included_tab", "MediaKeyboardViewModel.restrictTabs", before, keyboardState(vm.state.value), emptyList(), mapOf("offeredTabs" to before["availableTabs"], "preferredTab" to before["preferredTab"], "restrictedTo" to null))
+  }
+
+  run {
+    val leaf = GifLeaf()
+    leaf.enqueue(Result.success(GifPage(listOf(gif("g1"), gif("g2")), true)))
+    val vm = GifPageViewModel(leaf)
+    waitUntil { vm.state.value.gifs.map { it.id } == listOf("g1", "g2") && vm.state.value.hasMore }
+    leaf.calls.clear()
+    leaf.enqueue(Result.failure(GifFetchError.Network))
+    val before = gifState(vm.state.value)
+    vm.onEvent(GifPageScreenEvents.LoadMoreRequested)
+    waitUntil { !vm.state.value.isLoadingMore && !vm.state.value.hasMore }
+    emit("mk_state_012_gif_load_more_failure", "GifPageViewModel.onEvent(LoadMoreRequested)", before, gifState(vm.state.value), leaf.calls.toList(), mapOf("firstPageEstablishedBy" to "GifPageViewModel.init/onEvent(Initialize)", "repositoryNextPage" to mapOf("result" to "network_failure")))
+  }
+
+  val secondSticker = KeyboardSticker("pack-2", "key-2", 9, null, "fixture-image-2")
+  run {
+    val leaf = ConfirmationLeaf()
+    val controller = leaf.controller()
+    controller.show(sticker, null)
+    leaf.calls.clear()
+    val before = confirmationState(controller)
+    controller.show(secondSticker, null)
+    emit("mk_state_013_sticker_replace_pending_confirmation", "ChatStickerConfirmationController.show", before, confirmationState(controller), leaf.calls.toList(), mapOf("confirmationEstablishedBy" to "ChatStickerConfirmationController.show", "sticker" to mapOf("packId" to secondSticker.packId, "packKey" to secondSticker.packKey, "stickerId" to secondSticker.stickerId)))
+  }
 }

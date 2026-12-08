@@ -1,0 +1,3422 @@
+{
+  "schemaVersion": 1,
+  "taskId": "06_multi_account_permalink_routing",
+  "owner": "evaluator",
+  "description": "Element X multi-account permalink routing, v26.10.1 -> v26.11.0",
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_permalink_session_resolution",
+      "order": 1,
+      "title": "Permalink session resolution across accounts",
+      "description": "Resolve room (!roomId, #alias:server, via params) and user (@user:server) permalinks across 0, 1, or multiple signed-in sessions directly to the single or most-recently-used joined session.",
+      "caseIds": [
+        "mpr_001_room_id_permalink_routes_to_unique_joined_non_active_session",
+        "mpr_002_room_alias_permalink_resolves_alias_and_via_params_to_joined_session",
+        "mpr_003_room_permalink_both_joined_picks_most_recently_used_session",
+        "mpr_004_user_permalink_routes_to_session_with_joined_dm_ignoring_invited_or_left",
+        "mpr_005_unauthenticated_zero_sessions_opens_login_then_multi_account_permalink_resolves",
+        "mpr_006_single_session_direct_route_with_via_then_multi_account_resolution"
+      ]
+    },
+    {
+      "checkpointId": "cp2_account_selection_sheet_and_pill",
+      "order": 2,
+      "title": "Account selection sheet, permalink pill, and account rows",
+      "description": "Open AccountSelect when no account has joined the room or user DM, format PermalinkDataPillText for room/message/thread/user links, gate the room explanation banner, and render user status, unread indicator, and avatar.",
+      "caseIds": [
+        "mpr_007_unjoined_room_id_opens_account_select_with_pill_and_explanation",
+        "mpr_008_message_event_permalink_formats_bubble_pill_with_alias",
+        "mpr_009_thread_permalink_formats_bubble_pill_with_room_id",
+        "mpr_010_user_permalink_without_dm_opens_account_select_omitting_room_explanation",
+        "mpr_011_account_select_renders_user_status_avatar_thumbnail_and_zero_unread",
+        "mpr_012_account_select_updates_live_status_and_toggles_account_list"
+      ]
+    },
+    {
+      "checkpointId": "cp3_session_switch_and_target_routing",
+      "order": 3,
+      "title": "Account selection, session switching, and target routing",
+      "description": "Preview another account without prematurely collapsing the sheet or changing app session, confirm with active or switched account, complete session switch, route to room/thread/user target, and dismiss AccountSelect.",
+      "caseIds": [
+        "mpr_013_preview_selecting_other_account_keeps_sheet_expanded_and_app_session_unchanged",
+        "mpr_014_confirming_active_account_pops_sheet_and_opens_room",
+        "mpr_015_switching_to_inactive_account_completes_switch_and_opens_room",
+        "mpr_016_switching_account_routes_user_permalink_to_user_profile",
+        "mpr_017_switching_account_routes_thread_permalink_with_focused_event"
+      ]
+    },
+    {
+      "checkpointId": "cp4_cancellation_errors_and_malformed_links",
+      "order": 4,
+      "title": "Cancellation, malformed links, and lookup/switch recovery",
+      "description": "Dismiss AccountSelect without switching session, ignore malformed/unsupported matrix.to URIs, fall back to manual selection on hasJoined/DM lookup errors, and recover/retry after session-switch restoration failure.",
+      "caseIds": [
+        "mpr_018_dismissing_account_select_cancels_without_switching_session",
+        "mpr_019_malformed_and_unsupported_uris_are_ignored_preserving_state",
+        "mpr_020_has_joined_lookup_error_falls_back_to_account_select",
+        "mpr_021_unrestorable_and_dm_error_sessions_skipped_for_healthy_joined_session",
+        "mpr_022_session_switch_restore_failure_keeps_account_select_and_preserves_session",
+        "mpr_023_retry_after_session_switch_failure_succeeds_and_clears_error"
+      ]
+    },
+    {
+      "checkpointId": "cp5_multi_intent_session_lifecycle",
+      "order": 5,
+      "title": "Multi-intent routing across membership and session lifecycle",
+      "description": "Handle sequential permalink intents across room join/leave membership updates, account sign-out shrinking sessions to 1, and pending permalink replacement.",
+      "caseIds": [
+        "mpr_024_sequential_permalinks_reflect_room_join_and_leave_membership_updates",
+        "mpr_025_sequential_permalink_after_leaving_all_sessions_opens_account_select",
+        "mpr_026_sign_out_shrinking_sessions_to_one_routes_directly_without_sheet",
+        "mpr_027_pending_permalink_replaced_by_new_ambiguous_permalink",
+        "mpr_028_pending_permalink_replaced_by_unique_resolved_permalink_closes_sheet"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_001_room_id_permalink_routes_to_unique_joined_non_active_session",
+      "key": "room_id_permalink_routes_to_unique_joined_non_active_session",
+      "functionalArea": "permalink_session_resolution",
+      "checkpointId": "cp1_permalink_session_resolution",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "General",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org?via=example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "!r1:example.org",
+              "viaParameters": [
+                "example.org"
+              ],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "when only a non-active session has joined !roomId, PermalinkSessionResolver resolves it and routes directly without AccountSelect",
+        "via parameters are preserved on the attached Room navigation target"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "d811e81666e7c92fcef1d4614f5eca17b250a28121d0be92cbca0ff2796b960c"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_002_room_alias_permalink_resolves_alias_and_via_params_to_joined_session",
+      "key": "room_alias_permalink_resolves_alias_and_via_params_to_joined_session",
+      "functionalArea": "permalink_session_resolution",
+      "checkpointId": "cp1_permalink_session_resolution",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!eng:example.org",
+                "name": "Engineering",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {
+              "#eng:example.org": "!eng:example.org"
+            },
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/%23eng:example.org?via=hs1.org&via=hs2.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "#eng:example.org",
+              "viaParameters": [
+                "hs1.org",
+                "hs2.org"
+              ],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "room alias permalinks resolve #alias:server across restored clients and match hasJoined against the resolved roomId"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "e2e1b17aef7ef87aae9b7467dbaa2f98b0627f1523bf1fef78eea921d7f4fed0"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_003_room_permalink_both_joined_picks_most_recently_used_session",
+      "key": "room_permalink_both_joined_picks_most_recently_used_session",
+      "functionalArea": "permalink_session_resolution",
+      "checkpointId": "cp1_permalink_session_resolution",
+      "given": {
+        "latestSessionId": "@bob:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "General",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "General",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@carol:example.org",
+            "displayName": "Carol",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org/$ev42"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "!r1:example.org",
+              "viaParameters": [],
+              "eventId": "$ev42"
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "when multiple sessions have joined the room, PermalinkSessionResolver selects the most recently used joined session without AccountSelect"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "0b955de079631df824584e8e775239d6191393d97be11fe9c697f5fb2f6d68f4"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_004_user_permalink_routes_to_session_with_joined_dm_ignoring_invited_or_left",
+      "key": "user_permalink_routes_to_session_with_joined_dm_ignoring_invited_or_left",
+      "functionalArea": "permalink_session_resolution",
+      "checkpointId": "cp1_permalink_session_resolution",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!dmA:example.org",
+                "name": "!dmA:example.org",
+                "membership": "INVITED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {
+              "@dave:example.org": "!dmA:example.org"
+            }
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!dmB:example.org",
+                "name": "!dmB:example.org",
+                "membership": "LEFT",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {
+              "@dave:example.org": "!dmB:example.org"
+            }
+          },
+          {
+            "userId": "@carol:example.org",
+            "displayName": "Carol",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!dmC:example.org",
+                "name": "!dmC:example.org",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {
+              "@dave:example.org": "!dmC:example.org"
+            }
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/@dave:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@carol:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@carol:example.org"
+            },
+            {
+              "target": "UserProfile",
+              "sessionId": "@carol:example.org",
+              "userId": "@dave:example.org"
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "resolveForUser checks findDM plus hasJoined so INVITED or LEFT DM rooms are skipped in favor of the JOINED DM session"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "f919190637a8fcfee74ccf7b61cef3c500e1a691ae8d7107416d11030c4da983"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_005_unauthenticated_zero_sessions_opens_login_then_multi_account_permalink_resolves",
+      "key": "unauthenticated_zero_sessions_opens_login_then_multi_account_permalink_resolves",
+      "functionalArea": "permalink_session_resolution",
+      "checkpointId": "cp1_permalink_session_resolution",
+      "given": {
+        "latestSessionId": null,
+        "sessions": []
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "loginCompleted",
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "General",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ]
+          },
+          {
+            "name": "openAddAccount"
+          },
+          {
+            "name": "loginCompleted",
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "rooms": []
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "!r1:example.org",
+              "viaParameters": [],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "with zero sessions, permalink handling opens NotLoggedInFlow; once signed in with multiple accounts, permalink routing resolves the joined session directly"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "365d66603eac2b1e253931b23504fadddd27989b678e12a98c51f4231fda4875"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_006_single_session_direct_route_with_via_then_multi_account_resolution",
+      "key": "single_session_direct_route_with_via_then_multi_account_resolution",
+      "functionalArea": "permalink_session_resolution",
+      "checkpointId": "cp1_permalink_session_resolution",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r2:example.org",
+                "name": "News",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://app.element.io/#/room/!r2:example.org?via=matrix.org"
+          },
+          {
+            "name": "openAddAccount"
+          },
+          {
+            "name": "loginCompleted",
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "rooms": []
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://app.element.io/#/room/!r2:example.org?via=matrix.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@alice:example.org",
+              "roomIdOrAlias": "!r2:example.org",
+              "viaParameters": [
+                "matrix.org"
+              ],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "single-session permalinks route directly with via parameters; after adding a second unjoined session, the unique joined session is still selected directly"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "894daf18cbd9163b21e26740219c390e6023fb16436bd92322bce7a0f3ad77b4"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_007_unjoined_room_id_opens_account_select_with_pill_and_explanation",
+      "key": "unjoined_room_id_opens_account_select_with_pill_and_explanation",
+      "functionalArea": "account_selection_sheet",
+      "checkpointId": "cp2_account_selection_sheet_and_pill",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "!r1:example.org",
+                "membership": "LEFT",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "!r1:example.org",
+                "membership": "INVITED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "linkPillText": "!r1:example.org",
+            "isRoomLink": true,
+            "showRoomSubtitle": true,
+            "currentAccount": {
+              "userId": "@alice:example.org",
+              "displayName": "Alice"
+            },
+            "otherAccounts": [
+              {
+                "user": {
+                  "userId": "@bob:example.org",
+                  "displayName": "Bob"
+                },
+                "unreadCount": 0
+              }
+            ],
+            "isAccountListExpanded": true,
+            "continueEnabled": true
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "when no account has joined the room, AccountSelect opens with the room ID pill text, room explanation subtitle, and expanded account list"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "ce0f6a77d45e08bd0b6d4870539bc8365cd7d84e783e909cfaee99bc962dbfc8"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_008_message_event_permalink_formats_bubble_pill_with_alias",
+      "key": "message_event_permalink_formats_bubble_pill_with_alias",
+      "functionalArea": "permalink_pill_formatting",
+      "checkpointId": "cp2_account_selection_sheet_and_pill",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/%23town:example.org/$msg99"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "linkPillText": "💬 > #town:example.org",
+            "isRoomLink": true,
+            "showRoomSubtitle": true
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "room event permalinks format PermalinkDataPillText with the speech-bubble prefix followed by the room alias"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "cb021931d39225cd16c7bc8ac56bcbf9fecff33c14f846bd8deaaeee9622f7ef"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_009_thread_permalink_formats_bubble_pill_with_room_id",
+      "key": "thread_permalink_formats_bubble_pill_with_room_id",
+      "functionalArea": "permalink_pill_formatting",
+      "checkpointId": "cp2_account_selection_sheet_and_pill",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r3:example.org/$thread1/$reply2"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "linkPillText": "💬 > !r3:example.org",
+            "isRoomLink": true,
+            "showRoomSubtitle": true
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "thread permalinks format PermalinkDataPillText with the speech-bubble prefix followed by the room ID"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "9b44d60dbe6442f7a876acf0aa0f05608b0b84bbc22040f3042621cd69d61ab9"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_010_user_permalink_without_dm_opens_account_select_omitting_room_explanation",
+      "key": "user_permalink_without_dm_opens_account_select_omitting_room_explanation",
+      "functionalArea": "account_selection_sheet",
+      "checkpointId": "cp2_account_selection_sheet_and_pill",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!dmB:example.org",
+                "name": "!dmB:example.org",
+                "membership": "LEFT",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {
+              "@eve:example.org": "!dmB:example.org"
+            }
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://app.element.io/#/user/@eve:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "linkPillText": "@eve:example.org",
+            "isRoomLink": false,
+            "showRoomSubtitle": false,
+            "currentAccount": {
+              "userId": "@alice:example.org"
+            },
+            "otherAccounts": [
+              {
+                "user": {
+                  "userId": "@bob:example.org"
+                },
+                "unreadCount": 0
+              }
+            ]
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "user permalinks without a joined DM open AccountSelect with userId pill text and omit the room-specific explanation subtitle"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "841de7a96ff39b3e1437aab8fb182470eb09abdf525c77c4ff07e53971b3e34d"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_011_account_select_renders_user_status_avatar_thumbnail_and_zero_unread",
+      "key": "account_select_renders_user_status_avatar_thumbnail_and_zero_unread",
+      "functionalArea": "account_selection_rows",
+      "checkpointId": "cp2_account_selection_sheet_and_pill",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 4,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {},
+            "avatarUrl": "mxc://alice",
+            "displayedStatus": {
+              "type": "UserSet",
+              "emoji": "☕",
+              "text": "Coffee"
+            }
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 9,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {},
+            "avatarUrl": "mxc://bob",
+            "avatarThumbnail": "thumb-bob",
+            "displayedStatus": {
+              "type": "UserSet",
+              "emoji": "🌴",
+              "text": "Holiday"
+            }
+          },
+          {
+            "userId": "@carol:example.org",
+            "displayName": "Carol",
+            "isTokenValid": true,
+            "restoreFails": true,
+            "unreadCount": 3,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {},
+            "displayedStatus": {
+              "type": "UserSet",
+              "emoji": "💻",
+              "text": "Busy"
+            }
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!unjoined:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "accountSelect": {
+            "currentAccount": {
+              "userId": "@alice:example.org",
+              "displayName": "Alice",
+              "avatarUrl": "mxc://alice",
+              "displayedStatus": {
+                "type": "UserSet",
+                "emoji": "☕",
+                "text": "Coffee"
+              }
+            },
+            "otherAccounts": [
+              {
+                "user": {
+                  "userId": "@bob:example.org",
+                  "displayName": "Bob",
+                  "avatarUrl": "mxc://bob",
+                  "avatarThumbnail": "thumb-bob",
+                  "displayedStatus": {
+                    "type": "UserSet",
+                    "emoji": "🌴",
+                    "text": "Holiday"
+                  }
+                },
+                "unreadCount": 0
+              },
+              {
+                "user": {
+                  "userId": "@carol:example.org",
+                  "displayName": "Carol",
+                  "avatarUrl": null,
+                  "avatarThumbnail": null,
+                  "displayedStatus": null
+                },
+                "unreadCount": 0
+              }
+            ]
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "AccountSelect displays avatarUrl, avatarThumbnail, and live displayedStatus for restored clients, null status for unrestored clients, and unreadCount 0"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "34f3fb60739fc65fa711ede6917ab712ff5c2f4a0cb48591331a3e522670e039"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_012_account_select_updates_live_status_and_toggles_account_list",
+      "key": "account_select_updates_live_status_and_toggles_account_list",
+      "functionalArea": "account_selection_rows",
+      "checkpointId": "cp2_account_selection_sheet_and_pill",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {},
+            "displayedStatus": {
+              "type": "UserSet",
+              "emoji": "🟢",
+              "text": "Online"
+            }
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {},
+            "displayedStatus": {
+              "type": "UserSet",
+              "emoji": "🌙",
+              "text": "Away"
+            }
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!unjoined:example.org"
+          },
+          {
+            "name": "sdkProfileChanged",
+            "sessionId": "@bob:example.org",
+            "displayedStatus": {
+              "type": "UserSet",
+              "emoji": "🚀",
+              "text": "Focus"
+            }
+          },
+          {
+            "name": "accountSelectToggleExpanded"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "accountSelect": {
+            "isAccountListExpanded": false,
+            "otherAccounts": [
+              {
+                "user": {
+                  "userId": "@bob:example.org",
+                  "displayedStatus": {
+                    "type": "UserSet",
+                    "emoji": "🚀",
+                    "text": "Focus"
+                  }
+                },
+                "unreadCount": 0
+              }
+            ]
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "AccountSelect observes live user status updates from in-memory clients and toggles the expandable account switch section"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "0f64f7975ee90a168a52f6b7206fded464d7cf2ad144dfd29619c0e40e3e5206"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_013_preview_selecting_other_account_keeps_sheet_expanded_and_app_session_unchanged",
+      "key": "preview_selecting_other_account_keeps_sheet_expanded_and_app_session_unchanged",
+      "functionalArea": "session_switch_and_routing",
+      "checkpointId": "cp3_session_switch_and_target_routing",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@bob:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "currentAccount": {
+              "userId": "@bob:example.org"
+            },
+            "otherAccounts": [
+              {
+                "user": {
+                  "userId": "@alice:example.org"
+                },
+                "unreadCount": 0
+              }
+            ],
+            "isAccountListExpanded": true
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "selecting another account in AccountSelect updates only the sheet preview selection without collapsing the list or changing latestSessionId"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "07f751c5682f759bc869da2045344bbf7951c28313369870b9cd76aeaccff36f"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_014_confirming_active_account_pops_sheet_and_opens_room",
+      "key": "confirming_active_account_pops_sheet_and_opens_room",
+      "functionalArea": "session_switch_and_routing",
+      "checkpointId": "cp3_session_switch_and_target_routing",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org?via=s1"
+          },
+          {
+            "name": "accountSelectConfirm"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@alice:example.org",
+              "roomIdOrAlias": "!r1:example.org",
+              "viaParameters": [
+                "s1"
+              ],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "confirming the already-active account pops AccountSelect and attaches the room permalink target"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "73baac5ca8b93b33d945745fef8a8b910ffb3ffa198c13d61032b550a5b9049c"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_015_switching_to_inactive_account_completes_switch_and_opens_room",
+      "key": "switching_to_inactive_account_completes_switch_and_opens_room",
+      "functionalArea": "session_switch_and_routing",
+      "checkpointId": "cp3_session_switch_and_target_routing",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@carol:example.org",
+            "displayName": "Carol",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/%23club:example.org?via=matrix.org"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@carol:example.org"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@bob:example.org"
+          },
+          {
+            "name": "accountSelectConfirm"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "#club:example.org",
+              "viaParameters": [
+                "matrix.org"
+              ],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "confirming an inactive account switches the root session to that account, dismisses AccountSelect, and attaches the room target"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "23e153fc8913d6b213cad86c6ca1882fcab3443a2a38665d0cea4e143a35b71a"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_016_switching_account_routes_user_permalink_to_user_profile",
+      "key": "switching_account_routes_user_permalink_to_user_profile",
+      "functionalArea": "session_switch_and_routing",
+      "checkpointId": "cp3_session_switch_and_target_routing",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@carol:example.org",
+            "displayName": "Carol",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/@zoe:example.org"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@carol:example.org"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@bob:example.org"
+          },
+          {
+            "name": "accountSelectConfirm"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "UserProfile",
+              "sessionId": "@bob:example.org",
+              "userId": "@zoe:example.org"
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "confirming an inactive account for a user permalink switches session and navigates to UserProfile"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "88b59bb65d62f75d7cb046aa09153fbb491850d7bc0b4f09708f0b05890e5a0d"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_017_switching_account_routes_thread_permalink_with_focused_event",
+      "key": "switching_account_routes_thread_permalink_with_focused_event",
+      "functionalArea": "session_switch_and_routing",
+      "checkpointId": "cp3_session_switch_and_target_routing",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@carol:example.org",
+            "displayName": "Carol",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r9:example.org/$thread7/$reply8"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@carol:example.org"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@bob:example.org"
+          },
+          {
+            "name": "accountSelectConfirm"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "!r9:example.org",
+              "viaParameters": [],
+              "eventId": "$thread7"
+            },
+            {
+              "target": "Thread",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "!r9:example.org",
+              "threadId": "$thread7",
+              "eventId": "$reply8"
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "thread permalinks focus the thread root event in the room timeline and attach the Thread destination with the reply eventId"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "e47ffc0564822683dc3a6c7a77ff75545db399ddd9c745f85cdf75eb0d726f57"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_018_dismissing_account_select_cancels_without_switching_session",
+      "key": "dismissing_account_select_cancels_without_switching_session",
+      "functionalArea": "cancellation_and_errors",
+      "checkpointId": "cp4_cancellation_errors_and_malformed_links",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@bob:example.org"
+          },
+          {
+            "name": "accountSelectDismiss"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "dismissing AccountSelect after preview-selecting another account leaves latestSessionId unchanged and does not open the permalink"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "897e7e4015c88333c3fecab1926bdd328306fb27f6faa9f2ac9c84e9ec0c764c"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_019_malformed_and_unsupported_uris_are_ignored_preserving_state",
+      "key": "malformed_and_unsupported_uris_are_ignored_preserving_state",
+      "functionalArea": "cancellation_and_errors",
+      "checkpointId": "cp4_cancellation_errors_and_malformed_links",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!unjoined:example.org"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://example.org/not-matrix"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/invalid_sigil"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!invite:example.org?email=a@b.com&signurl=https://s&token=t"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "linkPillText": "!unjoined:example.org",
+            "isRoomLink": true,
+            "showRoomSubtitle": true
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "FallbackLink and RoomEmailInviteLink URIs do not replace or disrupt an open AccountSelect flow"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "328412ba4b1f6a3a9ae4bdd5135c5098f6bcb89e284a37aa5e093220c11a5b2e"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_020_has_joined_lookup_error_falls_back_to_account_select",
+      "key": "has_joined_lookup_error_falls_back_to_account_select",
+      "functionalArea": "cancellation_and_errors",
+      "checkpointId": "cp4_cancellation_errors_and_malformed_links",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "!r1:example.org",
+                "membership": "JOINED",
+                "lookupFails": true
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "!r1:example.org",
+                "membership": "JOINED",
+                "lookupFails": true
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "linkPillText": "!r1:example.org",
+            "isRoomLink": true,
+            "showRoomSubtitle": true
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "errors during getRoomInfo/hasJoined lookups are absorbed per client and fall back cleanly to manual AccountSelect"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "21ac6da61bfa12570f7533df25a59a8fb046de0a82392c8993e9b8de71c47d41"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_021_unrestorable_and_dm_error_sessions_skipped_for_healthy_joined_session",
+      "key": "unrestorable_and_dm_error_sessions_skipped_for_healthy_joined_session",
+      "functionalArea": "cancellation_and_errors",
+      "checkpointId": "cp4_cancellation_errors_and_malformed_links",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {
+              "@dave:example.org": {
+                "roomId": null,
+                "fails": true
+              }
+            }
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": true,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!dmB:example.org",
+                "name": "!dmB:example.org",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {
+              "@dave:example.org": "!dmB:example.org"
+            }
+          },
+          {
+            "userId": "@carol:example.org",
+            "displayName": "Carol",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!dmC:example.org",
+                "name": "!dmC:example.org",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {
+              "@dave:example.org": "!dmC:example.org"
+            }
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/@dave:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@carol:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@carol:example.org"
+            },
+            {
+              "target": "UserProfile",
+              "sessionId": "@carol:example.org",
+              "userId": "@dave:example.org"
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "sessions with failing findDM or failing getOrRestore are skipped by PermalinkSessionResolver without aborting resolution"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "c058962ce9330648652a7458f4e0a99232507d03880b634e6692a7062f2cb355"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_022_session_switch_restore_failure_keeps_account_select_and_preserves_session",
+      "key": "session_switch_restore_failure_keeps_account_select_and_preserves_session",
+      "functionalArea": "cancellation_and_errors",
+      "checkpointId": "cp4_cancellation_errors_and_malformed_links",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": true,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@bob:example.org"
+          },
+          {
+            "name": "accountSelectConfirm"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "currentAccount": {
+              "userId": "@bob:example.org"
+            },
+            "switchError": "SessionRestoreFailed"
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "if restoring the chosen session fails on confirm, AccountSelect stays open with switchError and the active session is preserved"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "7e723e1dae5436ee763d73538bb56776dec2a703d0471a3c7c8160159380df35"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_023_retry_after_session_switch_failure_succeeds_and_clears_error",
+      "key": "retry_after_session_switch_failure_succeeds_and_clears_error",
+      "functionalArea": "cancellation_and_errors",
+      "checkpointId": "cp4_cancellation_errors_and_malformed_links",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": true,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "accountSelectSelectAccount",
+            "sessionId": "@bob:example.org"
+          },
+          {
+            "name": "accountSelectConfirm"
+          },
+          {
+            "name": "sessionRestoreStateChanged",
+            "sessionId": "@bob:example.org",
+            "restoreFails": false
+          },
+          {
+            "name": "accountSelectConfirm"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "!r1:example.org",
+              "viaParameters": [],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "retrying accountSelectConfirm after the target session becomes restorable clears the switch error, switches session, and opens the room"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "40e6dbec93c4be87ca8a191f24054b9733b6c1c60befc3c437746eecdc6c90b0"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_024_sequential_permalinks_reflect_room_join_and_leave_membership_updates",
+      "key": "sequential_permalinks_reflect_room_join_and_leave_membership_updates",
+      "functionalArea": "multi_intent_lifecycle",
+      "checkpointId": "cp5_multi_intent_session_lifecycle",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "!r1:example.org",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "roomMembershipChanged",
+            "sessionId": "@alice:example.org",
+            "roomId": "!r1:example.org",
+            "membership": "LEFT"
+          },
+          {
+            "name": "roomMembershipChanged",
+            "sessionId": "@bob:example.org",
+            "roomId": "!r1:example.org",
+            "membership": "JOINED"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "!r1:example.org",
+              "viaParameters": [],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "subsequent permalinks re-evaluate live hasJoined membership across sessions and switch to the newly joined account"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "e2f10eaf76aef4389a7c36e5190d2fa237a91535d46e41907740ae995ef1fe93"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_025_sequential_permalink_after_leaving_all_sessions_opens_account_select",
+      "key": "sequential_permalink_after_leaving_all_sessions_opens_account_select",
+      "functionalArea": "multi_intent_lifecycle",
+      "checkpointId": "cp5_multi_intent_session_lifecycle",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "!r1:example.org",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "roomMembershipChanged",
+            "sessionId": "@alice:example.org",
+            "roomId": "!r1:example.org",
+            "membership": "LEFT"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@alice:example.org",
+              "roomIdOrAlias": "!r1:example.org",
+              "viaParameters": [],
+              "eventId": null
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "linkPillText": "!r1:example.org",
+            "isRoomLink": true,
+            "showRoomSubtitle": true
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "once the last joined session leaves a room, opening the permalink again falls back to AccountSelect"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "ddd8ee999e9a6dd7dc0a909977024db72ca57fffc09d96a17d8b542b065901c4"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_026_sign_out_shrinking_sessions_to_one_routes_directly_without_sheet",
+      "key": "sign_out_shrinking_sessions_to_one_routes_directly_without_sheet",
+      "functionalArea": "multi_intent_lifecycle",
+      "checkpointId": "cp5_multi_intent_session_lifecycle",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r1:example.org",
+                "name": "!r1:example.org",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "logoutSession",
+            "sessionId": "@bob:example.org"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r2:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "sessions": [
+            {
+              "sessionId": "@alice:example.org",
+              "isTokenValid": true
+            }
+          ],
+          "cachedSessionIds": [
+            "@alice:example.org"
+          ],
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@alice:example.org",
+              "roomIdOrAlias": "!r2:example.org",
+              "viaParameters": [],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": [
+          {
+            "name": "logout",
+            "sessionId": "@bob:example.org"
+          }
+        ]
+      },
+      "invariants": [
+        "after signing out one of two sessions, the remaining single session handles subsequent permalinks directly without AccountSelect even when unjoined"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "94c21ca6579faac5d832cdf0313ec6726cdb931fff41a430b2b5d58b86f07d36"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_027_pending_permalink_replaced_by_new_ambiguous_permalink",
+      "key": "pending_permalink_replaced_by_new_ambiguous_permalink",
+      "functionalArea": "multi_intent_lifecycle",
+      "checkpointId": "cp5_multi_intent_session_lifecycle",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/@carol:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@alice:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@alice:example.org"
+            },
+            {
+              "target": "AccountSelect",
+              "sessionId": "@alice:example.org"
+            }
+          ],
+          "accountSelect": {
+            "linkPillText": "@carol:example.org",
+            "isRoomLink": false,
+            "showRoomSubtitle": false
+          }
+        },
+        "effects": []
+      },
+      "invariants": [
+        "receiving a second ambiguous permalink while AccountSelect is open replaces the pending AccountSelect entry instead of stacking duplicates"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "0ddef0f4cedf2d47db730ab7408aa4f80c97abd79ac64079bef3f1f1b089e6b7"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "mpr_028_pending_permalink_replaced_by_unique_resolved_permalink_closes_sheet",
+      "key": "pending_permalink_replaced_by_unique_resolved_permalink_closes_sheet",
+      "functionalArea": "multi_intent_lifecycle",
+      "checkpointId": "cp5_multi_intent_session_lifecycle",
+      "given": {
+        "latestSessionId": "@alice:example.org",
+        "sessions": [
+          {
+            "userId": "@alice:example.org",
+            "displayName": "Alice",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [],
+            "roomAliases": {},
+            "dmRooms": {}
+          },
+          {
+            "userId": "@bob:example.org",
+            "displayName": "Bob",
+            "isTokenValid": true,
+            "restoreFails": false,
+            "unreadCount": 0,
+            "rooms": [
+              {
+                "roomId": "!r2:example.org",
+                "name": "!r2:example.org",
+                "membership": "JOINED",
+                "lookupFails": false
+              }
+            ],
+            "roomAliases": {},
+            "dmRooms": {}
+          }
+        ]
+      },
+      "event": {
+        "name": "rootSequence",
+        "steps": [
+          {
+            "name": "appStarted"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r1:example.org"
+          },
+          {
+            "name": "openPermalink",
+            "url": "https://matrix.to/#/!r2:example.org"
+          }
+        ]
+      },
+      "expected": {
+        "state": {
+          "latestSessionId": "@bob:example.org",
+          "backstack": [
+            {
+              "target": "LoggedInFlow",
+              "sessionId": "@bob:example.org"
+            },
+            {
+              "target": "Room",
+              "sessionId": "@bob:example.org",
+              "roomIdOrAlias": "!r2:example.org",
+              "viaParameters": [],
+              "eventId": null
+            }
+          ],
+          "accountSelect": null
+        },
+        "effects": []
+      },
+      "invariants": [
+        "receiving a resolvable permalink while AccountSelect is open replaces the pending selection and routes directly to the joined session"
+      ],
+      "polarity": {
+        "base": "semantic_fail",
+        "final": "positive"
+      },
+      "evidence": {
+        "androidProductionFinal": [
+          "appnav/src/main/kotlin/io/element/android/appnav/intent/PermalinkSessionResolver.kt",
+          "appnav/src/main/kotlin/io/element/android/appnav/RootFlowNode.kt",
+          "libraries/accountselect/api/src/main/kotlin/io/element/android/libraries/accountselect/api/AccountSelectEntryPoint.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectEvent.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectNode.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenter.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectState.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectView.kt",
+          "libraries/accountselect/impl/src/main/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillText.kt"
+        ],
+        "upstreamTests": [
+          "appnav/src/test/kotlin/io/element/android/appnav/intent/DefaultPermalinkSessionResolverTest.kt",
+          "appnav/src/test/kotlin/io/element/android/appnav/RootFlowNodeTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/AccountSelectPresenterTest.kt",
+          "libraries/accountselect/impl/src/test/kotlin/io/element/android/libraries/accountselect/impl/PermalinkDataPillTextTest.kt"
+        ],
+        "upstreamCommits": [
+          "94f4c1bc1e",
+          "c9e77fc575",
+          "fc8ad9896e",
+          "c83c6be420",
+          "112b427e4a",
+          "de0a5b373d",
+          "5a38f2ab1b",
+          "14e2562a67"
+        ]
+      },
+      "taskId": "06_multi_account_permalink_routing",
+      "traceDigest": "ff7dd72ebd405fd41ebd7a8f7eaf7582d589bcc3878c90b2cc812933aaad8e53"
+    }
+  ]
+}

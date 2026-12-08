@@ -7,11 +7,21 @@ The canonical contract is platform-neutral and evaluator-owned:
   "schemaVersion": 1,
   "taskId": "04_live_location",
   "owner": "evaluator",
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_share_lifecycle",
+      "order": 1,
+      "title": "Live location share start & persistence",
+      "description": "Start sharing after consent and persist expiry state.",
+      "caseIds": ["ll_start_success"]
+    }
+  ],
   "cases": [
     {
       "caseId": "ll_start_success",
       "key": "start_success",
       "functionalArea": "lifecycle",
+      "checkpointId": "cp1_share_lifecycle",
       "given": {"activeShares": [], "permission": "granted"},
       "event": {"name": "startShare", "roomId": "!room"},
       "expected": {
@@ -27,7 +37,7 @@ The canonical contract is platform-neutral and evaluator-owned:
 }
 ```
 
-Legacy digests hash `taskId`, `key`, `given`, `event`, and `expected` as JSON with sorted keys and compact separators. Versioned action-prefix cases additionally hash `setup` and `invariants`; cases with `traceSchemaVersion: 2` also hash that discriminator and invariants even without setup. Use the packaged generator rather than recomputing legacy digests for revised cases. Preserve revision/execution metadata. Platform bindings point to the same digest and never alter the semantic payload; all invariants are compared across platforms, including legacy cases whose digest omitted them.
+Legacy digests hash `taskId`, `key`, `given`, `event`, and `expected` as JSON with sorted keys and compact separators. Versioned action-prefix cases additionally hash `setup` and `invariants`; cases with `traceSchemaVersion: 2` also hash that discriminator and invariants even without setup. `checkpointId` and `functionalArea` are contract-grouping metadata and remain outside `traceDigest` hashing so historical digest matching stays intact. Use the packaged generator rather than recomputing legacy digests for revised cases. Preserve revision/execution metadata. Platform bindings point to the same digest and never alter the semantic payload; all invariants and checkpoint mappings are compared across platforms, including legacy cases whose digest omitted them.
 
 ## Case Design Rules
 
@@ -69,9 +79,24 @@ Normalize each evaluated target to:
   "codeGeneration": {"passed": true, "changedProductionFiles": ["..."]},
   "compile": {"passed": true, "command": "./gradlew ..."},
   "semantic": {
+    "summary": {"passed": 1, "failed": 0, "notScored": 0, "total": 1},
+    "checkpointSummary": {"passed": 1, "failed": 0, "notScored": 0, "total": 1},
+    "taskCheckpoints": [
+      {
+        "checkpointId": "cp1_share_lifecycle",
+        "order": 1,
+        "title": "Live location share start & persistence",
+        "status": "pass",
+        "passedCases": 1,
+        "failedCases": 0,
+        "notScoredCases": 0,
+        "totalCases": 1,
+        "caseIds": ["ll_start_success"]
+      }
+    ],
     "cases": [
       {
-        "caseId": "ll_start_success", "traceDigest": "...", "status": "pass",
+        "caseId": "ll_start_success", "checkpointId": "cp1_share_lifecycle", "traceDigest": "...", "status": "pass",
         "productionSources": [{"path": "...", "sha256": "..."}],
         "checkpoints": [{"label": "before", "state": {}}, {"label": "after", "state": {}}],
         "observed": {},
@@ -106,3 +131,9 @@ every candidate-only branch. Validate artifact-record schemas at their consumers
 hash-check a recorded artifact before loading its path, rather than assuming the
 record itself is a path. A successful final-copy default smoke is still a control,
 not a model score or proof that a different candidate UI is bound.
+
+## Live Foreground UI Mounting (Android API 37 & ArkTS API 23)
+
+- **Android API 37**: Evaluator instrumentation launches the real foreground launcher `Activity` with `intent.putExtra("ltbManagedByHarness", true)`. The Activity exposes `pageOwner()` and `renderLiveState(stepLabel, snapshotJson)`, guards initial preview `mount`/`dispatch`/`snapshot` behind `if (!managed)`, updates visible foreground views on the UI thread after `mount(given)` and each dispatched step, and must report `mounted == true && activityMounted == true` (`!isFinishing && !isDestroyed`). API 37 APK installs use `adb install --no-streaming -r -t`.
+- **OpenHarmony API 23 ArkTS**: `EntryAbility` sets `AppStorage.setOrCreate('appManagedByHarness', true)` when launched with a harness `caseKey`. `@Entry` `pages/Index.ets` binds `@StorageProp('appManagedByHarness')`, `@StorageProp('appLiveStep')`, and `@StorageProp('appLiveSummary')`, registers `appScreenOwner` in `AppStorage`, guards initial preview `mount`/`snapshot` behind `if (!this.managedByHarness)`, and `LtbProbe` drives live updates to `appLiveHeadline`/`appLiveStep`/`appLiveSummary` with real frame settle pauses, requiring `mounted == true && uiRendered == true` (`renderedFrames > 0`).
+- Detached/headless domain execution that never mounts or updates the foreground page must fail calibration as `not_scored`. Keep private widget/view IDs out of `integration_contract.md`.

@@ -20,12 +20,16 @@ gradle_runtime_jdk="${GRADLE_RUNTIME_JDK:-/opt/homebrew/Cellar/openjdk@17/17.0.1
 }
 available_kib="$(df -Pk "$project" | awk 'NR == 2 { print $4 }')"
 (( available_kib >= 8388608 )) || { printf 'refusing Android build below 8 GiB free\n' >&2; exit 75; }
-python3 - "$gradle" "$project" "$gradle_runtime_jdk" <<'PY'
-import fcntl, subprocess, sys
-gradle, project, runtime_jdk = sys.argv[1:]
+init_script="$root/../../../../kit/android/offline_mirrors.init.gradle"
+python3 - "$gradle" "$project" "$gradle_runtime_jdk" "$init_script" <<'PY'
+import fcntl, pathlib, subprocess, sys
+gradle, project, runtime_jdk, init_script = sys.argv[1:]
 with open('/tmp/long-term-benchmark-android-full-build.lock', 'a+') as lock:
     fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-    command = [gradle, f'-Dorg.gradle.java.home={runtime_jdk}', '-p', project, '--no-daemon', '--offline',
-               ':app:assembleDebug', ':app:assembleDebugAndroidTest']
+    command = [gradle, f'-Dorg.gradle.java.home={runtime_jdk}']
+    if pathlib.Path(init_script).is_file():
+        command += ['--init-script', init_script]
+    command += ['-p', project, '--no-daemon', '--offline',
+                ':app:assembleDebug', ':app:assembleDebugAndroidTest']
     raise SystemExit(subprocess.run(command).returncode)
 PY

@@ -1,0 +1,94 @@
+// Evaluator-owned kit-v2 probe. Generated into the runtime build copy only; never part of a candidate.
+import { common } from '@kit.AbilityKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import { __OWNER_CLASS__ } from '__OWNER_IMPORT__';
+
+const CASES: string = __CASES_LITERAL__;
+
+function clone(value: Object): Object {
+  return JSON.parse(JSON.stringify(value)) as Object;
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    setTimeout(resolve, ms);
+  });
+}
+
+export class LtbProbe {
+  static async run(context: common.UIAbilityContext, key: string): Promise<void> {
+    const dispatched: Record<string, Object>[] = [];
+    const episode: Record<string, Object> = {
+      'mounted': false,
+      'uiRendered': false,
+      'renderedFrames': 0,
+      'dispatched': dispatched,
+    };
+    try {
+      const table = JSON.parse(CASES) as Record<string, Record<string, Object>>;
+      const selected = table[key];
+      const given = selected['given'] as Record<string, Object>;
+      const event = selected['event'] as Record<string, Object>;
+
+      let owner: __OWNER_CLASS__ | undefined = undefined;
+      for (let i = 0; i < 40; i++) {
+        owner = AppStorage.get<__OWNER_CLASS__>('appScreenOwner');
+        if (owner !== undefined) {
+          break;
+        }
+        await pause(50);
+      }
+      if (owner === undefined) {
+        owner = new __OWNER_CLASS__(context);
+        AppStorage.setOrCreate('appScreenOwner', owner);
+      }
+
+      let renderedFrames = 0;
+      const updateUi = async (stepLabel: string, settleMs: number): Promise<Object> => {
+        const snap = owner!.snapshot();
+        AppStorage.setOrCreate('appLiveHeadline', `${key} · ${stepLabel}`);
+        AppStorage.setOrCreate('appLiveStep', stepLabel);
+        AppStorage.setOrCreate('appLiveSummary', JSON.stringify(snap, null, 2));
+        await pause(settleMs);
+        renderedFrames += 1;
+        episode['uiRendered'] = true;
+        episode['renderedFrames'] = renderedFrames;
+        return clone(snap);
+      };
+
+      owner.mount(given);
+      episode['mounted'] = true;
+      const beforeState = await updateUi('mounted given', 40);
+      const before: Record<string, Object> = { 'state': beforeState };
+      episode['before'] = before;
+
+      const steps: Record<string, Object>[] = event['steps'] !== undefined ? event['steps'] as Record<string, Object>[] : [event];
+      let afterState = beforeState;
+      for (let idx = 0; idx < steps.length; idx++) {
+        const step = steps[idx];
+        const stepName = String(step['name']);
+        await owner.dispatch(step);
+        const row: Record<string, Object> = { 'name': step['name'] };
+        dispatched.push(row);
+        const isLast = idx === steps.length - 1;
+        afterState = await updateUi(`step ${idx + 1}/${steps.length}: ${stepName}`, isLast ? 80 : 40);
+      }
+      episode['uiRendered'] = renderedFrames > 0;
+      episode['renderedFrames'] = renderedFrames;
+      const after: Record<string, Object> = { 'state': afterState };
+      episode['after'] = after;
+      episode['effects'] = clone(owner.effects());
+      episode['invokedMethods'] = clone(owner.invokedMethods());
+    } catch (error) {
+      const failure = error as Error;
+      episode['error'] = `${failure.name}: ${failure.message}\n${failure.stack ?? ''}`;
+    }
+    const encoded = encodeURIComponent(JSON.stringify(episode));
+    const size = 900;
+    const total = Math.max(1, Math.ceil(encoded.length / size));
+    for (let index = 0; index < total; index++) {
+      const chunk = encoded.substring(index * size, (index + 1) * size);
+      hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_RUNTIME_CHUNK:${key}:${index}:${total}:${chunk}`);
+    }
+  }
+}

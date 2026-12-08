@@ -55,6 +55,9 @@ public final class VoiceWaveformInstrumentation extends Instrumentation {
         case "regenerate_stale_local_waveform" -> onMain(() -> owner.requestRenderableWaveform(fullScale(), 2_000_000L));
         case "recover_empty_generation_placeholder" -> onMain(() -> owner.requestRenderableWaveform(silenceThenFullScale(), 4_000_000L));
         case "backup_round_trip_sender_waveform" -> onMain(owner::backupRestoreAndRender);
+        case "generate_half_silence_waveform" -> onMain(() -> owner.generateWaveform(silenceThenFullScale(), 4_000_000L));
+        case "persist_max_size_sender_waveform" -> onMain(owner::importIncomingAttachment);
+        case "cache_hit_local_100bar_resamples_to_46" -> onMain(() -> owner.requestRenderableWaveform(fullScale(), 5_000_000L));
         default -> throw new IllegalArgumentException("Unknown evaluator case: " + key);
       }
       onMain(target::syncSurface);

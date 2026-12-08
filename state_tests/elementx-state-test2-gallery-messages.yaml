@@ -89,10 +89,60 @@ quality_gates:
     - a final pass requires preserving attachment count, order, per-item type, caption and safety state
     - single-media behavior is only a regression constraint when tied to gallery coexistence
     - feature_available alone is never sufficient evidence
+checkpoints:
+- id: cp1_timeline_gallery_rendering
+  order: 1
+  title: 时间线 Gallery 渲染与混排兼容
+  description: 替代 unsupported 占位渲染各类 gallery（多附件/单附件/纯文件/混合/caption/撤回），兼容空数据与单媒体共存。
+  case_ids:
+  - gm_state_001_supported_gallery_row
+  - gm_state_002_final_gallery_replaces_unsupported
+  - gm_state_009_empty_gallery_fallback
+  - gm_state_010_single_item_gallery_keeps_gallery_semantics
+  - gm_state_011_file_only_gallery_uses_attachment_list
+  - gm_state_012_audio_file_mixed_gallery
+  - gm_state_013_formatted_caption
+  - gm_state_014_edited_gallery_caption
+  - gm_state_022_final_gallery_coexists_with_single_media
+  - gm_state_027_redacted_gallery_hides_media_but_keeps_event_shell
+- id: cp2_media_viewer_and_pinned_navigation
+  order: 2
+  title: 媒体查看器定位、边界与 Pinned 跳转
+  description: 从时间线或 Pinned 事件精准跳转 viewer 第 N 项，处理边界禁用与 caption/edited 状态同步。
+  case_ids:
+  - gm_state_003_open_selected_media
+  - gm_state_017_viewer_previous_next_bounds
+  - gm_state_019_pinned_event_gallery
+  - gm_state_023_final_gallery_tap_opens_viewer
+  - gm_state_026_viewer_reuses_timeline_caption_and_edited_state
+- id: cp3_content_scanning_and_item_errors
+  order: 3
+  title: 逐附件内容扫描、缩略图容错与防泄露
+  description: 对逐个附件执行扫描与不可恢复错误隔离，保留附件顺序，并阻止风险媒体在预览或菜单中泄露。
+  case_ids:
+  - gm_state_004_validation_loading_blocks_content
+  - gm_state_005_validation_invalid_per_item
+  - gm_state_015_thumbnail_failure_per_item
+  - gm_state_016_unrecoverable_item_error
+  - gm_state_018_viewer_invalid_selected_item
+  - gm_state_020_reply_preview_invalid_gallery
+  - gm_state_021_action_list_invalid_gallery
+  - gm_state_025_gallery_order_preserved_after_validation_updates
+- id: cp4_reply_action_menu_and_share
+  order: 4
+  title: 回复预览、操作菜单与安全分享转发
+  description: 在回复、操作菜单和转发链路中完整保留多附件结构，并在部分附件被阻断时安全过滤与提示。
+  case_ids:
+  - gm_state_006_reply_preview_item_count
+  - gm_state_007_action_list_gallery_actions
+  - gm_state_008_share_preserves_all_items
+  - gm_state_024_final_positive_gallery_actions
+  - gm_state_028_share_skips_blocked_items_but_reports_omissions
 cases:
   - id: gm_state_001_supported_gallery_row
     title: 多附件 gallery 在时间线中作为支持类型渲染
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -120,6 +170,7 @@ cases:
   - id: gm_state_002_final_gallery_replaces_unsupported
     title: final 语义中 gallery fixture 必须替代 unsupported 占位
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -145,6 +196,7 @@ cases:
   - id: gm_state_003_open_selected_media
     title: 点击 gallery 第 N 项时 viewer 定位到同一项
     functional_area: timeline_rendering
+    checkpoint_id: cp2_media_viewer_and_pinned_navigation
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -176,6 +228,7 @@ cases:
   - id: gm_state_004_validation_loading_blocks_content
     title: 扫描中状态阻止原始媒体直接展示
     functional_area: content_scanning
+    checkpoint_id: cp3_content_scanning_and_item_errors
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -206,6 +259,7 @@ cases:
   - id: gm_state_005_validation_invalid_per_item
     title: 单个 gallery 附件风险不隐藏整条 gallery
     functional_area: content_scanning
+    checkpoint_id: cp3_content_scanning_and_item_errors
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -234,6 +288,7 @@ cases:
   - id: gm_state_006_reply_preview_item_count
     title: 回复 gallery 时预览展示 gallery 语义和附件数量
     functional_area: reply_preview
+    checkpoint_id: cp4_reply_action_menu_and_share
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -258,6 +313,7 @@ cases:
   - id: gm_state_007_action_list_gallery_actions
     title: 长按 gallery 展示媒体兼容操作
     functional_area: action_menu
+    checkpoint_id: cp4_reply_action_menu_and_share
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -284,6 +340,7 @@ cases:
   - id: gm_state_008_share_preserves_all_items
     title: 分享或转发 gallery 时不丢失非首个附件
     functional_area: share_forward
+    checkpoint_id: cp4_reply_action_menu_and_share
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -312,6 +369,7 @@ cases:
   - id: gm_state_009_empty_gallery_fallback
     title: 空 gallery 数据展示安全 fallback 而不是崩溃
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -337,6 +395,7 @@ cases:
   - id: gm_state_010_single_item_gallery_keeps_gallery_semantics
     title: 单附件 gallery 保留 gallery 消息语义
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -360,6 +419,7 @@ cases:
   - id: gm_state_011_file_only_gallery_uses_attachment_list
     title: 纯文件 gallery 使用附件列表语义展示
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -382,6 +442,7 @@ cases:
   - id: gm_state_012_audio_file_mixed_gallery
     title: 非视觉附件与视觉附件混合时都可见
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -404,6 +465,7 @@ cases:
   - id: gm_state_013_formatted_caption
     title: 格式化 caption 与 gallery 内容一起展示
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -428,6 +490,7 @@ cases:
   - id: gm_state_014_edited_gallery_caption
     title: 编辑过的 gallery caption 展示编辑状态
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -453,6 +516,7 @@ cases:
   - id: gm_state_015_thumbnail_failure_per_item
     title: 单个缩略图失败只影响对应附件
     functional_area: content_scanning
+    checkpoint_id: cp3_content_scanning_and_item_errors
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -479,6 +543,7 @@ cases:
   - id: gm_state_016_unrecoverable_item_error
     title: 单个附件不可恢复错误展示 item fallback
     functional_area: content_scanning
+    checkpoint_id: cp3_content_scanning_and_item_errors
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -504,6 +569,7 @@ cases:
   - id: gm_state_017_viewer_previous_next_bounds
     title: 媒体查看器在 gallery 边界正确禁用前后切换
     functional_area: media_viewer
+    checkpoint_id: cp2_media_viewer_and_pinned_navigation
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -537,6 +603,7 @@ cases:
   - id: gm_state_018_viewer_invalid_selected_item
     title: 打开风险附件时 viewer 展示阻断态
     functional_area: media_viewer
+    checkpoint_id: cp3_content_scanning_and_item_errors
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -567,6 +634,7 @@ cases:
   - id: gm_state_019_pinned_event_gallery
     title: 从 pinned event 打开 gallery 仍保留多附件结构
     functional_area: pinned_event
+    checkpoint_id: cp2_media_viewer_and_pinned_navigation
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -591,6 +659,7 @@ cases:
   - id: gm_state_020_reply_preview_invalid_gallery
     title: 风险 gallery 的回复预览不暴露原始媒体
     functional_area: content_scanning
+    checkpoint_id: cp3_content_scanning_and_item_errors
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -613,6 +682,7 @@ cases:
   - id: gm_state_021_action_list_invalid_gallery
     title: 风险 gallery 的操作菜单隐藏会暴露媒体的操作
     functional_area: content_scanning
+    checkpoint_id: cp3_content_scanning_and_item_errors
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -639,6 +709,7 @@ cases:
   - id: gm_state_022_final_gallery_coexists_with_single_media
     title: final 语义中 gallery 支持与普通单媒体消息共存
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -664,6 +735,7 @@ cases:
   - id: gm_state_023_final_gallery_tap_opens_viewer
     title: final 语义中点击 gallery item 必须进入可操作 viewer
     functional_area: media_viewer
+    checkpoint_id: cp2_media_viewer_and_pinned_navigation
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -694,6 +766,7 @@ cases:
   - id: gm_state_024_final_positive_gallery_actions
     title: final 语义中 gallery 支持 timeline、viewer、reply 和 share
     functional_area: action_menu
+    checkpoint_id: cp4_reply_action_menu_and_share
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -718,6 +791,7 @@ cases:
   - id: gm_state_025_gallery_order_preserved_after_validation_updates
     title: 扫描状态异步更新后 gallery 附件顺序保持不变
     functional_area: content_scanning
+    checkpoint_id: cp3_content_scanning_and_item_errors
     fixture_kind: per_item_sdk_callback
     base_failure_signal: base lacks per-item gallery validation state
     runtime_oracle:
@@ -760,6 +834,7 @@ cases:
   - id: gm_state_026_viewer_reuses_timeline_caption_and_edited_state
     title: viewer 中保留 timeline gallery caption 与 edited 状态
     functional_area: media_viewer
+    checkpoint_id: cp2_media_viewer_and_pinned_navigation
     fixture_kind: navigation_state_projection
     base_failure_signal: base lacks gallery-aware viewer data source
     runtime_oracle:
@@ -795,6 +870,7 @@ cases:
   - id: gm_state_027_redacted_gallery_hides_media_but_keeps_event_shell
     title: gallery 被撤回后隐藏媒体内容但保留事件壳层
     functional_area: timeline_rendering
+    checkpoint_id: cp1_timeline_gallery_rendering
     fixture_kind: event_replacement_state
     base_failure_signal: base lacks gallery event replacement handling
     runtime_oracle:
@@ -822,6 +898,7 @@ cases:
   - id: gm_state_028_share_skips_blocked_items_but_reports_omissions
     title: 分享 gallery 时跳过被阻断附件并提示部分附件不可分享
     functional_area: share_forward
+    checkpoint_id: cp4_reply_action_menu_and_share
     fixture_kind: action_sheet_with_per_item_validation
     base_failure_signal: base lacks gallery-aware share payload assembly
     runtime_oracle:

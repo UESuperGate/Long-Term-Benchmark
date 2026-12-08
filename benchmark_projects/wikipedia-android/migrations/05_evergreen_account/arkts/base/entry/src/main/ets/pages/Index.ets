@@ -16,7 +16,7 @@ struct Index {
     const store = this.store;
     const ownerId = this.runtimeOwnerId;
     return new CallbackEvergreenPageOwner(
-      async (context, input): Promise<void> => { await store.mount(context, input); },
+      async (context, input): Promise<void> => { await store.mount(context, input); this.surface = String(store.currentState()['surface']); },
       async (event): Promise<void> => { await store.dispatch(event); this.surface = String(store.currentState()['surface']); },
       async (): Promise<boolean> => store.ordinaryLaunchWouldShow(),
       (): Record<string, Object> => store.currentState(), (): Record<string, Object> => store.currentPersistence(),

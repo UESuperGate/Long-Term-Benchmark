@@ -52,6 +52,12 @@ const givenPassed = (caseId, observed) => {
     case 'sm_state_009_cancel_multi_delete':
     case 'sm_state_010_confirm_multi_delete':
       return observed.givenEstablished === true && JSON.stringify(before.installedPackIds) === JSON.stringify(['a', 'b', 'c']) && sameMembers(before.selectedPackIds, ['a', 'c']) && before.prompt?.numItemsToDelete === 2 && setup.promptEstablishedBy === 'StickerManagementViewModel.onUninstallStickerPacksRequested' && (caseId !== 'sm_state_010_confirm_multi_delete' || setup.linkedDevices === true);
+    case 'sm_state_011_install_notifies_linked_devices':
+      return observed.givenEstablished === true && before.availablePackIds?.includes('p2') === true && setup.availablePackLoadedFrom === 'StickerManagementRepository.getStickerPacks' && setup.linkedDevices === true;
+    case 'sm_state_012_drag_reorder_upward_persists':
+      return observed.givenEstablished === true && JSON.stringify(before.installedPackIds) === JSON.stringify(['a', 'b', 'c', 'd']) && setup.installedPacksLoadedFrom === 'StickerManagementRepository.getStickerPacks';
+    case 'sm_state_013_deselect_last_exits_multiselect':
+      return observed.givenEstablished === true && JSON.stringify(before.installedPackIds) === JSON.stringify(['a', 'b']) && JSON.stringify(before.selectedPackIds) === JSON.stringify(['a']) && before.multiSelectEnabled === true && setup.selectionEstablishedBy === 'StickerManagementViewModel.toggleSelection';
     default:
       return false;
   }
@@ -102,6 +108,9 @@ const invariantFacts = (caseId, observed) => {
     case 'sm_state_008_request_multi_delete': return [named('uninstallStickerPacks').length === 0 && JSON.stringify(after.installedPackIds) === JSON.stringify(before.installedPackIds)];
     case 'sm_state_009_cancel_multi_delete': return [JSON.stringify(after.installedPackIds) === JSON.stringify(before.installedPackIds) && JSON.stringify(after.selectedPackIds) === JSON.stringify(before.selectedPackIds) && named('uninstallStickerPacks').length === 0 && named('enqueueLinkedOperation').length === 0];
     case 'sm_state_010_confirm_multi_delete': return [after.selectedPackIds?.every(id => !['a', 'c'].includes(id)) === true, named('enqueueLinkedOperation').filter(effect => ['a', 'c'].includes(effect.packId) && effect.operation === 'REMOVE').length === 2];
+    case 'sm_state_011_install_notifies_linked_devices': return [named('enqueueLinkedOperation').filter(effect => effect.packId === 'p2' && effect.operation === 'INSTALL').length === 1, after.confirmation?.type === 'INSTALLED' && after.confirmation?.title === 'Two'];
+    case 'sm_state_012_drag_reorder_upward_persists': return [JSON.stringify(after.installedPackIds) === JSON.stringify(['c', 'b', 'a', 'd']), JSON.stringify(after.reopenedInstalledPackIds) === JSON.stringify(after.installedPackIds)];
+    case 'sm_state_013_deselect_last_exits_multiselect': return [after.multiSelectEnabled === false && after.selectedPackIds?.length === 0 && JSON.stringify(after.installedPackIds) === JSON.stringify(['a', 'b'])];
     default: return [];
   }
 };

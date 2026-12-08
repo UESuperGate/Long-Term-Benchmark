@@ -7,7 +7,7 @@
   "bindingVariant": "api23_entryability_arkui_page_owner_v1",
   "runtime": "OpenHarmony API23 EntryAbility and mounted ArkUI Index PasskeyPageOwner",
   "commonEntry": "EntryAbility onCreate(caseKey) -> mounted Index PasskeyPageOwner -> dispatch(event)",
-  "caseCount": 10,
+  "caseCount": 13,
   "cases": [
     {
       "traceSchemaVersion": 2,
@@ -81,7 +81,8 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
-      ]
+      ],
+      "checkpointId": "cp1_setup_and_capacity_gating"
     },
     {
       "traceSchemaVersion": 2,
@@ -130,7 +131,8 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
-      ]
+      ],
+      "checkpointId": "cp1_setup_and_capacity_gating"
     },
     {
       "traceSchemaVersion": 2,
@@ -181,7 +183,8 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
-      ]
+      ],
+      "checkpointId": "cp1_setup_and_capacity_gating"
     },
     {
       "traceSchemaVersion": 2,
@@ -227,7 +230,8 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
-      ]
+      ],
+      "checkpointId": "cp2_creation_ceremony_completion"
     },
     {
       "traceSchemaVersion": 2,
@@ -301,7 +305,8 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
-      ]
+      ],
+      "checkpointId": "cp2_creation_ceremony_completion"
     },
     {
       "traceSchemaVersion": 2,
@@ -359,7 +364,8 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
-      ]
+      ],
+      "checkpointId": "cp2_creation_ceremony_completion"
     },
     {
       "traceSchemaVersion": 2,
@@ -440,7 +446,8 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
-      ]
+      ],
+      "checkpointId": "cp3_verification_and_reminders"
     },
     {
       "traceSchemaVersion": 2,
@@ -509,7 +516,8 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
-      ]
+      ],
+      "checkpointId": "cp3_verification_and_reminders"
     },
     {
       "traceSchemaVersion": 2,
@@ -573,7 +581,8 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
-      ]
+      ],
+      "checkpointId": "cp3_verification_and_reminders"
     },
     {
       "traceSchemaVersion": 2,
@@ -629,6 +638,208 @@
         "ordered external-boundary effects",
         "ArkData/owner persistence where applicable",
         "production method invocation trace"
+      ],
+      "checkpointId": "cp3_verification_and_reminders"
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_011_finish_capacity_reached",
+      "key": "finish_capacity_reached",
+      "functionalArea": "passkey_setup",
+      "given": {
+        "setupService": {
+          "finish": "too_many_methods",
+          "maxMethods": 10
+        },
+        "setupState": {
+          "dialog": "in_progress"
+        }
+      },
+      "event": {
+        "name": "completeCreationCeremony",
+        "result": "success",
+        "attestationObject": [
+          4,
+          5,
+          6
+        ],
+        "clientDataJson": "{\"type\":\"webauthn.create\"}"
+      },
+      "expected": {
+        "dialog": {
+          "name": "max_two_factor_methods",
+          "maxMethods": 10
+        },
+        "actions": [],
+        "effects": [
+          {
+            "name": "finishWebAuthnRegistration",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "server capacity limit at registration finish surfaces the max_two_factor_methods dialog",
+        "no navigation or creation-failed action is emitted after capacity rejection",
+        "the service finish endpoint is invoked exactly once"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "PasskeySetupViewModel#finishRegistration"
+        ],
+        "androidTests": []
+      },
+      "checkpointId": "cp1_setup_and_capacity_gating",
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "0c9580fe6e8a744beded166a61e5b731cf843c05e02e8a86bcbc87d881d51e5d",
+      "fixture": "evaluator establishes canonical given through page owner mount",
+      "eventEntrypoint": "Index.owner.dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "page actions and persistence",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_012_provider_creation_failure",
+      "key": "provider_creation_failure",
+      "functionalArea": "passkey_ceremony",
+      "given": {
+        "setupService": {
+          "start": "success"
+        },
+        "setupState": {
+          "dialog": "in_progress"
+        }
+      },
+      "event": {
+        "name": "completeCreationCeremony",
+        "result": "failure"
+      },
+      "expected": {
+        "dialog": "none",
+        "action": {
+          "name": "show_passkey_creation_failed"
+        },
+        "effects": []
+      },
+      "invariants": [
+        "provider creation failure dismisses the in-progress dialog",
+        "provider creation failure emits show_passkey_creation_failed",
+        "finishWebAuthnRegistration is not sent to the server after provider failure"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "PasskeySetupViewModel#handlePasskeyCreationResult"
+        ],
+        "androidTests": []
+      },
+      "checkpointId": "cp2_creation_ceremony_completion",
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "fdc427772c9ede76394cd64c30dde408a83794daa84ceb6de9aafc967ef3a03e",
+      "fixture": "evaluator establishes canonical given through page owner mount",
+      "eventEntrypoint": "Index.owner.dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "page actions and persistence",
+        "production method invocation trace"
+      ]
+    },
+    {
+      "traceSchemaVersion": 2,
+      "caseId": "pk_013_verified_reminder_waits_183_days",
+      "key": "verified_reminder_waits_183_days",
+      "functionalArea": "reminder_scheduling",
+      "given": {
+        "account": {
+          "phoneNumberless": true,
+          "hasTwoFactorMethods": true
+        },
+        "reminder": {
+          "verifiedBefore": true,
+          "lastVerifiedAgeDays": 100,
+          "snoozed": false,
+          "lastSeenAgeDays": 100
+        }
+      },
+      "event": {
+        "name": "evaluateReminder",
+        "currentTimeEpochMs": 1800000000000
+      },
+      "expected": {
+        "visible": false,
+        "intervalDays": 183,
+        "snoozeDays": 7,
+        "effects": [
+          {
+            "name": "readReminderState",
+            "count": 1
+          }
+        ]
+      },
+      "invariants": [
+        "previously verified accounts suppress the reminder before 183 days",
+        "the post-verification reminder cadence is 183 days with a 7-day snooze",
+        "evaluating the schedule reads reminder state once"
+      ],
+      "evidence": {
+        "androidProduction": [
+          "TwoFactorReminderSchedule#shouldDisplay"
+        ],
+        "androidTests": []
+      },
+      "checkpointId": "cp3_verification_and_reminders",
+      "taskId": "08_passkey_2fa_lifecycle",
+      "traceDigest": "3994e16be7572e493c38fb99e4d18e969cce79f1e76da4d93c478006c60f9cc1",
+      "fixture": "evaluator establishes canonical given through page owner mount",
+      "eventEntrypoint": "Index.owner.dispatch(canonical event)",
+      "observations": [
+        "page-owned state before/checkpoint/after",
+        "ordered external-boundary effects",
+        "page actions and persistence",
+        "production method invocation trace"
+      ]
+    }
+  ],
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_setup_and_capacity_gating",
+      "order": 1,
+      "title": "Passkey setup & capacity/network handling",
+      "description": "Start passkey registration, recover from initial network failures, and surface server capacity limits.",
+      "caseIds": [
+        "pk_001_start_registration",
+        "pk_002_start_network_failure",
+        "pk_003_start_capacity_reached",
+        "pk_011_finish_capacity_reached"
+      ]
+    },
+    {
+      "checkpointId": "cp2_creation_ceremony_completion",
+      "order": 2,
+      "title": "Creation ceremony completion & cancellation",
+      "description": "Handle credential provider cancellation, complete registration cleanly, and recover from server rejection.",
+      "caseIds": [
+        "pk_004_provider_cancel",
+        "pk_005_finish_registration_success",
+        "pk_006_finish_registration_rejected",
+        "pk_012_provider_creation_failure"
+      ]
+    },
+    {
+      "checkpointId": "cp3_verification_and_reminders",
+      "order": 3,
+      "title": "Assertion verification & reminder scheduling",
+      "description": "Select passkey challenge, complete or recover from assertion verification, and schedule follow-up reminders.",
+      "caseIds": [
+        "pk_007_select_passkey_fresh_challenge",
+        "pk_008_verify_assertion_success",
+        "pk_009_verify_assertion_rejected",
+        "pk_010_first_reminder_after_snooze",
+        "pk_013_verified_reminder_waits_183_days"
       ]
     }
   ]

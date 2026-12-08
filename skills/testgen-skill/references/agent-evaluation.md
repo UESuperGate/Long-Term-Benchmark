@@ -1,6 +1,17 @@
-# OpenCode + MiniMax-M3 Evaluation
+# OpenCode Agent Evaluation
 
-Use model ID `minimax-token-plan/MiniMax-M3` and endpoint `https://api.minimaxi.com/v1`. Configure credentials outside the benchmark checkout. Redact any provider config copied into an artifact.
+Use OpenCode model ID `aisecurity-deepseek/deepseek-v4.1-flash` (OpenAI-compatible endpoint `https://api.aisecur1ty.top/v1`) for new agent runs. The API key lives only in `~/.config/opencode/secrets/deepseek-v41-flash-key`, referenced from the user's OpenCode config with `{file:...}`; never copy it into the benchmark checkout, prompts, logs, or result bundles. Redact any provider config copied into an artifact.
+
+Historical runs used `minimax-token-plan/MiniMax-M3` (`https://api.minimaxi.com/v1`), which is no longer available. Keep those results as recorded under their own run IDs; do not re-run MiniMax-covered cells with another model or mix models inside one run ID. Record the model in every run manifest and per-task summary.
+
+## Difficulty Distribution
+
+agent_result also calibrates task difficulty. Per platform cell, a scored result of `0/N` (all fail) or `N/N` (all pass) means the testcase set does not discriminate for the current agent. Audit it before accepting the task:
+
+- First rule out evaluator defects (binding, fixture, not-scored masking), leakage, and incomplete tasks, as described below.
+- If the evaluator is sound, adjust the canonical case set from the final source, not from the agent's output: for `N/N`, add final-positive cases covering harder transitions the requirement already states (failure recovery, persistence/restoration, async ordering, cross-surface propagation, cleanup); for `0/N`, split compound cases into atomic transitions and add cases for the requirement's core happy-path transitions so partial implementations are credited. Never weaken an assertion, accept non-final behavior, or tailor a case to what the archived agent happened to do.
+- Every adjusted contract is a new versioned revision: recalibrate four-way polarity (base `0/N`, final `N/N` on both platforms), re-run parity, then run a fresh one-shot agent candidate under a new run ID. Re-scoring the old patch is evaluator regression evidence only.
+- Keep the benchmark-level distribution balanced: report per-task agent pass rates and avoid accepting a batch whose tasks are uniformly `0/N` or `N/N`.
 
 The candidate workspace contains only:
 
@@ -49,6 +60,9 @@ Published metrics:
 1. Code generation rate: tasks with at least one valid production source change / valid tasks.
 2. Compile pass rate: compiling agent candidates / valid tasks.
 3. Semantic testcase pass rate: passed canonical cases / scored canonical cases.
+4. Semantic checkpoint pass rate: passed subtask checkpoints / total subtask checkpoints (evaluated independently per checkpoint under strict 100%-case pass: a checkpoint passes iff all cases assigned to it pass with zero `not_scored` cases).
+
+Note: When generating `public_transitions.json` for isolated candidates, expose checkpoint metadata (`checkpointId`, `order`, `title`, `description`) and each public example's `checkpointId`, while **omitting `caseIds`** so hidden scenario identifiers never leak.
 
 Provider errors, timeout, adapter failure, transport failure, integrity failure, and unscored cases are diagnostics and validity annotations, not substitute benchmark metrics.
 

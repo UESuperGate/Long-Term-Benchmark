@@ -84,6 +84,15 @@ export async function runRuntimeCase(key: string): Promise<void> {
     case 'backup_round_trip_sender_waveform':
       await owner.backupRestoreAndRender();
       break;
+    case 'generate_half_silence_waveform':
+      await owner.generateWaveform(silenceThenFullScale(), 4000000);
+      break;
+    case 'persist_max_size_sender_waveform':
+      await owner.importIncomingAttachment();
+      break;
+    case 'cache_hit_local_100bar_resamples_to_46':
+      await owner.requestRenderableWaveform(fullScale(), 5000000);
+      break;
     default:
       throw new Error(`unknown case key: ${key}`);
   }

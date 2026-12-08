@@ -566,6 +566,110 @@ private suspend fun detailAffordances(instrumentation: Instrumentation): Outcome
     }
 }
 
+private suspend fun listEmptyState(instrumentation: Instrumentation): Outcome {
+    EvaluatorLeaf.conversationList = emptyList()
+    return OwnerSession(instrumentation).use { session ->
+        awaitList(session.owner)
+        val vm = session.owner.viewModel
+        val observed = mapOf(
+            "surface" to session.owner.surface,
+            "entryLabel" to session.owner.entryLabel,
+            "loading" to false,
+            "error" to errorName(vm),
+            "emptyState" to (vm.conversationsState.value == ConversationsSupportViewModel.ConversationsState.Loaded && rows(vm).isEmpty()),
+            "rows" to rows(vm),
+            "serviceEffect" to leafEvents().single { it["name"] == "loadUnifiedConversations" },
+        )
+        Outcome(
+            mapOf("state" to "loading", "rows" to emptyList<Any>()),
+            mapOf("state" to "loaded", "rows" to rows(vm)),
+            observed,
+            listOf(
+                Check("an empty conversation list resolves without error", vm.conversationsState.value == ConversationsSupportViewModel.ConversationsState.Loaded && errorName(vm) == null, observed),
+                Check("the repository body reaches the controlled service leaf", EvaluatorLeaf.requestCount == 1, leafEvents()),
+            ),
+            calls(session.owner),
+        )
+    }
+}
+
+private suspend fun botReplyFailureRollback(instrumentation: Instrumentation): Outcome {
+    EvaluatorLeaf.botResult = BotConversation(44u, now(), emptyList())
+    return OwnerSession(instrumentation).use { session ->
+        awaitList(session.owner)
+        session.event { createBotConversation() }
+        waitFor { session.owner.viewModel.selectedConversation.value?.id == 0L }
+        EvaluatorLeaf.failuresRemaining = 1
+        session.event { updateReplyMessage("How do I upgrade?") }
+        val before = mapOf("selectedConversationId" to 0L, "listSize" to session.owner.viewModel.conversations.value.size)
+        session.event { sendReply("How do I upgrade?") }
+        waitFor { !session.owner.viewModel.isSendingReply.value && errorName(session.owner.viewModel) == "general" }
+        val vm = session.owner.viewModel
+        val selected = requireNotNull(vm.selectedConversation.value)
+        val effect = leafEvents().single { it["name"] == "createBotConversation" }
+        val observed = mapOf(
+            "surface" to session.owner.surface,
+            "selectedConversationId" to selected.id,
+            "selectedMessages" to messageIds(selected),
+            "listSize" to vm.conversations.value.size,
+            "draft" to draft(vm).message,
+            "error" to errorName(vm),
+            "sending" to vm.isSendingReply.value,
+            "serviceEffect" to effect,
+        )
+        Outcome(
+            before,
+            mapOf("selectedConversationId" to selected.id, "selectedMessages" to messageIds(selected), "error" to errorName(vm)),
+            observed,
+            listOf(
+                Check("failed bot creation rolls back the optimistic user question", selected.id == 0L && selected.messages.isEmpty(), messageIds(selected)),
+                Check("the unsent bot question is restored to the draft and no conversation is added to the list", draft(vm).message == "How do I upgrade?" && vm.conversations.value.isEmpty(), observed),
+            ),
+            calls(session.owner),
+        )
+    }
+}
+
+private suspend fun replyPreservesNewerDraft(instrumentation: Instrumentation): Outcome {
+    EvaluatorLeaf.conversationList = listOf(apiSummary(14, "open"))
+    EvaluatorLeaf.conversationDetails = mapOf(14L to apiConversation(14, messages = listOf(apiMessage(40, "user", "message-40"))))
+    EvaluatorLeaf.replyResult = apiConversation(14)
+    return OwnerSession(instrumentation).use { session ->
+        openConversation(session, 14, listOf(40))
+        EvaluatorLeaf.events.clear()
+        EvaluatorLeaf.requestCount = 0
+        session.event { updateReplyMessage("First draft") }
+        EvaluatorLeaf.failuresRemaining = 1
+        EvaluatorLeaf.requestEntered = CompletableDeferred()
+        EvaluatorLeaf.requestRelease = CompletableDeferred()
+        val before = mapOf("messageIds" to listOf(40L), "draft" to "First draft")
+        session.event { sendReply("First draft") }
+        withTimeout(10_000) { EvaluatorLeaf.requestEntered.await() }
+        waitFor { session.owner.viewModel.isSendingReply.value && draft(session.owner.viewModel).message.isEmpty() }
+        session.event { updateReplyMessage("Newer text") }
+        EvaluatorLeaf.requestRelease!!.complete(Unit)
+        waitFor { !session.owner.viewModel.isSendingReply.value && errorName(session.owner.viewModel) == "general" }
+        val vm = session.owner.viewModel
+        val observed = mapOf(
+            "surface" to session.owner.surface,
+            "selectedMessages" to messageIds(vm.selectedConversation.value),
+            "draft" to draft(vm).message,
+            "error" to errorName(vm),
+            "sending" to vm.isSendingReply.value,
+        )
+        Outcome(
+            before,
+            observed,
+            observed,
+            listOf(
+                Check("a failed reply does not overwrite newer draft text typed while sending", draft(vm).message == "Newer text", draft(vm).message),
+                Check("only the optimistic message is rolled back", messageIds(vm.selectedConversation.value) == listOf(40L), messageIds(vm.selectedConversation.value)),
+            ),
+            calls(session.owner),
+        )
+    }
+}
+
 private fun toJson(value: Any?): JsonElement = when (value) {
     null -> JsonNull
     is JsonElement -> value
@@ -591,6 +695,9 @@ fun runCase(key: String, instrumentation: Instrumentation): String = runBlocking
         "concurrent_guard" -> concurrentGuard(instrumentation)
         "draft_lifecycle" -> draftLifecycle(instrumentation)
         "detail_affordances" -> detailAffordances(instrumentation)
+        "list_empty_state" -> listEmptyState(instrumentation)
+        "bot_reply_failure_rollback" -> botReplyFailureRollback(instrumentation)
+        "reply_preserves_newer_draft" -> replyPreservesNewerDraft(instrumentation)
         else -> error("unknown case $key")
     }
     toJson(mapOf(

@@ -80,10 +80,63 @@ quality_gates:
     - a final pass requires UI tokens from expect_ui plus transition/property checks when present
     - feature_available alone is never sufficient evidence
     - at least one mutation guard must reject a feature-flag-only implementation
+checkpoints:
+- id: cp1_capability_and_fallback
+  order: 1
+  title: 能力检测与安全降级
+  description: 检查 Homeserver 用户状态支持能力，控制入口可见性与不可用/失败时的安全降级。
+  case_ids:
+  - us_state_001_unsupported_hides_entry
+  - us_state_002_empty_supported_entry
+  - us_state_009_capability_failure_safe_fallback
+  - us_state_021_final_status_entry_and_badge
+  - us_state_022_final_positive_user_status_entry
+- id: cp2_status_editor_and_presets
+  order: 2
+  title: 状态编辑器与预设/自定义输入
+  description: 处理预设状态选择、自定义文本输入、Emoji 选择器绑定、脏状态校验、关闭及取消草稿。
+  case_ids:
+  - us_state_003_custom_input_and_emoji_sheet
+  - us_state_010_predefined_status_selection
+  - us_state_011_dismiss_picker_keeps_status
+  - us_state_012_custom_input_dirty_state
+  - us_state_013_custom_input_cancel_clears_draft_only
+  - us_state_014_update_loading_disables_mutating_actions
+- id: cp3_persistence_and_retry
+  order: 3
+  title: 状态持久化、清除与失败重试
+  description: 保存、清除用户状态并持久化同步，保存失败后保留旧状态并在重试时提交最新草稿。
+  case_ids:
+  - us_state_004_save_success_propagates_surfaces
+  - us_state_005_save_failure_keeps_previous_status
+  - us_state_006_clear_status
+  - us_state_025_save_retry_after_failure_uses_latest_draft
+- id: cp4_cross_surface_propagation
+  order: 4
+  title: 跨界面状态传播与资料同步
+  description: 将自身状态与远端成员状态准确同步到主页顶部、DM 列表行与资料页，且不污染群聊或覆盖自身状态。
+  case_ids:
+  - us_state_015_home_top_bar_own_status
+  - us_state_016_dm_room_row_remote_status
+  - us_state_017_group_room_no_synthetic_status
+  - us_state_018_profile_status_refresh
+  - us_state_019_displayed_status_takes_precedence
+  - us_state_020_remote_status_removed
+  - us_state_023_remote_status_refresh_does_not_override_own_status
+- id: cp5_timeline_and_active_call_precedence
+  order: 5
+  title: 时间线渲染约束与通话临时状态
+  description: 保证时间线仅展示 Emoji 不泄露状态文本，并在通话期间优先渲染 InCall 且结束后恢复手动状态。
+  case_ids:
+  - us_state_007_timeline_sender_emoji_only
+  - us_state_008_in_call_status
+  - us_state_024_status_text_never_leaks_to_timeline
+  - us_state_026_call_status_restore_manual_status
 cases:
   - id: us_state_001_unsupported_hides_entry
     title: homeserver 不支持用户状态时设置入口不出现
     functional_area: capability
+    checkpoint_id: cp1_capability_and_fallback
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -110,6 +163,7 @@ cases:
   - id: us_state_002_empty_supported_entry
     title: 支持用户状态但尚未设置时展示空状态入口
     functional_area: capability
+    checkpoint_id: cp1_capability_and_fallback
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -140,6 +194,7 @@ cases:
   - id: us_state_003_custom_input_and_emoji_sheet
     title: 自定义状态输入和 emoji 选择器状态绑定正确
     functional_area: editor
+    checkpoint_id: cp2_status_editor_and_presets
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -175,6 +230,7 @@ cases:
   - id: us_state_004_save_success_propagates_surfaces
     title: 保存用户状态成功后同步到设置、主页、DM 和资料页
     functional_area: persistence
+    checkpoint_id: cp3_persistence_and_retry
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -218,6 +274,7 @@ cases:
   - id: us_state_005_save_failure_keeps_previous_status
     title: 保存失败时保留旧状态并展示错误
     functional_area: persistence
+    checkpoint_id: cp3_persistence_and_retry
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -251,6 +308,7 @@ cases:
   - id: us_state_006_clear_status
     title: 清除状态后所有状态展示收敛为空
     functional_area: persistence
+    checkpoint_id: cp3_persistence_and_retry
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -285,6 +343,7 @@ cases:
   - id: us_state_007_timeline_sender_emoji_only
     title: 时间线发送者只展示 emoji 不展示状态文本
     functional_area: timeline
+    checkpoint_id: cp5_timeline_and_active_call_precedence
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -313,6 +372,7 @@ cases:
   - id: us_state_008_in_call_status
     title: 通话状态作为 DisplayedStatus.InCall 渲染且可恢复
     functional_area: active_call
+    checkpoint_id: cp5_timeline_and_active_call_precedence
     fixture_kind: sdk_callback_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -342,6 +402,7 @@ cases:
   - id: us_state_009_capability_failure_safe_fallback
     title: 用户状态能力检查失败时设置页安全降级
     functional_area: cross_surface
+    checkpoint_id: cp1_capability_and_fallback
     fixture_kind: sdk_failure_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -367,6 +428,7 @@ cases:
   - id: us_state_010_predefined_status_selection
     title: 选择预设状态后进入保存状态并关闭选择器
     functional_area: cross_surface
+    checkpoint_id: cp2_status_editor_and_presets
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -401,6 +463,7 @@ cases:
   - id: us_state_011_dismiss_picker_keeps_status
     title: 关闭状态选择器不修改当前状态
     functional_area: editor
+    checkpoint_id: cp2_status_editor_and_presets
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -435,6 +498,7 @@ cases:
   - id: us_state_012_custom_input_dirty_state
     title: 自定义输入只在可提交时启用保存
     functional_area: editor
+    checkpoint_id: cp2_status_editor_and_presets
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -468,6 +532,7 @@ cases:
   - id: us_state_013_custom_input_cancel_clears_draft_only
     title: 取消自定义编辑只清理草稿不清除已保存状态
     functional_area: editor
+    checkpoint_id: cp2_status_editor_and_presets
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -504,6 +569,7 @@ cases:
   - id: us_state_014_update_loading_disables_mutating_actions
     title: 保存请求发出后立即关闭编辑器避免并发状态写入
     functional_area: action_menu
+    checkpoint_id: cp2_status_editor_and_presets
     fixture_kind: event_transition_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -528,6 +594,7 @@ cases:
   - id: us_state_015_home_top_bar_own_status
     title: 自己的状态传播到主页顶部账号区域
     functional_area: cross_surface
+    checkpoint_id: cp4_cross_surface_propagation
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -554,6 +621,7 @@ cases:
   - id: us_state_016_dm_room_row_remote_status
     title: DM 房间行展示对方成员状态
     functional_area: propagation
+    checkpoint_id: cp4_cross_surface_propagation
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -580,6 +648,7 @@ cases:
   - id: us_state_017_group_room_no_synthetic_status
     title: 群聊房间不合成 DM 用户状态
     functional_area: cross_surface
+    checkpoint_id: cp4_cross_surface_propagation
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -602,6 +671,7 @@ cases:
   - id: us_state_018_profile_status_refresh
     title: 用户资料页状态随资料刷新更新
     functional_area: profile
+    checkpoint_id: cp4_cross_surface_propagation
     fixture_kind: sdk_callback_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -635,6 +705,7 @@ cases:
   - id: us_state_019_displayed_status_takes_precedence
     title: displayedStatus 与 rawStatus 不一致时使用展示态
     functional_area: cross_surface
+    checkpoint_id: cp4_cross_surface_propagation
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -664,6 +735,7 @@ cases:
   - id: us_state_020_remote_status_removed
     title: 远端用户清除状态后 DM 和资料页同时隐藏
     functional_area: propagation
+    checkpoint_id: cp4_cross_surface_propagation
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -693,6 +765,7 @@ cases:
   - id: us_state_021_final_status_entry_and_badge
     title: final 版本语义中用户状态入口和自身状态 badge 必须同时可见
     functional_area: capability
+    checkpoint_id: cp1_capability_and_fallback
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -724,6 +797,7 @@ cases:
   - id: us_state_022_final_positive_user_status_entry
     title: final 版本语义中支持能力打开时必须出现入口
     functional_area: capability
+    checkpoint_id: cp1_capability_and_fallback
     fixture_kind: declarative_state_fixture
     base_failure_signal: base target lacks the final semantic state, transition, or UI binding required by this case
     runtime_oracle:
@@ -746,6 +820,7 @@ cases:
   - id: us_state_023_remote_status_refresh_does_not_override_own_status
     title: 远端 DM 状态刷新不覆盖自己的用户状态
     functional_area: propagation
+    checkpoint_id: cp4_cross_surface_propagation
     fixture_kind: sdk_callback_cross_surface
     base_failure_signal: base lacks independent own and remote displayed status streams
     runtime_oracle:
@@ -789,6 +864,7 @@ cases:
   - id: us_state_024_status_text_never_leaks_to_timeline
     title: 时间线状态更新后仍只显示 emoji 不泄露文本
     functional_area: timeline
+    checkpoint_id: cp5_timeline_and_active_call_precedence
     fixture_kind: declarative_render_plus_sdk_callback
     base_failure_signal: base lacks final timeline displayed-status rendering
     runtime_oracle:
@@ -829,6 +905,7 @@ cases:
   - id: us_state_025_save_retry_after_failure_uses_latest_draft
     title: 保存失败后的重试使用最新草稿而不是失败时的旧 payload
     functional_area: failure_recovery
+    checkpoint_id: cp3_persistence_and_retry
     fixture_kind: sdk_failure_then_user_edit
     base_failure_signal: base lacks final save/retry state machine
     runtime_oracle:
@@ -880,6 +957,7 @@ cases:
   - id: us_state_026_call_status_restore_manual_status
     title: 通话临时状态结束后恢复进入通话前的手动状态
     functional_area: persistence
+    checkpoint_id: cp5_timeline_and_active_call_precedence
     fixture_kind: call_state_side_effect
     base_failure_signal: base lacks final in-call displayed status lifecycle
     runtime_oracle:

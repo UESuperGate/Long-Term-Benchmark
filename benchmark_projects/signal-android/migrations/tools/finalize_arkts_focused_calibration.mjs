@@ -12,9 +12,10 @@ const controls = read('provenance/arkts-control-audit.json');
 const parity = read('provenance/arkts-transition-parity.json');
 const summary = report => ({ passed: report.semantic.passed, failed: report.semantic.failed, notScored: report.semantic.notScored, total: report.semantic.total });
 const sha256 = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-const expected = JSON.stringify({ passed: 0, failed: 10, notScored: 0, total: 10 });
+const totalCases = read('canonical/transitions.json').cases.length;
+const expected = JSON.stringify({ passed: 0, failed: totalCases, notScored: 0, total: totalCases });
 if (JSON.stringify(summary(base)) !== expected) throw new Error('ArkTS base polarity mismatch');
-if (JSON.stringify(summary(final)) !== JSON.stringify({ passed: 10, failed: 0, notScored: 0, total: 10 })) throw new Error('ArkTS final polarity mismatch');
+if (JSON.stringify(summary(final)) !== JSON.stringify({ passed: totalCases, failed: 0, notScored: 0, total: totalCases })) throw new Error('ArkTS final polarity mismatch');
 if (!parity.valid || controls.status !== 'passed') throw new Error('ArkTS parity or controls failed');
 const summaryPath = path.join(migration, 'provenance', 'arkts-calibration-summary.json');
 const payload = {

@@ -50,7 +50,10 @@ private val caseIds = listOf(
   "sm_state_007_select_all_toggle",
   "sm_state_008_request_multi_delete",
   "sm_state_009_cancel_multi_delete",
-  "sm_state_010_confirm_multi_delete"
+  "sm_state_010_confirm_multi_delete",
+  "sm_state_011_install_notifies_linked_devices",
+  "sm_state_012_drag_reorder_upward_persists",
+  "sm_state_013_deselect_last_exits_multiselect"
 )
 
 fun main() {

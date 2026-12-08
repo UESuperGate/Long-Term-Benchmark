@@ -45,20 +45,20 @@ migrations/<task-id>/
 }
 ```
 
-Bindings may change framework-specific setup, event dispatch, and observation paths. They must not change `given`, `event`, `expected`, invariants, case grouping, or digest.
+Bindings may change framework-specific setup, event dispatch, and observation paths. They must not change `given`, `event`, `expected`, invariants, case grouping, `checkpointId` / `checkpoints` mapping, or digest.
 
 When a reviewed correction changes canonical semantics, promote `canonical/transitions.json` and `arkts/bindings.json` as one audited revision. Preserve before/after files and hashes, require every active binding row to reference the promoted case identity and digest, and reject a state where only one active file matches the audited after-version.
 
 ## Four-Way Calibration
 
-For `N` canonical cases:
+For `N` canonical cases partitioned into `M` independent subtask checkpoints:
 
 | Platform | Role | Required semantic result |
 | --- | --- | --- |
-| Android | base | `0/N` pass, `N/N` fail |
-| Android | ground-truth final | `N/N` pass |
-| ArkTS | base | `0/N` pass, `N/N` fail |
-| ArkTS | ground-truth final | `N/N` pass |
+| Android | base | `0/N` pass, `N/N` fail (`0/M` checkpoints) |
+| Android | ground-truth final | `N/N` pass (`M/M` checkpoints) |
+| ArkTS | base | `0/N` pass, `N/N` fail (`0/M` checkpoints) |
+| ArkTS | ground-truth final | `N/N` pass (`M/M` checkpoints) |
 
 Every row must be scored. A compile or adapter failure is a calibration defect until repaired.
 
@@ -168,3 +168,9 @@ base into a Back-only screen by removing direct-chat or room-creation routes.
 Keeping their source files as unreachable code does not preserve that behavior.
 A minimal staged overlay may expose this gap, but cannot be promoted as a faithful
 base/final migration until the required common paths are actually wired.
+
+## Live Foreground Page Mounting
+
+- **Android API 37**: `LtbOwnerInstrumentation` launches the candidate's launcher `Activity` with `ltbManagedByHarness = true`. The Activity exposes `pageOwner()` and `renderLiveState(stepLabel, snapshotJson)`, guards preview `mount`/`dispatch`/`snapshot` with `if (!managed)`, renders live snapshots on the UI thread across every step, and must report `mounted == true && activityMounted == true` (`!isFinishing && !isDestroyed`). Install API 37 APKs with `adb install --no-streaming -r -t`.
+- **ArkTS API 23**: `EntryAbility` sets `AppStorage.setOrCreate('appManagedByHarness', true)` when started with a `caseKey`. `pages/Index.ets` binds `@StorageProp('appManagedByHarness')`, `@StorageProp('appLiveStep')`, and `@StorageProp('appLiveSummary')`, registers `appScreenOwner`, skips preview `mount` when `managedByHarness` is true, and `LtbProbe` updates `appLiveHeadline`/`appLiveStep`/`appLiveSummary` with real frame pauses, requiring `mounted == true && uiRendered == true` (`renderedFrames > 0`).
+- Detached or immediately-exiting runs that bypass live page mounting must fail calibration as `not_scored`.
