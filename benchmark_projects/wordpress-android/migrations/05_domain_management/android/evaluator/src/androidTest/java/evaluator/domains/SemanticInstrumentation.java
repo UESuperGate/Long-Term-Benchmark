@@ -3,18 +3,30 @@ package evaluator.domains;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Base64;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class SemanticInstrumentation extends Instrumentation {
+    private static final Pattern TEMPLATE_PATTERN = Pattern.compile("\\{([A-Za-z0-9_]+)\\}");
     private Bundle arguments;
 
     @Override public void onCreate(Bundle arguments) {
@@ -41,8 +53,16 @@ public final class SemanticInstrumentation extends Instrumentation {
 
     private JSONObject runCase(JSONObject canonical) throws Exception {
         String packageName = getTargetContext().getPackageName();
-        Intent intent = new Intent().setClassName(packageName, packageName + ".DomainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        String uiMode = canonical.optString("uiInteractionMode", "");
+        JSONObject uiActions = canonical.optJSONObject("uiActions");
+        long visualDelayMs = canonical.optLong("visualDelayMs", "real_ui".equals(uiMode) ? 120L : 25L);
+        JSONArray uiInteractions = new JSONArray();
+
+        Intent intent = new Intent().setClassName(packageName, packageName + ".DomainActivity")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         Activity activity = startActivitySync(intent);
+        waitForIdleSync();
+        boolean activityMounted = activity != null && !activity.isFinishing() && !activity.isDestroyed();
         Object owner = onMain(() -> activity.getClass().getMethod("pageOwner").invoke(activity));
         Class<?> ownerClass = owner.getClass();
         Class<?> backendType = nested(ownerClass, "Backend");
@@ -54,22 +74,34 @@ public final class SemanticInstrumentation extends Instrumentation {
         Object effectSink = Proxy.newProxyInstance(sinkType.getClassLoader(), new Class<?>[]{sinkType}, sink);
         onMain(() -> {
             ownerClass.getMethod("configure", backendType, sinkType).invoke(owner, backend, effectSink);
-            return null;
-        });
-        Method invoke = ownerClass.getMethod("invoke", String.class, JSONObject.class);
-
-        establishGiven(activity, given, canonical.optJSONArray("setup"), owner, invoke, sink);
-        JSONObject before = onMain(() -> snapshot(ownerClass, owner));
-        JSONObject event = new JSONObject(canonical.getJSONObject("event").toString());
-        enrichEvent(event, given);
-        invokeOnMain(activity, owner, invoke, event.getString("name"), event);
-        onMain(() -> {
             activity.getClass().getMethod("render").invoke(activity);
             return null;
         });
+        waitForIdleSync();
+        Method invoke = ownerClass.getMethod("invoke", String.class, JSONObject.class);
+        int[] renderedFrames = new int[]{1};
+
+        establishGiven(activity, given, owner, invoke, renderedFrames, visualDelayMs);
+        runSetup(activity, canonical.optJSONArray("setup"), given, owner, invoke, sink, uiMode, uiActions, uiInteractions, visualDelayMs, renderedFrames);
+
+        JSONObject before = onMain(() -> snapshot(ownerClass, owner));
+        JSONObject event = new JSONObject(canonical.getJSONObject("event").toString());
+        enrichEvent(event, given);
+        String eventName = event.getString("name");
+        JSONObject eventActionSpec = ("real_ui".equals(uiMode) && uiActions != null) ? uiActions.optJSONObject(eventName) : null;
+        if (eventActionSpec != null) {
+            performUiAction(activity, eventName, eventActionSpec, event, uiInteractions, visualDelayMs);
+            waitForIdleSync();
+            renderedFrames[0] += 1;
+        } else {
+            invokeOnMain(owner, invoke, eventName, event);
+            renderOnMain(activity, visualDelayMs, renderedFrames);
+        }
+
         JSONObject after = onMain(() -> snapshot(ownerClass, owner));
         JSONObject observed = new JSONObject().put("state", after.getJSONObject("state")).put("effects", sink.snapshot());
         JSONArray checks = invariantChecks(canonical, before, after, observed, fixture);
+        boolean endMounted = !activity.isFinishing() && !activity.isDestroyed();
         JSONObject payload = new JSONObject()
             .put("schemaVersion", 2)
             .put("taskId", "05_domain_management")
@@ -78,6 +110,8 @@ public final class SemanticInstrumentation extends Instrumentation {
             .put("event", canonical.getJSONObject("event"))
             .put("givenEstablished", true)
             .put("commonEntryObserved", true)
+            .put("activityMounted", activityMounted && endMounted)
+            .put("renderedFrames", renderedFrames[0])
             .put("entryOwner", packageName + ".DomainActivity")
             .put("before", before)
             .put("after", after)
@@ -94,7 +128,16 @@ public final class SemanticInstrumentation extends Instrumentation {
                 .put("activityClass", activity.getClass().getName())
                 .put("excludedSetupEffects", sink.excludedSnapshot())
                 .put("renderedSummary", true));
-        onMain(() -> { activity.finish(); return null; });
+        if ("real_ui".equals(uiMode)) {
+            payload.put("uiInteractionMode", "real_ui");
+            payload.put("uiInteractions", uiInteractions);
+        }
+        onMain(() -> {
+            if (!activity.isFinishing() && !activity.isDestroyed()) {
+                activity.finish();
+            }
+            return null;
+        });
         return payload;
     }
 
@@ -113,8 +156,18 @@ public final class SemanticInstrumentation extends Instrumentation {
         return value.get();
     }
 
-    private void invokeOnMain(Activity activity, Object owner, Method invoke, String name, JSONObject event) throws Exception {
+    private void invokeOnMain(Object owner, Method invoke, String name, JSONObject event) throws Exception {
         onMain(() -> { invoke.invoke(owner, name, event); return null; });
+    }
+
+    private void renderOnMain(Activity activity, long settleMs, int[] renderedFrames) throws Exception {
+        onMain(() -> {
+            activity.getClass().getMethod("render").invoke(activity);
+            return null;
+        });
+        waitForIdleSync();
+        if (settleMs > 0L) Thread.sleep(settleMs);
+        renderedFrames[0] += 1;
     }
 
     private static Class<?> nested(Class<?> owner, String simpleName) {
@@ -129,35 +182,56 @@ public final class SemanticInstrumentation extends Instrumentation {
             .put("state", ownerClass.getMethod("snapshot").invoke(owner));
     }
 
-    private void establishGiven(Activity activity, JSONObject given, JSONArray setup, Object owner, Method invoke,
-        RecordingSink sink) throws Exception {
+    private void establishGiven(Activity activity, JSONObject given, Object owner, Method invoke,
+        int[] renderedFrames, long visualDelayMs) throws Exception {
+        boolean changed = false;
         JSONArray sequence = given.optJSONArray("querySequence");
         if (sequence != null) {
             for (int i = 0; i < sequence.length(); i++) {
                 JSONObject input = sequence.getJSONObject(i);
-                invokeOnMain(activity, owner, invoke, "enterRemoteQuery", new JSONObject().put("name", "enterRemoteQuery")
+                invokeOnMain(owner, invoke, "enterRemoteQuery", new JSONObject().put("name", "enterRemoteQuery")
                     .put("query", input.getString("query")).put("atMs", input.getLong("atMs")));
+                changed = true;
             }
         }
         if (given.has("proposal")) {
-            invokeOnMain(activity, owner, invoke, "showProposals", new JSONObject().put("name", "showProposals")
+            invokeOnMain(owner, invoke, "showProposals", new JSONObject().put("name", "showProposals")
                 .put("proposals", new JSONArray().put(given.getJSONObject("proposal"))));
+            changed = true;
         }
         if (given.has("checkout")) {
-            invokeOnMain(activity, owner, invoke, "openCheckout", new JSONObject().put("name", "openCheckout")
+            invokeOnMain(owner, invoke, "openCheckout", new JSONObject().put("name", "openCheckout")
                 .put("checkout", given.getJSONObject("checkout")));
+            changed = true;
         }
         if (given.has("detailsWebView")) {
-            invokeOnMain(activity, owner, invoke, "openDetails", new JSONObject().put("name", "openDetails")
+            invokeOnMain(owner, invoke, "openDetails", new JSONObject().put("name", "openDetails")
                 .put("managedDomain", given.getString("managedDomain"))
                 .put("currentUrl", given.getJSONObject("detailsWebView").getString("currentUrl")));
+            changed = true;
         }
+        if (changed) {
+            renderOnMain(activity, visualDelayMs, renderedFrames);
+        }
+    }
+
+    private void runSetup(Activity activity, JSONArray setup, JSONObject given, Object owner, Method invoke,
+        RecordingSink sink, String uiMode, JSONObject uiActions, JSONArray uiInteractions,
+        long visualDelayMs, int[] renderedFrames) throws Exception {
         if (setup == null) return;
         for (int i = 0; i < setup.length(); i++) {
             JSONObject action = new JSONObject(setup.getJSONObject(i).toString());
             String name = action.getString("name");
             if ("openPurchaseModeFromProposal".equals(name)) action.put("proposal", given.getJSONObject("selectedProposal"));
-            invokeOnMain(activity, owner, invoke, name, action);
+            JSONObject actionSpec = ("real_ui".equals(uiMode) && uiActions != null) ? uiActions.optJSONObject(name) : null;
+            if (actionSpec != null) {
+                performUiAction(activity, name, actionSpec, action, uiInteractions, visualDelayMs);
+                waitForIdleSync();
+                renderedFrames[0] += 1;
+            } else {
+                invokeOnMain(owner, invoke, name, action);
+                renderOnMain(activity, visualDelayMs, renderedFrames);
+            }
             if ("openDomainManagementWithLoadedDomains".equals(name)) sink.discardLatest("fetchAllDomains");
             if ("openPurchaseModeFromProposal".equals(name)) sink.discardLatest("openPurchaseDomain");
         }
@@ -166,6 +240,208 @@ public final class SemanticInstrumentation extends Instrumentation {
     private static void enrichEvent(JSONObject event, JSONObject given) throws Exception {
         String name = event.optString("name");
         if ("requestDetailsNavigation".equals(name)) event.put("requestedUrl", given.optString("requestedUrl"));
+    }
+
+    private static String resolveTemplate(String template, JSONObject step) {
+        Matcher matcher = TEMPLATE_PATTERN.matcher(template);
+        StringBuffer sb = new StringBuffer();
+        while (matcher.find()) {
+            String field = matcher.group(1);
+            String value = (step.has(field) && !step.isNull(field)) ? String.valueOf(step.opt(field)) : "";
+            matcher.appendReplacement(sb, Matcher.quoteReplacement(value));
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
+    }
+
+    private View findVisibleViewById(Activity activity, String targetId) throws Exception {
+        return onMain(() -> {
+            View root = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+            return root == null ? null : walkView(root, targetId);
+        });
+    }
+
+    private static View walkView(View view, String targetId) {
+        if (view.getVisibility() != View.VISIBLE || !view.isShown()) return null;
+        CharSequence cd = view.getContentDescription();
+        Object tag = view.getTag();
+        if (((cd != null && targetId.equals(cd.toString())) || (tag != null && targetId.equals(tag.toString())))
+            && view.getWidth() > 0 && view.getHeight() > 0) {
+            return view;
+        }
+        if (view instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View hit = walkView(group.getChildAt(i), targetId);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    private float[] scrollIntoViewAndCenter(View view) throws Exception {
+        onMain(() -> {
+            view.requestRectangleOnScreen(new Rect(0, 0, view.getWidth(), view.getHeight()), true);
+            return null;
+        });
+        waitForIdleSync();
+        int[] loc = onMain(() -> {
+            int[] xy = new int[2];
+            view.getLocationOnScreen(xy);
+            return xy;
+        });
+        return new float[]{loc[0] + view.getWidth() / 2f, loc[1] + view.getHeight() / 2f};
+    }
+
+    private View obscuringViewAt(Activity activity, View target, float x, float y) throws Exception {
+        return onMain(() -> {
+            Set<View> chain = new HashSet<>();
+            Object parent = target;
+            while (parent instanceof View v) {
+                chain.add(v);
+                parent = v.getParent();
+            }
+            int[] loc = new int[2];
+            View node = activity.getWindow() != null ? activity.getWindow().getDecorView() : null;
+            while (node instanceof ViewGroup group && node != target) {
+                View next = null;
+                for (int idx = group.getChildCount() - 1; idx >= 0; idx--) {
+                    View child = group.getChildAt(idx);
+                    if (child.getVisibility() != View.VISIBLE) continue;
+                    child.getLocationOnScreen(loc);
+                    if (x >= loc[0] && x < loc[0] + child.getWidth() && y >= loc[1] && y < loc[1] + child.getHeight()) {
+                        next = child;
+                        break;
+                    }
+                }
+                if (next == null) break;
+                if (!chain.contains(next)) return next;
+                node = next;
+            }
+            return null;
+        });
+    }
+
+    private static String describeView(View view) {
+        String name = null;
+        if (view.getId() != View.NO_ID) {
+            try { name = view.getResources().getResourceEntryName(view.getId()); }
+            catch (Exception ignored) { }
+        }
+        return view.getClass().getName() + (name != null ? "#" + name : "");
+    }
+
+    private static boolean recordObscured(JSONArray uiInteractions, String stepName, String mode, String targetId,
+        float x, float y, View by) throws Exception {
+        uiInteractions.put(new JSONObject()
+            .put("step", stepName)
+            .put("mode", mode)
+            .put("targetId", targetId)
+            .put("found", true)
+            .put("performed", false)
+            .put("obscured", true)
+            .put("obscuredBy", describeView(by))
+            .put("x", (double) x)
+            .put("y", (double) y));
+        return false;
+    }
+
+    private void injectTap(float x, float y) throws Exception {
+        long now = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        getUiAutomation().injectInputEvent(down, true);
+        down.recycle();
+        Thread.sleep(30L);
+        MotionEvent up = MotionEvent.obtain(now, now + 30L, MotionEvent.ACTION_UP, x, y, 0);
+        up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        getUiAutomation().injectInputEvent(up, true);
+        up.recycle();
+        waitForIdleSync();
+    }
+
+    private boolean performUiAction(Activity activity, String stepName, JSONObject spec, JSONObject step,
+        JSONArray uiInteractions, long visualDelayMs) throws Exception {
+        String type = spec.getString("type");
+        if ("click".equals(type)) {
+            String targetId = resolveTemplate(spec.getString("targetId"), step);
+            View view = findVisibleViewById(activity, targetId);
+            if (view == null) {
+                uiInteractions.put(new JSONObject()
+                    .put("step", stepName)
+                    .put("mode", "android_touch")
+                    .put("targetId", targetId)
+                    .put("found", false)
+                    .put("performed", false));
+                return false;
+            }
+            float[] center = scrollIntoViewAndCenter(view);
+            View obscurer = obscuringViewAt(activity, view, center[0], center[1]);
+            if (obscurer != null) {
+                return recordObscured(uiInteractions, stepName, "android_touch", targetId, center[0], center[1], obscurer);
+            }
+            injectTap(center[0], center[1]);
+            if (visualDelayMs > 0L) Thread.sleep(visualDelayMs);
+            uiInteractions.put(new JSONObject()
+                .put("step", stepName)
+                .put("mode", "android_touch")
+                .put("targetId", targetId)
+                .put("found", true)
+                .put("performed", true)
+                .put("x", (double) center[0])
+                .put("y", (double) center[1]));
+            return true;
+        }
+        if ("inputText".equals(type)) {
+            String targetId = resolveTemplate(spec.getString("targetId"), step);
+            String field = spec.getString("field");
+            String text = step.optString(field, "");
+            View view = findVisibleViewById(activity, targetId);
+            if (!(view instanceof EditText)) {
+                uiInteractions.put(new JSONObject()
+                    .put("step", stepName)
+                    .put("mode", "android_input")
+                    .put("targetId", targetId)
+                    .put("found", false)
+                    .put("performed", false));
+                return false;
+            }
+            float[] center = scrollIntoViewAndCenter(view);
+            View obscurer = obscuringViewAt(activity, view, center[0], center[1]);
+            if (obscurer != null) {
+                return recordObscured(uiInteractions, stepName, "android_input", targetId, center[0], center[1], obscurer);
+            }
+            injectTap(center[0], center[1]);
+            View latest = findVisibleViewById(activity, targetId);
+            EditText edit = (latest instanceof EditText et) ? et : (EditText) view;
+            onMain(() -> {
+                edit.requestFocus();
+                edit.setText(text);
+                if (edit.getText() != null) edit.setSelection(edit.getText().length());
+                return null;
+            });
+            waitForIdleSync();
+            if (visualDelayMs > 0L) Thread.sleep(visualDelayMs);
+            uiInteractions.put(new JSONObject()
+                .put("step", stepName)
+                .put("mode", "android_input")
+                .put("targetId", targetId)
+                .put("found", true)
+                .put("performed", true)
+                .put("x", (double) center[0])
+                .put("y", (double) center[1])
+                .put("textLength", text.length()));
+            return true;
+        }
+        if ("sequence".equals(type)) {
+            JSONArray sub = spec.getJSONArray("actions");
+            for (int idx = 0; idx < sub.length(); idx++) {
+                if (!performUiAction(activity, stepName, sub.getJSONObject(idx), step, uiInteractions, visualDelayMs)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        throw new IllegalArgumentException("Unsupported uiAction type: " + type);
     }
 
     private static JSONArray invariantChecks(JSONObject canonical, JSONObject before, JSONObject after,

@@ -23,6 +23,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cleanup_emulator_apps import cleanup_task_apps  # noqa: E402
 from ltb_checkpoints import score_checkpoints  # noqa: E402
+from ltb_paths import android_sdk, hvigorw, java_home, ohpm_bin_dir, openharmony_sdk  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,10 +32,6 @@ MODEL = "aisecurity-deepseek/deepseek-v4.1-flash"
 HISTORICAL_MODELS = ("minimax-token-plan/MiniMax-M3",)
 MIN_FREE_BYTES = 8 * 1024**3
 BUILD_LOCK = Path("/tmp/long-term-benchmark-android-full-build.lock")
-HVIGOR = Path("/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw")
-ANDROID_SDK = Path.home() / "Library/Android/sdk"
-OH_SDK = Path.home() / "Library/OpenHarmony/Sdk"
-JAVA_HOME = Path("/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home")
 
 
 def load(path: Path) -> dict[str, Any]:
@@ -93,28 +90,37 @@ def public_transitions(contract: dict[str, Any], public_case_ids: list[str] | No
 
 
 def environment(overrides: dict[str, str] | None = None) -> dict[str, str]:
+    """Build a child-process env. Existing shell exports win over discovered defaults."""
     env = os.environ.copy()
-    env.update(
-        {
-            "JAVA_HOME": str(JAVA_HOME),
-            "ANDROID_HOME": str(ANDROID_SDK),
-            "ANDROID_SDK_ROOT": str(ANDROID_SDK),
-            "DEVECO_SDK_HOME": str(OH_SDK),
-        }
+    jdk = Path(env["JAVA_HOME"]) if env.get("JAVA_HOME") else java_home()
+    sdk = Path(env["ANDROID_HOME"]) if env.get("ANDROID_HOME") else (
+        Path(env["ANDROID_SDK_ROOT"]) if env.get("ANDROID_SDK_ROOT") else android_sdk()
     )
-    env["PATH"] = os.pathsep.join(
-        [
-            str(JAVA_HOME / "bin"),
-            str(ANDROID_SDK / "platform-tools"),
-            str(HVIGOR.parent),
-            "/Applications/DevEco-Studio.app/Contents/tools/ohpm/bin",
-            env.get("PATH", ""),
-        ]
+    oh_sdk = Path(env["DEVECO_SDK_HOME"]) if env.get("DEVECO_SDK_HOME") else (
+        Path(env["OHOS_BASE_SDK_HOME"]) if env.get("OHOS_BASE_SDK_HOME") else openharmony_sdk()
     )
+    hvigor = Path(env["HVIGORW"]) if env.get("HVIGORW") else hvigorw()
+    ohpm_dir = ohpm_bin_dir()
+    env.setdefault("JAVA_HOME", str(jdk))
+    env.setdefault("ANDROID_HOME", str(sdk))
+    env.setdefault("ANDROID_SDK_ROOT", str(sdk))
+    env.setdefault("DEVECO_SDK_HOME", str(oh_sdk))
+    env.setdefault("OHOS_BASE_SDK_HOME", str(oh_sdk))
+    env.setdefault("HVIGORW", str(hvigor))
+    path_prefix = [str(jdk / "bin"), str(sdk / "platform-tools"), str(hvigor.parent)]
+    if ohpm_dir is not None:
+        path_prefix.append(str(ohpm_dir))
+    env["PATH"] = os.pathsep.join([*path_prefix, env.get("PATH", "")])
     if overrides:
-        env.update({key: str(value) for key, value in overrides.items()})
-        if "JAVA_HOME" in overrides:
-            env["PATH"] = os.pathsep.join([str(Path(overrides["JAVA_HOME"]) / "bin"), env["PATH"]])
+        # Ignore machine-absolute JAVA_HOME overrides; prefer shell / discovered JDK.
+        cleaned = {
+            key: str(value)
+            for key, value in overrides.items()
+            if not (key == "JAVA_HOME" and str(value).startswith("/Applications/DevEco-Studio.app/"))
+        }
+        env.update(cleaned)
+        if "JAVA_HOME" in cleaned:
+            env["PATH"] = os.pathsep.join([str(Path(cleaned["JAVA_HOME"]) / "bin"), env["PATH"]])
     return env
 
 

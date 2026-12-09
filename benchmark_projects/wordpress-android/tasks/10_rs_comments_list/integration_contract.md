@@ -71,6 +71,31 @@ legacy list, and by the owner: `snackbar` (`message` key — `no_network_message
 `comments_rs_moderation_failed_single`, `comments_rs_moderation_failed_multiple` or the server message —
 `args`, `actionLabel` `retry` or null) and `openCommentDetail` (`commentId`).
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android, `contentDescription` and `tag`) and `pages/Index` (ArkTS, `.id(...)`) must render real interactive controls bound directly to `CommentsScreenOwner` so the evaluator drives every user action via real on-screen touch, long-press, and text input events (`uiInteractionMode: "real_ui"`):
+
+| Control ID | Action | Notes |
+|---|---|---|
+| `wp_open_comments_btn` | Open comments screen (`openComments`) | Always available in the top bar |
+| `comments_tab_{tab}` | Switch tab (`selectTab`: `ALL`, `PENDING`, `APPROVED`, `SPAM`, `TRASHED`) | Shown in tab bar when comments screen is open |
+| `comment_row_{commentId}` | Tap (`tapComment`) & long-press (`longPressComment`) a comment row | Click opens detail or toggles selection; long-click toggles selection (`setOnLongClickListener { ...; true }` / `.gesture(LongPressGesture()...)`) |
+| `comments_select_id_input` | Enter comment ID (`longPressComment` helper) | Compact `EditText` / `TextInput` for off-page comment ID selection (`longClickOrInputThenClick`) |
+| `comments_select_id_btn` | Submit comment ID selection (`longPressComment` helper) | Dispatches `longPressComment` for `comments_select_id_input` |
+| `comments_pull_refresh_btn` | Pull to refresh (`pullToRefresh`) | Visible deterministic refresh button in action bar |
+| `comments_load_more_btn` | Scroll to end / load next page (`scrollToEnd`) | Visible deterministic load-more button at list footer |
+| `comments_open_search_btn` | Open search mode (`openSearch`) | Shown in action bar when search is inactive (`rs` list) |
+| `comments_search_input` | Type search query (`typeSearch`, field `query`) | `EditText` / `TextInput` shown when search is active |
+| `comments_search_clear_btn` | Clear search input (`typeSearch` helper) | Shown alongside `comments_search_input` |
+| `comments_close_search_btn` | Close search mode (`closeSearch`) | Shown alongside `comments_search_input` |
+| `comments_clear_selection_btn` | Clear selection (`clearSelection`) | Shown in selection bar when `selectedIds` is non-empty |
+| `comments_batch_action_{action}` | Trigger batch moderation (`batchAction`: `APPROVE`, `UNAPPROVE`, `SPAM`, `NOT_SPAM`, `TRASH`, `UNTRASH`, `DELETE`) | Shown in selection bar when `selectedIds` is non-empty; respects `selectionActions` enabled state |
+| `comments_confirm_pending_btn` | Confirm destructive moderation (`confirmPendingAction`) | Shown in pending confirmation banner |
+| `comments_dismiss_pending_btn` | Dismiss destructive moderation (`dismissPendingAction`) | Shown in pending confirmation banner |
+| `comments_snackbar_action_btn` | Tap snackbar retry action (`snackbarAction`) | Shown when the active snackbar has an `actionLabel` |
+
+External environment and fixture steps (`clockAdvance`, `networkChanged`, `serverRespond`, `serverRespondAll`, `serverFailNextList`, `serverInsertComment`) are dispatched directly through `CommentsScreenOwner.dispatch(...)`.
+
 ## Build
 
 Run only the build command given in the prompt. The evaluator builds and runs its own instrumentation

@@ -25,6 +25,10 @@ public final class DomainPageOwner {
     private long latestQueryAtMs;
     private int fetchCount;
     private int cartCount;
+    private boolean purchaseActive;
+    private boolean detailsActive;
+    private String managedDomain = "";
+    private String acknowledgedCartErrorFrom = "";
     private final List<String> trace = new ArrayList<>();
 
     public void configure(Backend backend, EffectSink effects) {
@@ -38,6 +42,10 @@ public final class DomainPageOwner {
         latestQueryAtMs = 0;
         fetchCount = 0;
         cartCount = 0;
+        purchaseActive = false;
+        detailsActive = false;
+        managedDomain = "";
+        acknowledgedCartErrorFrom = "";
         trace.clear();
         trace.add("DomainActivity.onCreate");
     }
@@ -47,6 +55,8 @@ public final class DomainPageOwner {
         switch (name) {
             case "openDomainManagementThenTapAddDomain" -> openManagementAndSearch(false);
             case "openDomainManagementThenTapFindDomain" -> openManagementAndSearch(true);
+            case "tapAddDomain" -> tapAddOrFindDomain(false);
+            case "tapFindDomain" -> tapAddOrFindDomain(true);
             case "openDomainManagement", "openDomainManagementWithLoadedDomains" -> loadDomains();
             case "waitForListError", "waitForFilteredState", "waitForCartError" -> { }
             case "tapRetry" -> retryDomains();
@@ -58,6 +68,7 @@ public final class DomainPageOwner {
             case "tapProposedDomain" -> tapProposal(event.optString("domain"));
             case "openPurchaseModeFromProposal" -> openPurchase(event.optJSONObject("proposal"));
             case "selectNewDomainMode" -> selectDomainOnly();
+            case "acknowledgeCartError" -> acknowledgeCartError();
             case "acknowledgeCartErrorThenRetryNewDomain" -> retryDomainOnlyCart();
             case "openCheckout" -> openCheckout(event.optJSONObject("checkout"));
             case "returnCheckoutResult" -> returnCheckout(event.optJSONObject("result"));
@@ -84,8 +95,7 @@ public final class DomainPageOwner {
         }
     }
 
-    private void openManagementAndSearch(boolean emptyAction) throws Exception {
-        loadDomains();
+    private void tapAddOrFindDomain(boolean emptyAction) throws Exception {
         String listState = state.optString("listState");
         if (!("complete".equals(listState) || "empty".equals(listState))) return;
         effects.emit(new JSONObject().put("name", "openNewDomainSearch").put("count", 1));
@@ -96,6 +106,11 @@ public final class DomainPageOwner {
             state = new JSONObject().put("listState", "complete").put("visibleDomains", domainNames(storedDomains))
                 .put("addDomainEnabled", true).put("destination", "new_domain_search");
         }
+    }
+
+    private void openManagementAndSearch(boolean emptyAction) throws Exception {
+        loadDomains();
+        tapAddOrFindDomain(emptyAction);
     }
 
     private void retryDomains() throws Exception {
@@ -161,6 +176,8 @@ public final class DomainPageOwner {
     }
 
     private void openPurchase(JSONObject proposal) throws Exception {
+        purchaseActive = true;
+        acknowledgedCartErrorFrom = "";
         selectedProposal = proposal == null ? new JSONObject() : new JSONObject(proposal.toString());
         JSONObject selected = new JSONObject().put("productId", selectedProposal.optInt("productId"))
             .put("domain", selectedProposal.optString("domain"))
@@ -175,36 +192,51 @@ public final class DomainPageOwner {
     }
 
     private JSONObject submitDomainOnlyCart() throws Exception {
-        String domain = selectedProposal.optString("domain");
+        String domain = selectedProposal == null ? "" : selectedProposal.optString("domain");
         cartCount += 1;
         effects.emit(new JSONObject().put("name", "createCart").put("mode", "domain_only").put("domain", domain).put("count", cartCount));
         return backend.createCart("domain_only", domain);
     }
 
     private void selectDomainOnly() throws Exception {
+        String retryFrom = acknowledgedCartErrorFrom;
+        acknowledgedCartErrorFrom = "";
         state = new JSONObject().put("purchaseUiState", "submitting_domain_only_cart");
         JSONObject response = submitDomainOnlyCart();
-        state = new JSONObject().put("purchaseUiState", "error".equals(response.optString("type")) ? "error_submitting_cart" : "initial");
-    }
-
-    private void retryDomainOnlyCart() throws Exception {
-        String before = state.optString("purchaseUiState");
-        state = new JSONObject().put("purchaseUiState", "initial");
-        JSONObject response = submitDomainOnlyCart();
         if ("success".equals(response.optString("type"))) {
-            String domain = selectedProposal.optString("domain");
+            String domain = selectedProposal == null ? "" : selectedProposal.optString("domain");
             effects.emit(new JSONObject().put("name", "openDomainCheckout").put("domain", domain).put("count", 1));
-            state = new JSONObject().put("beforeRetry", before)
-                .put("statesAfterEvent", new JSONArray().put("initial").put("submitting_domain_only_cart").put("initial"))
-                .put("destination", "domain_checkout").put("checkoutDomain", domain);
+            if (!retryFrom.isEmpty()) {
+                state = new JSONObject().put("beforeRetry", retryFrom)
+                    .put("statesAfterEvent", new JSONArray().put("initial").put("submitting_domain_only_cart").put("initial"))
+                    .put("destination", "domain_checkout").put("checkoutDomain", domain);
+            } else {
+                state = new JSONObject().put("destination", "domain_checkout").put("checkoutDomain", domain);
+            }
+        } else {
+            state = new JSONObject().put("purchaseUiState", "error_submitting_cart");
         }
     }
 
+    private void acknowledgeCartError() throws Exception {
+        String current = state.optString("purchaseUiState");
+        if (!"error_submitting_cart".equals(current)) return;
+        acknowledgedCartErrorFrom = current;
+        state = new JSONObject().put("purchaseUiState", "initial");
+    }
+
+    private void retryDomainOnlyCart() throws Exception {
+        acknowledgeCartError();
+        selectDomainOnly();
+    }
+
     private void openCheckout(JSONObject checkout) throws Exception {
+        purchaseActive = true;
         state = new JSONObject().put("purchaseScreenOpen", true).put("checkout", checkout == null ? new JSONObject() : checkout);
     }
 
     private void returnCheckout(JSONObject result) throws Exception {
+        purchaseActive = false;
         boolean canceled = result != null && result.optBoolean("canceled");
         if (!canceled) effects.emit(new JSONObject().put("name", "recordDomainPurchaseCompleted"));
         effects.emit(new JSONObject().put("name", "openDomainManagement").put("count", 1));
@@ -212,21 +244,24 @@ public final class DomainPageOwner {
             .put("checkoutError", false).put("registrationOutcome", canceled ? "canceled" : "completed");
     }
 
-    private void openDetails(String managedDomain, String currentUrl) throws Exception {
+    private void openDetails(String domain, String currentUrl) throws Exception {
+        detailsActive = true;
+        managedDomain = domain == null ? "" : domain;
         state = new JSONObject().put("managedDomain", managedDomain).put("containedWebViewUrl", currentUrl)
             .put("requestedUrlLoadedInContainedWebView", false);
     }
 
     private void requestDetailsNavigation(String requestedUrl) throws Exception {
-        String managed = state.optString("managedDomain");
+        String managed = !managedDomain.isEmpty() ? managedDomain : state.optString("managedDomain");
         boolean allowed = false;
         try {
             URI uri = URI.create(requestedUrl);
+            String path = uri.getPath();
             allowed = "https".equalsIgnoreCase(uri.getScheme()) && "wordpress.com".equalsIgnoreCase(uri.getHost())
-                && uri.getPath().startsWith("/domains/manage/all/" + managed + "/edit/");
+                && path != null && path.startsWith("/domains/manage/all/" + managed + "/edit/");
         } catch (IllegalArgumentException ignored) { }
         if (allowed) {
-            state.put("containedWebViewUrl", requestedUrl).put("requestedUrlLoadedInContainedWebView", true);
+            state = new JSONObject().put("containedWebViewUrl", requestedUrl).put("requestedUrlLoadedInContainedWebView", true);
         } else {
             effects.emit(new JSONObject().put("name", "redirectToExternalBrowser").put("url", requestedUrl).put("count", 1));
             state = new JSONObject().put("containedWebViewUrl", state.optString("containedWebViewUrl"))
@@ -239,6 +274,15 @@ public final class DomainPageOwner {
         if (domains == null) return names;
         for (int i = 0; i < domains.length(); i++) names.put(domains.optJSONObject(i).optString("domain"));
         return names;
+    }
+
+    public JSONArray uiProposals() throws Exception { return copyArray(proposals); }
+    public boolean uiPurchaseActive() { return purchaseActive; }
+    public boolean uiDetailsActive() { return detailsActive; }
+    public String uiManagedDomain() { return managedDomain; }
+    public String uiContainedUrl() { return state.optString("containedWebViewUrl"); }
+    public JSONObject uiSelectedProposal() throws Exception {
+        return selectedProposal == null ? new JSONObject() : new JSONObject(selectedProposal.toString());
     }
 
     private static JSONArray copyArray(JSONArray value) throws Exception { return value == null ? new JSONArray() : new JSONArray(value.toString()); }

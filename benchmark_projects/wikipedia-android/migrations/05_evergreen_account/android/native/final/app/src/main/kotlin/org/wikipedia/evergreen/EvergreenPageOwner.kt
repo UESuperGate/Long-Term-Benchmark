@@ -50,8 +50,13 @@ class EvergreenPageOwner(private val context: Context) {
             input.optJSONArray(key)?.let { array -> for (i in 0 until array.length()) days += array.getString(i) }
         }
         history.replace(days)
+        decision = JSONObject().put("evaluated", false).put("shouldShow", false)
+        decisionAfterRelaunch = null
+        routing = null
         if (input.optBoolean("visible", false) || input.optString("surface") == "account_encouragement") {
             state = JSONObject().put("surface", "account_encouragement").put("visible", true).put("pageIndex", 0)
+        } else {
+            state = JSONObject().put("surface", "main").put("accountEncouragementVisible", false)
         }
     }
 
@@ -60,6 +65,8 @@ class EvergreenPageOwner(private val context: Context) {
             "resumeApplication" -> resumeApplication(false)
             "openExternalArticleDeepLink" -> openExternalArticleDeepLink()
             "pressPermanentCloseAndRelaunch" -> permanentCloseAndRelaunch()
+            "startCreateAccount" -> startCreateAccount()
+            "completeAuthentication" -> completeAuthentication(event.optString("authenticationLeafResult"))
             "createAccountAndCompleteSuccessfully" -> createAccountAndComplete(event.optString("authenticationLeafResult"))
             "maybeLater" -> maybeLater()
         }
@@ -133,6 +140,23 @@ class EvergreenPageOwner(private val context: Context) {
     private fun maybeLater() {
         methods.put("maybeLater")
         effects.put(JSONObject().put("name", "finishAccountEncouragement"))
+        showMain()
+    }
+
+    private fun startCreateAccount() {
+        methods.put("startCreateAccount")
+        effects.put(JSONObject().put("name", "launchRegistrationFirstAuthentication")
+            .put("source", "encourage").put("createAccountFirst", true))
+        state.put("authLeafPending", true)
+    }
+
+    private fun completeAuthentication(result: String) {
+        methods.put("completeAuthentication")
+        if (result == "success_permanent_account") {
+            account = "registered"
+            effects.put(JSONObject().put("name", "finishAccountEncouragementAfterLoginResult").put("result", "success"))
+        }
+        decisionAfterRelaunch = evaluateEligibility()
         showMain()
     }
 

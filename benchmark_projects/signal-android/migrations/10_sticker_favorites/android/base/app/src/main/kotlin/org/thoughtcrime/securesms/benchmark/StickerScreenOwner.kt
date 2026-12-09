@@ -167,6 +167,8 @@ class StickerScreenOwner(@Suppress("unused") private val context: Context) {
                     st.packs.forEach { p ->
                         put(JSONObject()
                             .put("id", p.id)
+                            .put("packKey", p.packKey ?: JSONObject.NULL)
+                            .put("title", p.title ?: JSONObject.NULL)
                             .put("isEmptyFavorites", false)
                             .put("stickerCount", p.stickers.size)
                             .put("stickers", JSONArray().apply {
@@ -199,6 +201,17 @@ class StickerScreenOwner(@Suppress("unused") private val context: Context) {
                 .put("installedPackIds", JSONArray(st.installedPacks.map { it.id.value }))
                 .put("multiSelectEnabled", st.multiSelectEnabled)
                 .put("selectedPackIds", JSONArray(st.selectedPackIds.map { it.value }.sorted()))
+                .put("packs", JSONArray().apply {
+                    (st.blessedPacks + st.notBlessedPacks).forEach { p ->
+                        put(JSONObject()
+                            .put("id", p.id.value)
+                            .put("title", p.record.title)
+                            .put("isBlessed", p.isBlessed)
+                            .put("isInstalled", p.isInstalled)
+                            .put("isSelected", p.id in st.selectedPackIds)
+                            .put("menuItems", JSONArray(act.menuItems(p))))
+                    }
+                })
                 .put("dialog", act.dialog?.let { d ->
                     JSONObject().put("title", d.title).put("body", d.body).put("confirm", d.confirm)
                 } ?: JSONObject.NULL)
@@ -214,6 +227,47 @@ class StickerScreenOwner(@Suppress("unused") private val context: Context) {
             .put("favoriteCount", 0)
             .put("favoriteStickers", JSONArray())
             .put("hiddenPackIds", JSONArray())
+            .put("previewStickers", buildPreviewStickers())
+    }
+
+    private fun buildPreviewStickers(): JSONArray {
+        val out = JSONArray()
+        if (!::database.isInitialized) return out
+        val seen = mutableSetOf<String>()
+        val packKeyById = mutableMapOf<String, String>()
+        database.table("sticker_pack").rows.forEach { row ->
+            val pid = row["pack_id"] as? String
+            val pkey = row["pack_key"] as? String
+            if (pid != null && pkey != null) {
+                packKeyById[pid] = pkey
+            }
+        }
+        database.table("attachment").rows.forEach { row ->
+            val pid = row["sticker_pack_id"] as? String ?: return@forEach
+            val pkey = row["sticker_pack_key"] as? String ?: ""
+            val sid = (row["sticker_id"] as? Number)?.toInt() ?: return@forEach
+            val emoji = row["sticker_emoji"] as? String ?: ""
+            val key = "$pid:$sid"
+            if (seen.add(key)) {
+                out.put(JSONObject().put("packId", pid).put("packKey", pkey).put("stickerId", sid).put("emoji", emoji))
+            }
+        }
+        val countPerPack = mutableMapOf<String, Int>()
+        database.table("sticker").rows.forEach { row ->
+            if ((row["cover"] as? Number)?.toInt() == 1) return@forEach
+            val pid = row["pack_id"] as? String ?: return@forEach
+            val sid = (row["sticker_id"] as? Number)?.toInt() ?: return@forEach
+            val count = countPerPack[pid] ?: 0
+            if (count >= 2) return@forEach
+            val key = "$pid:$sid"
+            if (seen.add(key)) {
+                countPerPack[pid] = count + 1
+                val pkey = packKeyById[pid] ?: ""
+                val emoji = row["emoji"] as? String ?: ""
+                out.put(JSONObject().put("packId", pid).put("packKey", pkey).put("stickerId", sid).put("emoji", emoji))
+            }
+        }
+        return out
     }
 
     fun effects(): JSONArray = JSONArray(log.rows.toString())

@@ -42,6 +42,8 @@ class PlacesGamesFeedOwner(@Suppress("unused") private val context: Context) {
     private lateinit var ui: FixtureUi
     private var homeActivity: HomeActivity? = null
     private var settingsActivity: HomeFeedSettingsActivity? = null
+    private var mounted: Boolean = false
+    private var consumedSnackbarCount: Int = 0
 
     fun mount(given: JSONObject) {
         trace += "PlacesGamesFeedOwner.mount"
@@ -112,6 +114,8 @@ class PlacesGamesFeedOwner(@Suppress("unused") private val context: Context) {
             clock.runUntilIdle()
         }
         log.clear()
+        consumedSnackbarCount = 0
+        mounted = true
     }
 
     private fun openHomeActivity() {
@@ -172,7 +176,10 @@ class PlacesGamesFeedOwner(@Suppress("unused") private val context: Context) {
                 )
             }
             "hideModule" -> homeActivity?.homeFragment?.onHideModule(event.getString("moduleKey"))
-            "tapSnackbarAction" -> ui.tapSnackbarAction()
+            "tapSnackbarAction" -> {
+                consumedSnackbarCount = countSnackbars()
+                ui.tapSnackbarAction()
+            }
             "openForYouModulesSettings" -> {
                 val settings = HomeFeedSettingsActivity()
                 settings.openForYouModules()
@@ -271,4 +278,33 @@ class PlacesGamesFeedOwner(@Suppress("unused") private val context: Context) {
 
     fun effects(): JSONArray = log.rows
     fun invokedMethods(): JSONArray = JSONArray(trace)
+
+    private fun countSnackbars(): Int {
+        var count = 0
+        for (i in 0 until log.rows.length()) {
+            val row = log.rows.optJSONObject(i)
+            if (row?.optString("name") == "snackbar") count++
+        }
+        return count
+    }
+
+    fun uiFeedLanguages(): List<String> =
+        if (!mounted) emptyList() else WikipediaApp.instance.languageState.appLanguageCodes
+
+    fun uiActiveSnackbar(): JSONObject? {
+        if (!mounted) return null
+        var count = 0
+        var latest: JSONObject? = null
+        for (i in 0 until log.rows.length()) {
+            val row = log.rows.optJSONObject(i) ?: continue
+            if (row.optString("name") == "snackbar") {
+                count++
+                latest = row
+            }
+        }
+        if (count <= consumedSnackbarCount || latest == null) return null
+        return JSONObject()
+            .put("message", latest.optString("message", ""))
+            .put("actionLabel", if (latest.isNull("actionLabel")) "" else latest.optString("actionLabel", ""))
+    }
 }

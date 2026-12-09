@@ -41,6 +41,7 @@ struct Index {
   @State streak: number = 0;
   @State articleOpen: boolean = false;
   @State effectSummary: string = '';
+  @State liveStep: string = 'Ready';
   private store?: ReadingChallengeStore;
   private runtimeOwnerId: string = 'Index:' + String(Date.now());
 
@@ -60,22 +61,30 @@ struct Index {
       persistence,
       effects
     );
+    this.articleOpen = false;
+    this.effectSummary = '';
+    this.challengeName = this.store.state.name;
+    this.streak = this.store.state.streak;
+    this.liveStep = 'mounted';
   }
 
   private async refreshChallengeSurface(): Promise<void> {
     if (this.store) {
+      this.liveStep = 'ui: refreshChallengeSurface';
       this.apply(await this.store.refresh());
     }
   }
 
   private async joinChallenge(): Promise<void> {
     if (this.store) {
+      this.liveStep = 'ui: enroll';
       this.apply(await this.store.enroll());
     }
   }
 
   private async openArticle(): Promise<void> {
     this.articleOpen = true;
+    this.liveStep = 'ui: openArticle';
     if (this.store) {
       this.apply(await this.store.openArticle());
     }
@@ -104,31 +113,55 @@ struct Index {
   }
 
   build() {
-    Column({ space: 16 }) {
+    Column({ space: 12 }) {
       Text('Wikipedia Reading Challenge')
-        .fontSize(26)
+        .fontSize(24)
         .fontWeight(FontWeight.Bold)
-      Text('State: ' + this.challengeName)
-      Text('Streak: ' + this.streak)
-      Button('Join challenge')
-        .onClick(async () => {
-          await this.joinChallenge();
-        })
-      Button(this.articleOpen ? 'Article open' : 'Open article')
-        .onClick(async () => {
-          await this.openArticle();
-        })
-      Button('Refresh')
-        .onClick(async () => {
-          await this.refreshChallengeSurface();
-        })
-      Text(this.effectSummary)
+        .width('100%')
+      Text('Step: ' + this.liveStep)
         .fontSize(12)
-        .fontColor('#54595D')
+        .fontColor('#2563EB')
+        .width('100%')
+
+      Scroll() {
+        Column({ space: 12 }) {
+          Button('Join challenge')
+            .id('join_challenge_btn')
+            .width('100%')
+            .onClick(async () => {
+              await this.joinChallenge();
+            })
+          Button(this.articleOpen ? 'Article open' : 'Open article')
+            .id('open_article_btn')
+            .width('100%')
+            .onClick(async () => {
+              await this.openArticle();
+            })
+          Button('Refresh')
+            .id('refresh_challenge_btn')
+            .width('100%')
+            .onClick(async () => {
+              await this.refreshChallengeSurface();
+            })
+          Text('State: ' + this.challengeName)
+            .fontSize(14)
+            .width('100%')
+          Text('Streak: ' + this.streak)
+            .fontSize(14)
+            .width('100%')
+          Text(this.effectSummary.length > 0 ? this.effectSummary : 'Effects: none')
+            .fontSize(12)
+            .fontColor('#54595D')
+            .width('100%')
+        }
+        .width('100%')
+      }
+      .align(Alignment.TopStart)
+      .layoutWeight(1)
+      .width('100%')
     }
     .width('100%')
     .height('100%')
-    .padding(24)
-    .justifyContent(FlexAlign.Center)
+    .padding(20)
   }
 }

@@ -275,6 +275,34 @@ export class EditingOwner {
     return result;
   }
 
+  uiState(): Record<string, Object | null> {
+    const sectionsArr: Row[] = [];
+    if (this.pageActivity.tabs.length > 0) {
+      const currentPage = this.pageActivity.pageFragment.page();
+      if (currentPage !== null) {
+        for (let i = 0; i < currentPage.sections.length; i++) {
+          const sec = currentPage.sections[i];
+          sectionsArr.push({ 'id': sec.id, 'anchor': sec.anchor });
+        }
+      }
+    }
+    const top = this.activities.top();
+    const editorText: string = top instanceof EditSectionActivity ? (top as EditSectionActivity).text : '';
+    const prefsArr: Row[] = [];
+    if (this.settings !== null) {
+      for (let i = 0; i < this.settings.preferences.length; i++) {
+        const p = this.settings.preferences[i];
+        prefsArr.push({ 'key': p.key, 'title': p.title, 'visible': p.isVisible, 'summary': p.summary });
+      }
+    }
+    const result: Record<string, Object | null> = {
+      'sections': sectionsArr,
+      'editorText': editorText,
+      'preferences': prefsArr
+    };
+    return result;
+  }
+
   effects(): Row[] {
     return this.log.rows;
   }

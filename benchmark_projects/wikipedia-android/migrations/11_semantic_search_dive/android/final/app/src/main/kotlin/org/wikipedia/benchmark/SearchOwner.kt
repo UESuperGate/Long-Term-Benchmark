@@ -45,9 +45,11 @@ class SearchOwner(@Suppress("unused") private val context: Context) {
     private lateinit var mainActivity: MainActivity
     private var searchActivity: SearchActivity? = null
     private var settings: SettingsFragment? = null
+    private var consumedSnackbarCount = 0
 
     fun mount(given: JSONObject) {
         trace += "SearchOwner.mount"
+        consumedSnackbarCount = 0
         prefs = FixturePrefs(given)
         server = FixtureServer(given, log, clock)
         dialogs = FixtureDialogs()
@@ -128,7 +130,10 @@ class SearchOwner(@Suppress("unused") private val context: Context) {
             "tapSemanticSearchEntryCard" -> searchActivity?.searchFragment?.searchResultsFragment?.clickSemanticSearchEntryCard()
             "tapSemanticSearchInfo" -> searchActivity?.searchFragment?.searchResultsFragment?.clickSemanticSearchInfo()
             "tapSemanticSearchClose" -> searchActivity?.searchFragment?.searchResultsFragment?.clickSemanticSearchClose()
-            "tapSnackbarAction" -> ui.tapSnackbarAction()
+            "tapSnackbarAction" -> {
+                consumedSnackbarCount = countSnackbars()
+                ui.tapSnackbarAction()
+            }
             "tapInfoLearnMore" -> infoDialog()?.clickLearnMore()
             "closeInfoDialog" -> infoDialog()?.clickClose()
             "retrySemanticSearch" -> resultsDialog()?.clickRetry()
@@ -162,6 +167,30 @@ class SearchOwner(@Suppress("unused") private val context: Context) {
         clock.runUntilIdle()
     }
 
+    private fun countSnackbars(): Int {
+        var count = 0
+        for (i in 0 until log.rows.length()) {
+            if (log.rows.getJSONObject(i).optString("name") == "snackbar") count++
+        }
+        return count
+    }
+
+    private fun activeSnackbarJson(): Any {
+        var count = 0
+        var latest: JSONObject? = null
+        for (i in 0 until log.rows.length()) {
+            val row = log.rows.getJSONObject(i)
+            if (row.optString("name") == "snackbar") {
+                count++
+                latest = row
+            }
+        }
+        if (count <= consumedSnackbarCount || latest == null) return JSONObject.NULL
+        return JSONObject()
+            .put("message", latest.opt("message") ?: JSONObject.NULL)
+            .put("actionLabel", latest.opt("actionLabel") ?: JSONObject.NULL)
+    }
+
     private fun prefValue(key: String): Any = if (prefs.values.has(key)) prefs.values.get(key) else JSONObject.NULL
 
     fun snapshot(): JSONObject {
@@ -181,6 +210,7 @@ class SearchOwner(@Suppress("unused") private val context: Context) {
             JSONObject()
                 .put("query", vm.searchTerm ?: JSONObject.NULL)
                 .put("languageCode", vm.languageCode)
+                .put("languageCodes", JSONArray(WikipediaApp.instance.languageState.appLanguageCodes))
                 .put("semanticEnabled", frag.isSemanticSearchEffective)
                 .put("isFirstUse", vm.isSemanticSearchFirstUse)
                 .put("entryCard", entryCard)
@@ -248,6 +278,8 @@ class SearchOwner(@Suppress("unused") private val context: Context) {
                 .put("title", pf.title?.prefixedText ?: JSONObject.NULL)
                 .put("fragment", pf.title?.fragment ?: JSONObject.NULL)
                 .put("isLoading", pf.isLoading)
+                .put("sidePanelVisible", pf.sidePanelHandler.isVisible)
+                .put("isCabOpen", pageActivity.isCabOpen)
                 .put("lastJsCommand", pf.executedJsCommands.lastOrNull() ?: JSONObject.NULL)
                 .put("executedJsCommands", JSONArray(pf.executedJsCommands))
         }
@@ -265,6 +297,7 @@ class SearchOwner(@Suppress("unused") private val context: Context) {
             .put("dialog", dialogJson)
             .put("page", pageJson ?: JSONObject.NULL)
             .put("settings", settingsJson ?: JSONObject.NULL)
+            .put("activeSnackbar", activeSnackbarJson())
             .put(
                 "prefs",
                 JSONObject()

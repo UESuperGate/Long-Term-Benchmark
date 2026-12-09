@@ -1357,6 +1357,28 @@ def transition_digest(task_id: str, case_obj: dict[str, Any]) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+UI_ACTIONS: dict[str, dict[str, Any]] = {
+    "openFeed": {"type": "click", "targetId": "wiki_open_feed"},
+    "refreshForYou": {"type": "click", "targetId": "feed_refresh_btn"},
+    "returnToFeed": {"type": "click", "targetId": "settings_return_to_feed_btn"},
+    "selectFeedLanguage": {"type": "click", "targetId": "feed_lang_{language}"},
+    "openFeedConfiguration": {"type": "click", "targetId": "settings_feed_config_btn"},
+    "openForYouModulesSettings": {"type": "click", "targetId": "feed_modules_settings_btn"},
+    "toggleForYouModule": {"type": "click", "targetId": "settings_module_toggle_{moduleKey}"},
+    "hideModule": {"type": "click", "targetId": "hide_module_{moduleKey}"},
+    "cancelAllModulesOff": {"type": "click", "targetId": "settings_all_off_cancel_btn"},
+    "tapFeedConfigLocation": {"type": "click", "targetId": "settings_config_LOCATION"},
+    "tapPlacesPromptCta": {"type": "click", "targetId": "places_prompt_cta_btn"},
+    "tapPlacesCard": {"type": "click", "targetId": "places_card_{index}"},
+    "hidePlacesCard": {"type": "click", "targetId": "places_card_hide_{index}"},
+    "tapGamesHubPrompt": {"type": "click", "targetId": "games_hub_prompt_btn"},
+    "tapGameActionButton": {"type": "click", "targetId": "game_action_btn_{cardIndex}"},
+    "tapGameEventCard": {"type": "click", "targetId": "game_event_card_{cardIndex}_{eventIndex}"},
+    "hideGameCard": {"type": "click", "targetId": "game_card_hide_{index}"},
+    "tapSnackbarAction": {"type": "click", "targetId": "snackbar_action_btn"},
+}
+
+
 def main() -> int:
     mig_dir = Path(__file__).resolve().parents[1]
     proj_dir = mig_dir.parents[1]
@@ -1404,6 +1426,8 @@ def main() -> int:
         "bindingVariant": "kit_v2_owner",
         "applicationId": APP_ID,
         "ownerClass": ANDROID_OWNER,
+        "uiInteractionMode": "real_ui",
+        "uiActions": UI_ACTIONS,
         "cases": enriched_cases,
         "checkpoints": CHECKPOINTS,
     }
@@ -1422,6 +1446,8 @@ def main() -> int:
         "bundleName": APP_ID,
         "ownerClass": ARKTS_OWNER,
         "ownerImport": ARKTS_OWNER_IMPORT,
+        "uiInteractionMode": "real_ui",
+        "uiActions": UI_ACTIONS,
         "cases": enriched_cases,
         "checkpoints": CHECKPOINTS,
     }

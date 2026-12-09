@@ -138,6 +138,37 @@ Production code must only reach the clock, executor, blob store, media decoder, 
 
 Recorded by `EffectLog`: `snackbar`, `toast`, `blobWrite`, `blobDelete`, `thumbnailDecode`, `playerCommand`, `preUploadStart`, `preUploadCancel`, `deleteAbandonedAttachments`, `transcodeStart`, `transcodeForceRelease`, `transcodeAborted`, `transcodeRetryDecoder`, `transcodeComplete`, `transcodeFailed`, `tempFileDeleted`, `sendCommitted`.
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render real interactive controls bound directly to `VideoTrimSendOwner` (`contentDescription` + `tag` on Android / `.id(...)` on ArkTS) so the evaluator drives every user action via real on-screen touch, text input, and back key events (`uiInteractionMode: "real_ui"`):
+
+| Control ID | Action | Platform visibility / Notes |
+|---|---|---|
+| `camera_open_btn` | Open Camera (`openCamera`) | `base` & `final`, always available in top bar |
+| `flow_close_btn` | Close flow & clean up (`closeFlow`) | `base` & `final` when `currentRoute != "Closed"` |
+| `camera_multicapture_toggle` | Toggle multi-capture (`toggleMultiCapture`) | `final` (`v8.32.0`) on `Capture.Camera` when `camera.multiCaptureToggleVisible == true` |
+| `camera_mode_{mode}` | Switch camera mode `PHOTO` / `VIDEO` (`setCameraMode`) | `base` & `final` on `Capture.Camera` when `!camera.isRecording` |
+| `camera_capture_photo_btn` | Capture next photo (`capturePhoto`) | `base` & `final` on `Capture.Camera` when `selectedCameraMode == "PHOTO"` and `!isRecording` |
+| `camera_capture_video_btn` | Capture next video (`captureVideo`, reads duration/size via `AppDependencies.mediaDecoder.inspectVideo`) | `base` & `final` on `Capture.Camera` when `selectedCameraMode == "VIDEO"` and `!isRecording` |
+| `camera_start_recording_btn` | Start video recording (`startRecording`) | `base` & `final` on `Capture.Camera` when `selectedCameraMode == "VIDEO"` and `!isRecording` |
+| `camera_next_btn` | Advance to Edit (`cameraNext`) | `base` & `final` on `Capture.Camera` when `camera.canDisplayNextButton == true` |
+| `tray_item_focus_{uri}` | Focus media item (`focusMedia`) | `base` & `final` on `Edit` for each item in `tray.items` |
+| `tray_item_remove_{uri}` | Remove media item (`removeMedia`) | `base` & `final` on `Edit` for each item in `tray.items` |
+| `tray_reorder_{fromIndex}_to_{toIndex}` | Reorder tray item (`reorderMedia`) | `base` & `final` on `Edit` when `tray.items.length > 1` |
+| `tray_item_caption_input_{uri}` | Per-item caption input (`setItemCaption`) | `EditText` / `TextInput` on `Edit` for each item in `tray.items` |
+| `edit_message_input` | Shared message input (`setMessage`) | `EditText` / `TextInput` on `Edit` when `!edit.isViewOnceEnabled` |
+| `edit_view_once_toggle` | Toggle view-once (`toggleViewOnce`) | `base` & `final` on `Edit` |
+| `edit_quality_{quality}` | Set quality `STANDARD` / `HIGH` (`setMediaQuality`) | `base` & `final` on `Edit` |
+| `edit_video_mute_toggle` | Toggle video mute (`toggleVideoMuted`) | `base` & `final` on `Edit` when focused item is a video |
+| `trim_press_handle_{target}` | Touch down on trim handle `START` / `END` / `PLAYHEAD` (`pressHandle`) | `base` & `final` on `Edit` when `edit.timelineVisible == true` |
+| `trim_release_handle_btn` | Release trim handle (`releaseHandle`) | `base` & `final` on `Edit` when `edit.timelineVisible == true` |
+| `edit_send_btn` | Trigger send / transcode (`commitSend`) | `base` & `final` on `Edit` |
+| `edit_abort_transcode_btn` | Cancel active transcode (`abortTranscode`) | `base` & `final` on `Edit` when `edit.isSending \|\| transcode.status == "running"` |
+
+System Back (`navigateBack` via `key` `"BACK"`, plus optional visible `edit_back_btn` on `Edit`) must invoke `navigateBack` on `VideoTrimSendOwner` without finishing the `Activity` or `Ability`.
+
+External fixture, layout, player-loop, and continuous coordinate/pointer-drag events remain at the owner boundary (`owner.dispatch`): `openEdit`, `advanceClock`, `measureTrimBar`, `startDrag`, `dragHandle`, `dragPlayhead`, `tapPlayhead`, `endDrag`, `playbackPosition`, and `playerLoopTick`.
+
 ## Build
 
 Run only the build command given in the prompt. The evaluator builds and runs its own instrumentation separately; do not add tests, probes or evaluator code to the project.

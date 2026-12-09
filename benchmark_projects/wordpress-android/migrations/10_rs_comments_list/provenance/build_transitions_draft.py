@@ -239,9 +239,39 @@ CASES = [
 ]
 
 
+UI_ACTIONS = {
+    "openComments": {"type": "click", "targetId": "wp_open_comments_btn"},
+    "selectTab": {"type": "click", "targetId": "comments_tab_{tab}"},
+    "tapComment": {"type": "click", "targetId": "comment_row_{commentId}"},
+    "longPressComment": {
+        "type": "longClickOrInputThenClick",
+        "targetId": "comment_row_{commentId}",
+        "inputTargetId": "comments_select_id_input",
+        "field": "commentId",
+        "submitTargetId": "comments_select_id_btn",
+    },
+    "batchAction": {"type": "click", "targetId": "comments_batch_action_{action}"},
+    "clearSelection": {"type": "click", "targetId": "comments_clear_selection_btn"},
+    "openSearch": {"type": "click", "targetId": "comments_open_search_btn"},
+    "typeSearch": {
+        "type": "inputText",
+        "targetId": "comments_search_input",
+        "field": "query",
+        "clearButtonId": "comments_search_clear_btn",
+    },
+    "closeSearch": {"type": "click", "targetId": "comments_close_search_btn"},
+    "pullToRefresh": {"type": "click", "targetId": "comments_pull_refresh_btn"},
+    "scrollToEnd": {"type": "click", "targetId": "comments_load_more_btn"},
+    "confirmPendingAction": {"type": "click", "targetId": "comments_confirm_pending_btn"},
+    "dismissPendingAction": {"type": "click", "targetId": "comments_dismiss_pending_btn"},
+    "snackbarAction": {"type": "click", "targetId": "comments_snackbar_action_btn"},
+}
+
+
 def main() -> int:
     draft = {"schemaVersion": 1, "taskId": TASK, "owner": "evaluator",
-             "description": "WordPress wordpress-rs comments list (experimental), 26.9 -> 27.0", "cases": CASES}
+             "description": "WordPress wordpress-rs comments list (experimental), 26.9 -> 27.0",
+             "uiInteractionMode": "real_ui", "uiActions": UI_ACTIONS, "cases": CASES}
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("transitions.draft.json")
     out.write_text(json.dumps(draft, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0

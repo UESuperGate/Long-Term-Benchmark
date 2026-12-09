@@ -80,6 +80,40 @@ Production code must only reach the database, blob store, clock, preferences, jo
 
 Recorded by `EffectLog`: `scheduleStorageSync`, `enqueueJob` (`factoryKey`, `data`), `sendSticker` (`packId`, `packKey`, `stickerId`, `emoji`), `snackbar` (`message`, `args`), `startActivity` (`activity`, `extras`), `blobWrite` (`path`), `blobDelete` (`path`).
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render real interactive controls bound directly to `StickerScreenOwner` (`contentDescription` on Android / `.id(...)` on ArkTS) so the evaluator drives every user action via real on-screen touch/input/long-press events (`uiInteractionMode: "real_ui"`). External lifecycle/clock callbacks (`advanceClock`, `managementResume`) stay outside `uiActions` and dispatch across the fixture boundary.
+
+| Control ID | Action | Notes |
+|---|---|---|
+| `conv_open_keyboard_btn` | Open sticker keyboard (`openKeyboard`) | Always available in top bar |
+| `conv_open_management_btn` | Open sticker management (`openManagement`) | Always available in top bar |
+| `conv_preview_sticker_{packId}_{stickerId}` | Open sticker preview (`openStickerPreview`) | Conversation attachment/sticker chips |
+| `kb_search_input` | Search query (`keyboardSearch`) | `EditText` (`showSoftInputOnFocus = false`) / `TextInput` in keyboard |
+| `kb_search_clear_btn` | Clear search (`keyboardSearch` `""`) | Keyboard search row |
+| `kb_pack_tab_{packId}` | Select pack tab (`keyboardTapPack`) | Each pack tab in keyboard |
+| `kb_clear_recents_btn` | Clear recent stickers (`keyboardClearRecents`) | `media-keyboard-recents` section header |
+| `kb_pack_remove_{packId}` | Request pack removal (`keyboardRemovePack`) | Installed pack section headers (`packKey != null`) |
+| `kb_confirm_remove_pack_btn` | Confirm pack removal (`keyboardConfirmRemovePack`) | Shown when `confirmRemovePack != null` |
+| `kb_cancel_remove_pack_btn` | Cancel pack removal (`keyboardCancelRemovePack`) | Shown when `confirmRemovePack != null` |
+| `kb_sticker_{packId}_{stickerId}` | Tap (`keyboardTapSticker`) / Long-press (`keyboardLongPressSticker`) | Sticker tile (`onClick` + `onLongClick` / `LongPressGesture`) |
+| `kb_sticker_add_fav_{sectionId}_{packId}_{stickerId}` | Add sticker to favorites (`keyboardAddToFavorites`) | Non-favorited stickers when `favoritesEnabled` |
+| `kb_sticker_move_top_{sectionId}_{packId}_{stickerId}` | Move favorite to top (`keyboardMoveFavoriteToTop`) | Favorited stickers in `media-keyboard-favorites` |
+| `kb_sticker_rem_fav_{sectionId}_{packId}_{stickerId}` | Request remove favorite (`keyboardRemoveFavorite`) | Favorited stickers when `favoritesEnabled` |
+| `kb_confirm_remove_fav_btn` | Confirm remove favorite (`keyboardConfirmRemoveFavorite`) | Shown when `confirmRemoveFavorite != null` |
+| `kb_cancel_remove_fav_btn` | Cancel remove favorite (`keyboardCancelRemoveFavorite`) | Shown when `confirmRemoveFavorite != null` |
+| `preview_favorite_btn` | Toggle favorite (`previewFavoriteClick`) | Shown on preview sheet when `shownFavorite != null` |
+| `preview_dismiss_btn` | Dismiss preview sheet (`previewDismiss`) | Shown on active preview sheet |
+| `preview_remove_fav_confirm_btn` | Confirm remove favorite (`previewRemoveFavoriteConfirm`) | Shown when `showRemoveFavoriteDialog` |
+| `preview_remove_fav_deny_btn` | Cancel remove favorite (`previewRemoveFavoriteDeny`) | Shown when `showRemoveFavoriteDialog` |
+| `mgmt_pack_select_{packId}` | Toggle pack selection (`managementToggleSelect`) | Each pack row in management |
+| `mgmt_menu_{packId}_{item}` | Click pack menu item (`managementMenuClick`) | Hide / Remove buttons from `menuItems(pack)` |
+| `mgmt_remove_selected_btn` | Uninstall selected packs (`managementRemoveSelected`) | Shown when `multiSelectEnabled` |
+| `mgmt_dialog_confirm_btn` | Confirm management dialog (`managementDialogConfirm`) | Shown when `management.dialog != null` |
+| `mgmt_dialog_deny_btn` | Cancel management dialog (`managementDialogDeny`) | Shown when `management.dialog != null` |
+| `mgmt_snackbar_action_btn` | Tap snackbar action (`managementSnackbarAction`) | Shown when `snackbar.actionLabel != null` |
+| `mgmt_snackbar_dismiss_btn` | Dismiss snackbar (`managementSnackbarDismiss`) | Shown when `management.snackbar != null` |
+
 ## Build
 
 Run only the build command given in the prompt. The evaluator builds and runs its own instrumentation separately; do not add tests, probes or evaluator code to the project.

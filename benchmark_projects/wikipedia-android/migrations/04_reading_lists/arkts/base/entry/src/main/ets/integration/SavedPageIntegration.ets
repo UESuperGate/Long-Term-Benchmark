@@ -45,6 +45,7 @@ export interface SavedPageOwner {
   currentPersistence(): Record<string, Object>;
   featureAvailable(): boolean;
   ownerId(): string;
+  applyFixtureStep(step: Record<string, Object>): Promise<void>;
 }
 
 export class CallbackSavedPageOwner implements SavedPageOwner {
@@ -54,12 +55,14 @@ export class CallbackSavedPageOwner implements SavedPageOwner {
   private persistenceReader: () => Record<string, Object>;
   private featureReader: () => boolean;
   private ownerReader: () => string;
+  private fixtureStepAction?: (step: Record<string, Object>) => Promise<void>;
 
   constructor(
     mountAction: (context: common.UIAbilityContext, input: SavedInput) => Promise<void>,
     actions: Array<(...args: Object[]) => Promise<void>>,
     stateReader: () => Record<string, Object>, persistenceReader: () => Record<string, Object>,
-    featureReader: () => boolean, ownerReader: () => string
+    featureReader: () => boolean, ownerReader: () => string,
+    fixtureStepAction?: (step: Record<string, Object>) => Promise<void>
   ) {
     this.mountAction = mountAction;
     this.actions = actions;
@@ -67,6 +70,7 @@ export class CallbackSavedPageOwner implements SavedPageOwner {
     this.persistenceReader = persistenceReader;
     this.featureReader = featureReader;
     this.ownerReader = ownerReader;
+    this.fixtureStepAction = fixtureStepAction;
   }
 
   mount(context: common.UIAbilityContext, input: SavedInput): Promise<void> { return this.mountAction(context, input); }
@@ -84,4 +88,11 @@ export class CallbackSavedPageOwner implements SavedPageOwner {
   currentPersistence(): Record<string, Object> { return this.persistenceReader(); }
   featureAvailable(): boolean { return this.featureReader(); }
   ownerId(): string { return this.ownerReader(); }
+
+  applyFixtureStep(step: Record<string, Object>): Promise<void> {
+    if (this.fixtureStepAction !== undefined) {
+      return this.fixtureStepAction(step);
+    }
+    return Promise.resolve();
+  }
 }

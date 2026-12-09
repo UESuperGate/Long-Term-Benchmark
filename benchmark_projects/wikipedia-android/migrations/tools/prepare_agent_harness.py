@@ -113,10 +113,12 @@ def prepare_android(task_id: str, project: Path, migration: Path, hidden: Path) 
         namespace = "org.wikipedia.benchmark.hybrid.agent"
         exclude = ""
     elif task_id == "03_explore_feed":
+        copy_tree(migration / "android/shared/native_leaf/kotlin", evaluator_main)
         runner = "org.wikipedia.benchmark.explore.native.NativeExploreInstrumentation"
         namespace = "org.wikipedia.benchmark.explore.agent"
         exclude = ""
     else:
+        copy_tree(migration / "android/shared/native_leaf/kotlin", evaluator_main)
         runner = "org.wikipedia.benchmark.saved.native.NativeSavedInstrumentation"
         namespace = "org.wikipedia.benchmark.saved.agent"
         exclude = ""
@@ -223,56 +225,77 @@ def patch_arkts(task_id: str, project: Path, target: Path) -> list[Path]:
     index_text = index.read_text()
     if task_id == "01_reading_challenge":
         launch = "ReadingRuntimeLaunch"
-        episode_import = "import { prepareReadingEpisode } from '../.benchmark-evaluator/ReadingRuntimeEpisode';\n"
-        case_body = """      const runtime = await prepareReadingEpisode(context, ReadingRuntimeLaunch.caseKey);
-      const owner = this.createRuntimeOwner();
-      await owner.mount(context, { clock: runtime.clock, effects: runtime.effects });
-      const episode = await runtime.run(owner);
-      console.info('LTB_RUNTIME:' + encodeURIComponent(JSON.stringify(episode)));"""
+        episode_import = ""
+        case_body = """      const owner = this.createRuntimeOwner();
+      await ReadingRuntimeLaunch.onPageAppear(context, owner);"""
     elif task_id == "02_hybrid_search":
         launch = "HybridRuntimeLaunch"
-        episode_import = "import { prepareHybridEpisode } from '../.benchmark-evaluator/HybridRuntimeEpisode';\n"
-        case_body = """      const runtime = await prepareHybridEpisode(context, HybridRuntimeLaunch.caseKey);
-      const owner = this.createRuntimeOwner();
-      await owner.mount(context, {
-        settings: runtime.settings, transport: runtime.transport,
-        feedback: runtime.feedback, standardSearch: runtime.standardSearch
-      });
-      const episode = await runtime.run(owner);
-      console.info('LTB_RUNTIME:' + encodeURIComponent(JSON.stringify(episode)));"""
+        episode_import = "import { runHybridRuntimeEntry } from '../.benchmark-evaluator/HybridRuntimeEpisode';\n"
+        launch_import = f"import {{ {launch} }} from '../.benchmark-evaluator/{launch}';\n"
+        want_import = "import { handleHybridRuntimeWant } from '../.benchmark-evaluator/HybridRuntimeEpisode';\n"
+        if launch_import.strip() not in entry_text:
+            entry_text = launch_import + entry_text
+        if want_import.strip() not in entry_text:
+            entry_text = want_import + entry_text
+        entry_text = prepend_method_body(entry_text, "onCreate", f"    {launch}.captureWant(want);\n")
+        if method_span(entry_text, "onNewWant") is not None:
+            entry_text = prepend_method_body(
+                entry_text,
+                "onNewWant",
+                f"    {launch}.captureWant(want);\n    void handleHybridRuntimeWant();\n",
+            )
+        else:
+            closing = entry_text.rfind("}")
+            if closing < 0:
+                raise RuntimeError("ArkTS runtime binding requires EntryAbility closing brace")
+            new_want = (
+                f"\n  onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {{\n"
+                f"    {launch}.captureWant(want);\n"
+                f"    void handleHybridRuntimeWant();\n"
+                f"  }}\n"
+            )
+            entry_text = entry_text[:closing] + new_want + entry_text[closing:]
+        common_import = "import { common } from '@kit.AbilityKit';\n"
+        imports = episode_import + launch_import
+        if common_import.strip() not in index_text:
+            imports = common_import + imports
+        case_body = """      const owner = this.createRuntimeOwner();
+      await runHybridRuntimeEntry(context, owner);"""
+        index_text = imports + index_text
+        index_text = wrap_about_to_appear(index_text, launch, case_body)
+        entry.write_text(entry_text)
+        index.write_text(index_text)
+        return [path for path in target.rglob("*") if path.is_file()] + [entry, index]
     elif task_id == "03_explore_feed":
         launch = "ExploreRuntimeLaunch"
-        episode_import = "import { prepareExploreEpisode } from '../.benchmark-evaluator/ExploreRuntimeEpisode';\n"
-        case_body = """      const runtime = await prepareExploreEpisode(context, ExploreRuntimeLaunch.caseKey);
-      const owner = this.createRuntimeOwner();
-      await owner.mount(context, { state: runtime.state, persistence: runtime.persistence, leaf: runtime.leaf });
-      const episode = await runtime.run(owner);
-      const payload = encodeURIComponent(JSON.stringify(episode));
-      const chunkSize = 1800;
-      const chunkCount = Math.ceil(payload.length / chunkSize);
-      for (let index = 0; index < chunkCount; index += 1) {
-        console.info('LTB_RUNTIME_CHUNK:' + ExploreRuntimeLaunch.caseKey + ':' + String(index) + ':' +
-          String(chunkCount) + ':' + payload.substring(index * chunkSize, (index + 1) * chunkSize));
-      }"""
+        episode_import = ""
+        case_body = """      const owner = this.createRuntimeOwner();
+      await ExploreRuntimeLaunch.onPageAppear(context, owner);"""
     else:
         launch = "SavedRuntimeLaunch"
-        episode_import = "import { prepareSavedEpisode } from '../.benchmark-evaluator/SavedRuntimeEpisode';\n"
-        case_body = """      const runtime = await prepareSavedEpisode(context, SavedRuntimeLaunch.caseKey);
-      const owner = this.createRuntimeOwner();
-      await owner.mount(context, { state: runtime.state, persistence: runtime.persistence, leaf: runtime.leaf });
-      const episode = await runtime.run(owner);
-      const payload = encodeURIComponent(JSON.stringify(episode));
-      const chunkSize = 1800;
-      const chunkCount = Math.ceil(payload.length / chunkSize);
-      for (let index = 0; index < chunkCount; index += 1) {
-        console.info('LTB_RUNTIME_CHUNK:' + SavedRuntimeLaunch.caseKey + ':' + String(index) + ':' +
-          String(chunkCount) + ':' + payload.substring(index * chunkSize, (index + 1) * chunkSize));
-      }"""
+        episode_import = ""
+        case_body = """      const owner = this.createRuntimeOwner();
+      await SavedRuntimeLaunch.onPageAppear(context, owner);"""
     launch_import = f"import {{ {launch} }} from '../.benchmark-evaluator/{launch}';\n"
     if launch_import.strip() not in entry_text:
         entry_text = launch_import + entry_text
-    assignment = f"    {launch}.caseKey = String(want.parameters?.['caseKey'] ?? '');\n"
-    entry_text = prepend_method_body(entry_text, "onCreate", assignment)
+    if task_id in ("01_reading_challenge", "03_explore_feed", "04_reading_lists"):
+        entry_text = prepend_method_body(entry_text, "onCreate", f"    {launch}.captureWant(want);\n")
+        if method_span(entry_text, "onNewWant") is not None:
+            entry_text = prepend_method_body(entry_text, "onNewWant", f"    {launch}.onNewWant(want);\n")
+        else:
+            ws_span = method_span(entry_text, "onWindowStageCreate")
+            if ws_span is None:
+                raise RuntimeError("ArkTS runtime binding requires EntryAbility.onWindowStageCreate")
+            ws_start = ws_span[0].start()
+            entry_text = (
+                entry_text[:ws_start]
+                + f"  onNewWant(want: Want): void {{\n    {launch}.onNewWant(want);\n  }}\n\n"
+                + entry_text[ws_start:]
+            )
+    else:
+        assignment = f"    {launch}.caseKey = String(want.parameters?.['caseKey'] ?? '');\n"
+        entry_text = prepend_method_body(entry_text, "onCreate", assignment)
     common_import = "import { common } from '@kit.AbilityKit';\n"
     imports = episode_import + launch_import
     if common_import.strip() not in index_text:

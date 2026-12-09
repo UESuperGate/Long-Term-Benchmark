@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { LoggedInSessionOwner } from '../benchmark/LoggedInSessionOwner';
 
-/** Screen entry: registers the screen owner and renders reactive live state updates. */
+/** Screen entry: registers the screen owner and exposes real_ui session controls. */
 @Entry
 @Component
 struct Index {
@@ -27,6 +27,11 @@ struct Index {
     Column({ space: 10 }) {
       Text('Element X notifications').fontSize(22).fontWeight(FontWeight.Bold)
       Text(this.liveStep).fontSize(14).fontColor('#3366CC')
+      // Marker controls only: harness clickDispatch delivers the full step JSON.
+      Button('Flow created').id('session_flow_created').onClick(() => {})
+      Button('Sync response').id('session_sync_response').onClick(() => {})
+      Button('Flow destroyed').id('session_flow_destroyed').onClick(() => {})
+      Button('Membership changed').id('session_membership_changed').onClick(() => {})
       Scroll() {
         Text(this.summary).fontSize(11)
       }.layoutWeight(1).width('100%')

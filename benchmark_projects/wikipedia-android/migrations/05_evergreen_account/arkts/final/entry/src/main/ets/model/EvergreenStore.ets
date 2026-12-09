@@ -19,6 +19,9 @@ export class EvergreenStore {
     this.input = input;
     this.state = clone(input.state);
     this.persistence = clone(input.persistence);
+    this.decision = { 'evaluated': false, 'shouldShow': false };
+    this.decisionAfterRelaunch = {};
+    this.routing = {};
     this.readingHistoryDays = this.collectHistoryDays(this.state);
     if (this.state['surface'] !== 'account_encouragement') {
       this.state['surface'] = 'main';
@@ -40,6 +43,10 @@ export class EvergreenStore {
       await this.openExternalArticleDeepLink();
     } else if (name === 'pressPermanentCloseAndRelaunch') {
       await this.permanentCloseAndRelaunch();
+    } else if (name === 'startCreateAccount') {
+      await this.startCreateAccount();
+    } else if (name === 'completeAuthentication') {
+      await this.completeAuthentication(String(event['authenticationLeafResult']));
     } else if (name === 'createAccountAndCompleteSuccessfully') {
       await this.createAccountAndComplete(String(event['authenticationLeafResult']));
     } else if (name === 'maybeLater') {
@@ -118,6 +125,20 @@ export class EvergreenStore {
     await this.persist();
     await this.emit({ name: 'finishAccountEncouragement' });
     this.decisionAfterRelaunch = { 'evaluated': true, 'shouldShow': false };
+    this.showMain();
+  }
+
+  private async startCreateAccount(): Promise<void> {
+    await this.emit({ name: 'launchRegistrationFirstAuthentication', source: 'encourage', createAccountFirst: true });
+    this.state['authLeafPending'] = true;
+  }
+
+  private async completeAuthentication(result: string): Promise<void> {
+    if (result === 'success_permanent_account') {
+      this.state['account'] = 'registered';
+      await this.emit({ name: 'finishAccountEncouragementAfterLoginResult', result: 'success' });
+    }
+    this.decisionAfterRelaunch = await this.evaluateEligibility();
     this.showMain();
   }
 

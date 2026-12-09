@@ -820,6 +820,41 @@ def main() -> int:
     TASK_DIR.mkdir(parents=True, exist_ok=True)
     (TASK_DIR / "transitions.json").write_text(json.dumps(canonical, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+    ui_actions = {
+        "openKeyboard": {"type": "click", "targetId": "conv_open_keyboard_btn"},
+        "openManagement": {"type": "click", "targetId": "conv_open_management_btn"},
+        "openStickerPreview": {"type": "click", "targetId": "conv_preview_sticker_{packId}_{stickerId}"},
+        "keyboardTapPack": {"type": "click", "targetId": "kb_pack_tab_{packId}"},
+        "keyboardSearch": {
+            "type": "inputText",
+            "targetId": "kb_search_input",
+            "field": "query",
+            "clearButtonId": "kb_search_clear_btn",
+        },
+        "keyboardTapSticker": {"type": "click", "targetId": "kb_sticker_{packId}_{stickerId}"},
+        "keyboardLongPressSticker": {"type": "longClick", "targetId": "kb_sticker_{packId}_{stickerId}"},
+        "keyboardAddToFavorites": {"type": "click", "targetId": "kb_sticker_add_fav_{sectionId}_{packId}_{stickerId}"},
+        "keyboardRemoveFavorite": {"type": "click", "targetId": "kb_sticker_rem_fav_{sectionId}_{packId}_{stickerId}"},
+        "keyboardConfirmRemoveFavorite": {"type": "click", "targetId": "kb_confirm_remove_fav_btn"},
+        "keyboardCancelRemoveFavorite": {"type": "click", "targetId": "kb_cancel_remove_fav_btn"},
+        "keyboardMoveFavoriteToTop": {"type": "click", "targetId": "kb_sticker_move_top_{sectionId}_{packId}_{stickerId}"},
+        "keyboardRemovePack": {"type": "click", "targetId": "kb_pack_remove_{packId}"},
+        "keyboardConfirmRemovePack": {"type": "click", "targetId": "kb_confirm_remove_pack_btn"},
+        "keyboardCancelRemovePack": {"type": "click", "targetId": "kb_cancel_remove_pack_btn"},
+        "keyboardClearRecents": {"type": "click", "targetId": "kb_clear_recents_btn"},
+        "previewFavoriteClick": {"type": "click", "targetId": "preview_favorite_btn"},
+        "previewRemoveFavoriteConfirm": {"type": "click", "targetId": "preview_remove_fav_confirm_btn"},
+        "previewRemoveFavoriteDeny": {"type": "click", "targetId": "preview_remove_fav_deny_btn"},
+        "previewDismiss": {"type": "click", "targetId": "preview_dismiss_btn"},
+        "managementToggleSelect": {"type": "click", "targetId": "mgmt_pack_select_{packId}"},
+        "managementMenuClick": {"type": "click", "targetId": "mgmt_menu_{packId}_{item}"},
+        "managementRemoveSelected": {"type": "click", "targetId": "mgmt_remove_selected_btn"},
+        "managementDialogConfirm": {"type": "click", "targetId": "mgmt_dialog_confirm_btn"},
+        "managementDialogDeny": {"type": "click", "targetId": "mgmt_dialog_deny_btn"},
+        "managementSnackbarAction": {"type": "click", "targetId": "mgmt_snackbar_action_btn"},
+        "managementSnackbarDismiss": {"type": "click", "targetId": "mgmt_snackbar_dismiss_btn"},
+    }
+
     android_bindings = {
         "schemaVersion": 1,
         "taskId": TASK_ID,
@@ -829,6 +864,8 @@ def main() -> int:
         "bindingVariant": "kit_v2_owner",
         "applicationId": "org.thoughtcrime.securesms.benchmark.stickers",
         "ownerClass": "org.thoughtcrime.securesms.benchmark.StickerScreenOwner",
+        "uiInteractionMode": "real_ui",
+        "uiActions": ui_actions,
         "cases": canonical["cases"],
     }
     android_path = MIGRATION_DIR / "android" / "bindings.json"
@@ -845,6 +882,8 @@ def main() -> int:
         "bundleName": "org.thoughtcrime.securesms.benchmark.stickers",
         "ownerClass": "StickerScreenOwner",
         "ownerImport": "../benchmark/StickerScreenOwner",
+        "uiInteractionMode": "real_ui",
+        "uiActions": ui_actions,
         "cases": canonical["cases"],
     }
     arkts_path = MIGRATION_DIR / "arkts" / "bindings.json"

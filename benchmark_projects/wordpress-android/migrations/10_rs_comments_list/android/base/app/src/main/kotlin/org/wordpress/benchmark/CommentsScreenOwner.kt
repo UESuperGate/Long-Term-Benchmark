@@ -18,6 +18,10 @@ import org.wordpress.android.ui.comments.unified.UnifiedCommentListViewModel
 import org.wordpress.benchmark.sdk.EffectLog
 import org.wordpress.benchmark.sdk.FixtureServer
 
+data class UiCommentRow(val id: Long, val author: String, val snippet: String, val status: String)
+
+data class UiSnackbar(val message: String, val actionLabel: String?)
+
 class CommentsScreenOwner(@Suppress("unused") private val context: Context) {
     private val log = EffectLog()
     private val trace = mutableListOf<String>()
@@ -25,9 +29,12 @@ class CommentsScreenOwner(@Suppress("unused") private val context: Context) {
     private lateinit var site: SiteModel
     private lateinit var experimentalFeatures: ExperimentalFeatures
     private var legacyList: UnifiedCommentListViewModel? = null
+    private var legacyTab: CommentFilter = CommentFilter.ALL
+    private var lastSnackbar: UiSnackbar? = null
     private var lastSnackbarAction: (() -> Unit)? = null
 
     private val showSnackbar: (SnackbarMessage) -> Unit = { message ->
+        lastSnackbar = UiSnackbar(message.message, message.actionLabel)
         lastSnackbarAction = message.onAction
         log.emit("snackbar", "message" to message.message, "args" to JSONArray(message.args), "actionLabel" to message.actionLabel)
     }
@@ -39,6 +46,10 @@ class CommentsScreenOwner(@Suppress("unused") private val context: Context) {
         site = SiteModel(siteJson.optInt("id", 1), siteJson.optString("url", "https://example.blog"))
         val features = given.optJSONArray("experimentalFeatures") ?: JSONArray()
         experimentalFeatures = ExperimentalFeatures((0 until features.length()).map { features.getString(it) }.toSet())
+        legacyList = null
+        legacyTab = CommentFilter.ALL
+        lastSnackbar = null
+        lastSnackbarAction = null
     }
 
     private fun legacy() = legacyList ?: error("the legacy comments list is not displayed")
@@ -56,10 +67,17 @@ class CommentsScreenOwner(@Suppress("unused") private val context: Context) {
         val name = event.getString("name")
         trace += "CommentsScreenOwner.$name"
         when (name) {
-            "openComments" -> legacyList = UnifiedCommentListViewModel(site, server, showSnackbar) { id ->
-                log.emit("openCommentDetail", "commentId" to id)
-            }.also { it.start(CommentFilter.ALL) }
-            "selectTab" -> legacy().start(CommentFilter.valueOf(event.getString("tab")))
+            "openComments" -> {
+                legacyTab = CommentFilter.ALL
+                legacyList = UnifiedCommentListViewModel(site, server, showSnackbar) { id ->
+                    log.emit("openCommentDetail", "commentId" to id)
+                }.also { it.start(CommentFilter.ALL) }
+            }
+            "selectTab" -> {
+                val filter = CommentFilter.valueOf(event.getString("tab"))
+                legacyTab = filter
+                legacy().start(filter)
+            }
             "scrollToEnd" -> legacy().requestNextPage()
             "pullToRefresh" -> legacy().reload()
             "tapComment" -> legacy().uiState.comments.firstOrNull { it.remoteCommentId == event.getLong("commentId") }?.let { legacy().onItemClick(it) }
@@ -68,7 +86,12 @@ class CommentsScreenOwner(@Suppress("unused") private val context: Context) {
             "batchAction" -> legacy().performBatchModeration(statusOf(event.getString("action")))
             "confirmPendingAction" -> legacy().onBatchModerationConfirmed()
             "dismissPendingAction" -> legacy().onBatchModerationConfirmationCanceled()
-            "snackbarAction" -> lastSnackbarAction?.invoke()
+            "snackbarAction" -> {
+                val action = lastSnackbarAction
+                lastSnackbar = null
+                lastSnackbarAction = null
+                action?.invoke()
+            }
             "serverRespond" -> server.respond(event.optInt("index", 0))
             "serverRespondAll" -> server.respondAll()
             "serverFailNextList" -> server.failNextList(event.optString("message").takeIf { it.isNotEmpty() })
@@ -92,6 +115,15 @@ class CommentsScreenOwner(@Suppress("unused") private val context: Context) {
         }
         return result
     }
+
+    fun uiCurrentTab(): String = legacyTab.name
+
+    fun uiVisibleComments(): List<UiCommentRow> =
+        legacyList?.uiState?.comments.orEmpty().map {
+            UiCommentRow(it.remoteCommentId, it.authorName, it.content, it.status.name)
+        }
+
+    fun uiSnackbar(): UiSnackbar? = lastSnackbar
 
     fun effects(): JSONArray = JSONArray(log.rows.toString())
 

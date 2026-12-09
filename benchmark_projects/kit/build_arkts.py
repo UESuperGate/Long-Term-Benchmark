@@ -12,20 +12,39 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
-HVIGOR = os.environ.get("HVIGORW", "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw")
+ROOT_SCRIPTS = KIT.parents[1] / "scripts"
+if str(ROOT_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(ROOT_SCRIPTS))
+from ltb_paths import hvigorw, openharmony_sdk  # noqa: E402
+
 IGNORED = shutil.ignore_patterns("build", ".hvigor", "oh_modules", ".git", "_benchmark_inputs", ".benchmark-*")
 
 
 def hvigor(project: Path) -> int:
     env = os.environ.copy()
-    env.setdefault("OHOS_BASE_SDK_HOME", str(Path.home() / "Library/OpenHarmony/Sdk"))
-    env.setdefault("DEVECO_SDK_HOME", str(Path.home() / "Library/OpenHarmony/Sdk"))
-    return subprocess.run([HVIGOR, "--no-daemon", "--mode", "module", "-p", "product=default",
-                           "-p", "module=entry@default", "assembleHap"], cwd=project, env=env).returncode
+    oh_sdk = str(openharmony_sdk())
+    env.setdefault("OHOS_BASE_SDK_HOME", oh_sdk)
+    env.setdefault("DEVECO_SDK_HOME", oh_sdk)
+    return subprocess.run(
+        [
+            str(hvigorw()),
+            "--no-daemon",
+            "--mode",
+            "module",
+            "-p",
+            "product=default",
+            "-p",
+            "module=entry@default",
+            "assembleHap",
+        ],
+        cwd=project,
+        env=env,
+    ).returncode
 
 
 def inject(project: Path, migration: Path) -> None:

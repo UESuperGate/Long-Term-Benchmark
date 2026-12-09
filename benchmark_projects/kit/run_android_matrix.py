@@ -15,7 +15,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ltb_scoring as scoring  # noqa: E402
 
-ADB = str(Path(os.environ.get("ANDROID_HOME", str(Path.home() / "Library/Android/sdk"))) / "platform-tools/adb")
+ROOT_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+if str(ROOT_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(ROOT_SCRIPTS))
+from ltb_paths import adb_bin, resolve_android_serial  # noqa: E402
+
 DEVICE_LOCK = Path("/tmp/long-term-benchmark-android-device.lock")
 
 
@@ -29,11 +33,13 @@ def main() -> int:
     p.add_argument("--migration", type=Path, required=True)
     p.add_argument("--role", required=True)
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL", "emulator-5554"))
+    p.add_argument("--serial", default=None)
     p.add_argument("--visual-delay-ms", type=int, default=None)
     a = p.parse_args()
     migration = a.migration.resolve()
     project = a.project.resolve()
+    adb = str(adb_bin())
+    serial = resolve_android_serial(a.serial)
     contract = json.loads((migration / "canonical/transitions.json").read_text())
     bindings = json.loads((migration / "android/bindings.json").read_text())
     app_id, owner = bindings["applicationId"], bindings["ownerClass"]
@@ -54,12 +60,12 @@ def main() -> int:
         try:
             if len(apks) != 1 or len(tests) != 1:
                 raise RuntimeError("expected exactly one built app APK and one instrumentation APK")
-            api = sh([ADB, "-s", a.serial, "shell", "getprop", "ro.build.version.sdk"]).stdout.strip()
+            api = sh([adb, "-s", serial, "shell", "getprop", "ro.build.version.sdk"]).stdout.strip()
             if api != "37":
                 raise RuntimeError(f"Android API37 device unavailable: {api!r}")
             for apk, pkg_name in ((apks[0], app_id), (tests[0], test_pkg)):
                 installed.append(pkg_name)
-                q = sh([ADB, "-s", a.serial, "install", "--no-streaming", "-r", "-t", str(apk)])
+                q = sh([adb, "-s", serial, "install", "--no-streaming", "-r", "-t", str(apk)])
                 if q.returncode or "Success" not in q.stdout:
                     raise RuntimeError(q.stderr or q.stdout)
             for case in contract["cases"]:
@@ -69,8 +75,8 @@ def main() -> int:
                     payload["uiActions"] = ui_actions
                     payload["visualDelayMs"] = visual_delay_ms
                 enc = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
-                sh([ADB, "-s", a.serial, "shell", "pm", "clear", app_id])
-                q = sh([ADB, "-s", a.serial, "shell", "am", "instrument", "-w", "-r", "-e", "case_b64", enc,
+                sh([adb, "-s", serial, "shell", "pm", "clear", app_id])
+                q = sh([adb, "-s", serial, "shell", "am", "instrument", "-w", "-r", "-e", "case_b64", enc,
                         "-e", "owner_class", owner, f"{test_pkg}/ltb.evaluator.LtbOwnerInstrumentation"])
                 m = re.findall(r"ltb_episode_b64=([A-Za-z0-9_\-=]+)", q.stdout)
                 if not m:
@@ -94,8 +100,8 @@ def main() -> int:
         finally:
             for pkg in reversed(installed):
                 try:
-                    sh([ADB, "-s", a.serial, "shell", "am", "force-stop", pkg])
-                    sh([ADB, "-s", a.serial, "uninstall", pkg])
+                    sh([adb, "-s", serial, "shell", "am", "force-stop", pkg])
+                    sh([adb, "-s", serial, "uninstall", pkg])
                 except Exception:
                     pass
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)

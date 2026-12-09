@@ -356,9 +356,34 @@ CASES = [
 ]
 
 
+UI_ACTIONS = {
+    "tapEditArticle": {"type": "click", "targetId": "page_edit_article_btn"},
+    "tapEditPencil": {"type": "click", "targetId": "page_edit_pencil_{sectionId}"},
+    "chooseEditMenuItem": {"type": "click", "targetId": "edit_menu_item_{item}"},
+    "dismissEditMenu": {"type": "click", "targetId": "edit_menu_dismiss_btn"},
+    "selectEditor": {"type": "click", "targetId": "editor_choice_option_{editor}"},
+    "toggleDontShowAgain": {"type": "click", "targetId": "editor_choice_dont_show_again"},
+    "confirmEditorChoice": {"type": "click", "targetId": "editor_choice_confirm_btn"},
+    "cancelEditorChoice": {"type": "click", "targetId": "editor_choice_cancel_btn"},
+    "typeWikitext": {
+        "type": "inputText",
+        "targetId": "editor_wikitext_input",
+        "field": "text",
+        "clearButtonId": "editor_wikitext_clear_btn",
+    },
+    "editorNext": {"type": "click", "targetId": "editor_next_btn"},
+    "dialogPositive": {"type": "click", "targetId": "dialog_positive_btn"},
+    "dialogNegative": {"type": "click", "targetId": "dialog_negative_btn"},
+    "openSettings": {"type": "click", "targetId": "page_open_settings_btn"},
+    "tapPreference": {"type": "click", "targetId": "settings_pref_{key}"},
+    "pressBack": {"type": "key", "keyCode": "BACK"},
+}
+
+
 def main() -> int:
     draft = {"schemaVersion": 1, "taskId": TASK, "owner": "evaluator",
-             "description": "Wikipedia editor choice (VisualEditor or source) and edit funnel, r/50600 -> r/50610", "cases": CASES}
+             "description": "Wikipedia editor choice (VisualEditor or source) and edit funnel, r/50600 -> r/50610",
+             "uiInteractionMode": "real_ui", "uiActions": UI_ACTIONS, "cases": CASES}
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("transitions.draft.json")
     out.write_text(json.dumps(draft, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return 0

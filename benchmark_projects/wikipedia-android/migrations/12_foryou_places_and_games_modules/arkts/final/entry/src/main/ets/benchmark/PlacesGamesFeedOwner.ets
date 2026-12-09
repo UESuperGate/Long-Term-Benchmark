@@ -65,6 +65,8 @@ export class PlacesGamesFeedOwner {
   private ui: FixtureUi = new FixtureUi(this.log);
   private homeActivity: HomeActivity | null = null;
   private settingsActivity: HomeFeedSettingsActivity | null = null;
+  private mounted: boolean = false;
+  private consumedSnackbarCount: number = 0;
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
@@ -171,6 +173,8 @@ export class PlacesGamesFeedOwner {
       this.clock.runUntilIdle();
     }
     this.log.clear();
+    this.consumedSnackbarCount = 0;
+    this.mounted = true;
   }
 
   private openHomeActivity(): void {
@@ -361,6 +365,7 @@ export class PlacesGamesFeedOwner {
         }
         break;
       case 'tapSnackbarAction':
+        this.consumedSnackbarCount = this.countSnackbars();
         this.ui.tapSnackbarAction();
         break;
       case 'openForYouModulesSettings': {
@@ -600,5 +605,46 @@ export class PlacesGamesFeedOwner {
 
   invokedMethods(): string[] {
     return this.trace;
+  }
+
+  private countSnackbars(): number {
+    let count = 0;
+    for (let i = 0; i < this.log.rows.length; i++) {
+      if (this.log.rows[i]['name'] === 'snackbar') {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  uiFeedLanguages(): string[] {
+    if (!this.mounted) {
+      return [];
+    }
+    return WikipediaApp.getInstance().languageState.appLanguageCodes.slice();
+  }
+
+  uiActiveSnackbar(): Record<string, Object | null> | null {
+    if (!this.mounted) {
+      return null;
+    }
+    let count = 0;
+    let latest: Row | null = null;
+    for (let i = 0; i < this.log.rows.length; i++) {
+      const row = this.log.rows[i];
+      if (row['name'] === 'snackbar') {
+        count++;
+        latest = row;
+      }
+    }
+    if (count <= this.consumedSnackbarCount || latest === null) {
+      return null;
+    }
+    const msg = typeof latest['message'] === 'string' ? (latest['message'] as string) : '';
+    const act = typeof latest['actionLabel'] === 'string' ? (latest['actionLabel'] as string) : '';
+    return {
+      'message': msg,
+      'actionLabel': act
+    };
   }
 }

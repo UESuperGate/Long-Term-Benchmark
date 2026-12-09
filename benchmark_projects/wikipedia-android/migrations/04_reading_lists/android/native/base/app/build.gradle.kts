@@ -14,7 +14,7 @@ android {
     sourceSets {
         getByName("main") {
             manifest.srcFile("src/main/AndroidManifest.xml")
-            kotlin.srcDirs("src/main/upstream/kotlin", "src/main/java")
+            kotlin.srcDirs("src/main/upstream/kotlin", "src/main/leaf/kotlin", "src/main/java")
         }
         getByName("androidTest") { kotlin.srcDirs("../../../shared/native_test/kotlin") }
     }

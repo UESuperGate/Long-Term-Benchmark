@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DomainBackend, DomainEffect, DomainInput, DomainLeaf } from '../integration/DomainIntegration';
 import { DomainPageRuntime, MountedDomainPageOwner } from '../pages/DomainPageOwner';
 
@@ -23,6 +24,13 @@ function parsedFixture(value: string): RuntimeFixture { return JSON.parse(value)
 function clone(value: Record<string, Object>): Record<string, Object> { return parsed(JSON.stringify(value)); }
 function records(value: Object | undefined): Record<string, Object>[] {
   return value === undefined ? [] : JSON.parse(JSON.stringify(value)) as Record<string, Object>[];
+}
+function pause(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => { setTimeout(resolve, ms); });
+}
+function bumpUiRevision(): void {
+  const cur = AppStorage.get<number>('appUiRevision') ?? 0;
+  AppStorage.setOrCreate('appUiRevision', cur + 1);
 }
 
 class FixtureBackend implements DomainBackend {
@@ -102,15 +110,28 @@ function fixtureFor(key: string): RuntimeFixture {
 }
 
 let activeContext: common.UIAbilityContext | undefined = undefined;
+let activeKey: string = '';
 let activeFixture: RuntimeFixture | undefined = undefined;
 let activeLeaf: RecordingLeaf | undefined = undefined;
 let activeBackend: FixtureBackend | undefined = undefined;
+let activeOwner: MountedDomainPageOwner | undefined = undefined;
+let activeBefore: RuntimeSnapshot | undefined = undefined;
+let activeObservationStarted: boolean = false;
+let activeFrames: number = 0;
 
 export function prepareSemanticCase(context: common.UIAbilityContext, key: string): void {
   const fixture = fixtureFor(key);
   const backend = new FixtureBackend(fixture.given);
   const leaf = new RecordingLeaf();
-  activeContext = context; activeFixture = fixture; activeLeaf = leaf; activeBackend = backend;
+  activeContext = context;
+  activeKey = key;
+  activeFixture = fixture;
+  activeLeaf = leaf;
+  activeBackend = backend;
+  activeOwner = undefined;
+  activeBefore = undefined;
+  activeObservationStarted = false;
+  activeFrames = 0;
   const input: DomainInput = { backend: backend, leaf: leaf };
   DomainPageRuntime.configure(context, input);
 }
@@ -119,50 +140,54 @@ async function snapshot(context: common.UIAbilityContext, owner: MountedDomainPa
   const prefs = await preferences.getPreferences(context, 'wordpress_domain_management');
   const reopened = parsed(await prefs.get('state', '{}') as string);
   return {
-    pageOwnerId: owner.ownerId(), controllerOwnerId: owner.controllerId(),
-    storeSource: owner.storeSource(), featureAvailable: owner.featureAvailable(),
-    state: owner.currentState(), reopenedState: reopened
+    pageOwnerId: owner.ownerId(),
+    controllerOwnerId: owner.controllerId(),
+    storeSource: owner.storeSource(),
+    featureAvailable: owner.featureAvailable(),
+    state: owner.currentState(),
+    reopenedState: reopened
   };
 }
 
-async function establishGiven(owner: MountedDomainPageOwner, fixture: RuntimeFixture, methods: string[],
-                              leaf: RecordingLeaf): Promise<boolean> {
-  const givenActions = records(fixture.given['givenEstablishedBy']);
-  let observationStarted = false;
+function updateLiveUi(label: string, owner: MountedDomainPageOwner): void {
+  AppStorage.setOrCreate('appLiveStep', label);
+  AppStorage.setOrCreate('appLiveSummary', JSON.stringify(owner.currentState()));
+  bumpUiRevision();
+}
+
+function emitAck(token: string, status: string): void {
+  hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_ACK:${token}:${status}`);
+}
+
+function emitChunked(key: string, payload: SemanticPayload): void {
+  const encoded = encodeURIComponent(JSON.stringify(payload));
+  const size = 900;
+  const total = Math.max(1, Math.ceil(encoded.length / size));
+  for (let index = 0; index < total; index += 1) {
+    const chunk = encoded.substring(index * size, (index + 1) * size);
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', `LTB_RUNTIME_CHUNK:${key}:${index}:${total}:${chunk}`);
+  }
+}
+
+async function establishInitialGiven(owner: MountedDomainPageOwner, fixture: RuntimeFixture): Promise<void> {
   const sequence = records(fixture.given['querySequence']);
   for (const row of sequence) {
     await owner.invoke('enterRemoteQuery', {
       'name': 'enterRemoteQuery', 'query': row['query'], 'atMs': row['atMs']
     });
-    methods.push('enterRemoteQuery');
   }
   if (fixture.given['proposal'] !== undefined) {
     await owner.invoke('showProposals', { 'name': 'showProposals', 'proposals': [fixture.given['proposal']] });
-    methods.push('showProposals');
   }
   if (fixture.given['checkout'] !== undefined) {
     await owner.invoke('openCheckout', { 'name': 'openCheckout', 'checkout': fixture.given['checkout'] });
-    methods.push('openCheckout');
   }
   if (fixture.given['detailsWebView'] !== undefined) {
     const details = fixture.given['detailsWebView'] as Record<string, Object>;
     await owner.invoke('openDetails', {
       'name': 'openDetails', 'managedDomain': fixture.given['managedDomain'], 'currentUrl': details['currentUrl']
     });
-    methods.push('openDetails');
   }
-  for (const source of fixture.setup) {
-    const action = clone(source);
-    const name = action['name'] as string;
-    if (!observationStarted && givenActions.some((value: Record<string, Object>) => value['name'] === name)) {
-      leaf.clear();
-      observationStarted = true;
-    }
-    if (name === 'openPurchaseModeFromProposal') action['proposal'] = fixture.given['selectedProposal'];
-    await owner.invoke(name, action);
-    methods.push(name);
-  }
-  return observationStarted;
 }
 
 function eventFor(fixture: RuntimeFixture): Record<string, Object> {
@@ -171,33 +196,177 @@ function eventFor(fixture: RuntimeFixture): Record<string, Object> {
   return event;
 }
 
-export async function runSemanticCase(key: string): Promise<SemanticPayload> {
-  const context = activeContext; const fixture = activeFixture; const leaf = activeLeaf; const backend = activeBackend;
-  if (context === undefined || fixture === undefined || leaf === undefined || backend === undefined) throw new Error('probe not prepared');
-  const owner = await DomainPageRuntime.waitForOwner();
-  const methods: string[] = ['mount'];
-  const observationStarted = await establishGiven(owner, fixture, methods, leaf);
-  const before = await snapshot(context, owner);
-  if (!observationStarted) leaf.clear();
-  const event = eventFor(fixture);
-  const eventName = event['name'] as string;
-  await owner.invoke(eventName, event);
-  methods.push(eventName);
-  const after = await snapshot(context, owner);
-  const observed: Record<string, Object> = { 'state': after.state, 'effects': leaf.snapshot() };
-  const evidence: Record<string, Object> = {
-    'pageOwnerId': after.pageOwnerId, 'controllerOwnerId': after.controllerOwnerId,
-    'storeSource': after.storeSource, 'evaluatorStoreWrites': 0, 'detachedControllers': 0,
-    'storageReopened': JSON.stringify(after.state) === JSON.stringify(after.reopenedState),
-    'backendCalls': backend.calls(), 'leafCalls': leaf.snapshot()
-  };
-  const episode: Record<string, Object> = {
-    'schemaVersion': 2, 'taskId': '05_domain_management', 'caseKey': key,
-    'given': fixture.given, 'event': fixture.event, 'givenEstablished': true,
-    'commonEntryObserved': true, 'entryOwner': 'pages/Index',
-    'before': before, 'after': after, 'observed': observed,
-    'invokedProductionMethods': methods, 'transitionExecuted': true, 'earlyExit': false,
-    'runtimeEvidence': evidence
-  };
-  return { key: key, episodeJson: JSON.stringify(episode) };
+export async function mountStep(key: string, token: string): Promise<void> {
+  try {
+    if (activeContext === undefined || activeFixture === undefined || activeKey !== key) {
+      throw new Error(`probe not prepared for ${key}`);
+    }
+    const owner = await DomainPageRuntime.waitForOwner();
+    activeOwner = owner;
+    activeObservationStarted = false;
+    activeBefore = undefined;
+    activeFrames = 0;
+    await establishInitialGiven(owner, activeFixture);
+    updateLiveUi(`${key} · mounted given`, owner);
+    await pause(80);
+    activeFrames = 1;
+    emitAck(token, 'OK');
+  } catch (error) {
+    const failure = error as Error;
+    emitAck(token, `ERR:${failure.message}`);
+  }
+}
+
+export async function clearSetupEffectsStep(key: string, token: string): Promise<void> {
+  try {
+    if (activeOwner === undefined || activeLeaf === undefined || activeKey !== key) {
+      throw new Error(`active owner mismatch for ${key}`);
+    }
+    await activeOwner.waitUntilIdle();
+    activeLeaf.clear();
+    activeObservationStarted = true;
+    emitAck(token, 'OK');
+  } catch (error) {
+    const failure = error as Error;
+    emitAck(token, `ERR:${failure.message}`);
+  }
+}
+
+export async function dispatchSetupStep(key: string, stepIdx: number, token: string): Promise<void> {
+  try {
+    const owner = activeOwner;
+    const fixture = activeFixture;
+    const leaf = activeLeaf;
+    if (owner === undefined || fixture === undefined || leaf === undefined || activeKey !== key) {
+      throw new Error(`active owner mismatch for ${key}`);
+    }
+    await owner.waitUntilIdle();
+    const action = clone(fixture.setup[stepIdx]);
+    const name = action['name'] as string;
+    const givenActions = records(fixture.given['givenEstablishedBy']);
+    if (!activeObservationStarted && givenActions.some((value: Record<string, Object>) => value['name'] === name)) {
+      leaf.clear();
+      activeObservationStarted = true;
+    }
+    if (name === 'openPurchaseModeFromProposal') {
+      action['proposal'] = fixture.given['selectedProposal'];
+    }
+    await owner.invoke(name, action);
+    updateLiveUi(`setup ${stepIdx + 1}: ${name}`, owner);
+    await pause(80);
+    activeFrames += 1;
+    emitAck(token, 'OK');
+  } catch (error) {
+    const failure = error as Error;
+    emitAck(token, `ERR:${failure.message}`);
+  }
+}
+
+export async function captureBeforeStep(key: string, token: string): Promise<void> {
+  try {
+    const context = activeContext;
+    const owner = activeOwner;
+    const leaf = activeLeaf;
+    if (context === undefined || owner === undefined || leaf === undefined || activeKey !== key) {
+      throw new Error(`active owner mismatch for ${key}`);
+    }
+    await owner.waitUntilIdle();
+    activeBefore = await snapshot(context, owner);
+    if (!activeObservationStarted) {
+      leaf.clear();
+    }
+    updateLiveUi('before event', owner);
+    await pause(50);
+    emitAck(token, 'OK');
+  } catch (error) {
+    const failure = error as Error;
+    emitAck(token, `ERR:${failure.message}`);
+  }
+}
+
+export async function dispatchEventStep(key: string, token: string): Promise<void> {
+  try {
+    const owner = activeOwner;
+    const fixture = activeFixture;
+    if (owner === undefined || fixture === undefined || activeKey !== key) {
+      throw new Error(`active owner mismatch for ${key}`);
+    }
+    await owner.waitUntilIdle();
+    const event = eventFor(fixture);
+    const eventName = event['name'] as string;
+    await owner.invoke(eventName, event);
+    updateLiveUi(`event: ${eventName}`, owner);
+    await pause(80);
+    activeFrames += 1;
+    emitAck(token, 'OK');
+  } catch (error) {
+    const failure = error as Error;
+    emitAck(token, `ERR:${failure.message}`);
+  }
+}
+
+export async function finishStep(key: string, token: string): Promise<void> {
+  try {
+    const context = activeContext;
+    const owner = activeOwner;
+    const fixture = activeFixture;
+    const leaf = activeLeaf;
+    const backend = activeBackend;
+    if (context === undefined || owner === undefined || fixture === undefined || leaf === undefined || backend === undefined || activeKey !== key) {
+      throw new Error(`active owner missing in finishStep for ${key}`);
+    }
+    await owner.waitUntilIdle();
+    await pause(50);
+    const after = await snapshot(context, owner);
+    const before = activeBefore ?? after;
+    const observed: Record<string, Object> = { 'state': after.state, 'effects': leaf.snapshot() };
+    const evidence: Record<string, Object> = {
+      'pageOwnerId': after.pageOwnerId,
+      'controllerOwnerId': after.controllerOwnerId,
+      'storeSource': after.storeSource,
+      'evaluatorStoreWrites': 0,
+      'detachedControllers': 0,
+      'storageReopened': JSON.stringify(after.state) === JSON.stringify(after.reopenedState),
+      'backendCalls': backend.calls(),
+      'leafCalls': leaf.snapshot()
+    };
+    const episode: Record<string, Object> = {
+      'schemaVersion': 2,
+      'taskId': '05_domain_management',
+      'caseKey': key,
+      'given': fixture.given,
+      'event': fixture.event,
+      'givenEstablished': true,
+      'commonEntryObserved': true,
+      'entryOwner': 'pages/Index',
+      'mounted': true,
+      'uiRendered': true,
+      'renderedFrames': activeFrames + 1,
+      'before': before,
+      'after': after,
+      'observed': observed,
+      'invokedProductionMethods': owner.invokedMethods(),
+      'transitionExecuted': true,
+      'earlyExit': false,
+      'runtimeEvidence': evidence
+    };
+    emitChunked(key, { key: key, episodeJson: JSON.stringify(episode) });
+    emitAck(token, 'OK');
+  } catch (error) {
+    const failure = error as Error;
+    emitAck(token, `ERR:${failure.message}`);
+  }
+}
+
+export async function runSemanticCase(key: string, token: string = ''): Promise<void> {
+  await mountStep(key, token);
+  const fixture = activeFixture;
+  if (fixture !== undefined) {
+    for (let i = 0; i < fixture.setup.length; i += 1) {
+      await dispatchSetupStep(key, i, token);
+    }
+  }
+  await captureBeforeStep(key, token);
+  await dispatchEventStep(key, token);
+  await finishStep(key, token);
 }

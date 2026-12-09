@@ -13,15 +13,29 @@ import fcntl
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parent
+ROOT_SCRIPTS = KIT.parents[1] / "scripts"
+if str(ROOT_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(ROOT_SCRIPTS))
+from ltb_paths import android_sdk, java_home  # noqa: E402
+
 LOCK = Path("/tmp/long-term-benchmark-android-full-build.lock")
-GRADLE = Path(os.environ.get(
-    "GRADLE_BIN",
-    str(Path.home() / ".gradle/wrapper/dists/gradle-8.14.3-bin/cv11ve7ro1n3o1j4so8xd9n66/gradle-8.14.3/bin/gradle"),
-))
-JAVA_HOME = "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+DEFAULT_GRADLE = Path.home() / ".gradle/wrapper/dists/gradle-8.14.3-bin/cv11ve7ro1n3o1j4so8xd9n66/gradle-8.14.3/bin/gradle"
+
+
+def resolve_gradle() -> Path:
+    raw = os.environ.get("GRADLE_BIN")
+    if raw:
+        return Path(raw)
+    if DEFAULT_GRADLE.exists():
+        return DEFAULT_GRADLE
+    which = shutil.which("gradle")
+    if which:
+        return Path(which)
+    raise RuntimeError("gradle not found. Set GRADLE_BIN or install Gradle 8.14.3.")
 
 
 def main() -> int:
@@ -34,15 +48,16 @@ def main() -> int:
         print("refusing disk-heavy Android build below 8 GiB free")
         return 75
     env = os.environ.copy()
-    env.setdefault("JAVA_HOME", JAVA_HOME)
-    env.setdefault("ANDROID_HOME", str(Path.home() / "Library/Android/sdk"))
+    env.setdefault("JAVA_HOME", str(java_home()))
+    env.setdefault("ANDROID_HOME", str(android_sdk()))
+    env.setdefault("ANDROID_SDK_ROOT", env["ANDROID_HOME"])
     tasks = [":app:assembleDebug"]
     props = []
     if args.mode == "runtime":
         tasks.append(":app:assembleDebugAndroidTest")
         props.append(f"-Pltb.evaluatorDir={KIT / 'android/evaluator'}")
     command = [
-        str(GRADLE),
+        str(resolve_gradle()),
         "--init-script",
         str(KIT / "android/offline_mirrors.init.gradle"),
         "-p",

@@ -29,9 +29,13 @@ class PostsScreenOwner(@Suppress("unused") private val context: Context) {
     private var site: SiteModel? = null
     private var legacyList: PostsListViewModel? = null
     private var rsList: PostRsListViewModel? = null
+    private var lastSnackbarMessage: String? = null
+    private var lastSnackbarActionLabel: String? = null
     private var lastSnackbarAction: (() -> Unit)? = null
 
     private val showSnackbar: (SnackbarMessage) -> Unit = { message ->
+        lastSnackbarMessage = message.message
+        lastSnackbarActionLabel = message.actionLabel
         lastSnackbarAction = message.onAction
         log.emit("snackbar", "message" to message.message, "actionLabel" to message.actionLabel)
     }
@@ -154,7 +158,13 @@ class PostsScreenOwner(@Suppress("unused") private val context: Context) {
             "pullToRefresh" -> legacyList?.reload()
             "toggleDensity", "rowsVisible", "cancelOpeningPost", "screenVisible", "screenHidden",
             "fluxcPostChanged", "fluxcPostUploaded", "settingsSaved" -> Unit
-            "snackbarAction" -> lastSnackbarAction?.invoke()
+            "snackbarAction" -> {
+                val action = lastSnackbarAction
+                lastSnackbarMessage = null
+                lastSnackbarActionLabel = null
+                lastSnackbarAction = null
+                action?.invoke()
+            }
             "serverRespond" -> server.respond(event.optInt("index", 0))
             "serverRespondAll" -> server.respondAll()
             "serverFailNextList" -> server.failNextList(
@@ -232,6 +242,11 @@ class PostsScreenOwner(@Suppress("unused") private val context: Context) {
                 .put("hasMore", state.hasMore)
                 .put("error", state.error ?: JSONObject.NULL))
         }
+        result.put("lastSnackbar", lastSnackbarMessage?.let { msg ->
+            JSONObject()
+                .put("message", msg)
+                .put("actionLabel", lastSnackbarActionLabel ?: JSONObject.NULL)
+        } ?: JSONObject.NULL)
         return result
     }
 

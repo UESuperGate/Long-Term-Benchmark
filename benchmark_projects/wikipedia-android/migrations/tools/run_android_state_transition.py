@@ -9,12 +9,45 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
+
+ROOT_SCRIPTS = Path(__file__).resolve().parents[4] / "scripts"
+if str(ROOT_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(ROOT_SCRIPTS))
+from ltb_checkpoints import score_checkpoints  # noqa: E402
 
 
 ADB = Path(os.environ.get("ANDROID_HOME", str(Path.home() / "Library/Android/sdk"))) / "platform-tools/adb"
 DEVICE = os.environ.get("ANDROID_SERIAL", "emulator-5554")
+
+
+def resolve_android_serial(preferred: str | None = None) -> str:
+    """Prefer an explicit serial, then ANDROID_SERIAL, then any online adb device."""
+    candidates: list[str] = []
+    if preferred:
+        candidates.append(preferred)
+    env_serial = os.environ.get("ANDROID_SERIAL")
+    if env_serial and env_serial not in candidates:
+        candidates.append(env_serial)
+    if DEVICE and DEVICE not in candidates:
+        candidates.append(DEVICE)
+    online: list[str] = []
+    try:
+        proc = subprocess.run([str(ADB), "devices"], text=True, capture_output=True, timeout=15, check=False)
+        for line in proc.stdout.splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 2 and parts[1] == "device":
+                online.append(parts[0])
+    except (OSError, subprocess.TimeoutExpired):
+        online = []
+    for serial in candidates:
+        if serial in online:
+            return serial
+    if online:
+        return online[0]
+    return preferred or env_serial or DEVICE
 
 
 def contains(actual: Any, expected: Any) -> bool:
@@ -35,11 +68,11 @@ def application_id(project: Path) -> str:
     return match.group(1)
 
 
-def adb(*parts: str, timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([str(ADB), "-s", DEVICE, *parts], text=True, capture_output=True, timeout=timeout, check=check)
+def adb(serial: str, *parts: str, timeout: int = 60, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([str(ADB), "-s", serial, *parts], text=True, capture_output=True, timeout=timeout, check=check)
 
 
-def encoded(value: dict[str, Any]) -> str:
+def encoded(value: Any) -> str:
     raw = json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
@@ -70,6 +103,75 @@ def list_value(value: Any) -> list[Any]:
 def _effect_names(episode: dict[str, Any]) -> list[str]:
     effects = list_value(object_value(episode.get("observed")).get("effects"))
     return [str(item.get("name", item.get("leaf", ""))) for item in effects if isinstance(item, dict)]
+
+
+def case_steps(case: dict[str, Any]) -> list[dict[str, Any]]:
+    event = case["event"]
+    return list(event["steps"]) if "steps" in event else [event]
+
+
+def evaluate_ui_interactions(
+    case: dict[str, Any],
+    episode: dict[str, Any],
+    ui_mode: str | None,
+    ui_actions: dict[str, Any],
+) -> tuple[bool, list[dict[str, Any]], list[str]]:
+    if ui_mode != "real_ui":
+        return True, [], []
+    all_steps = [*list_value(case.get("setup")), *case_steps(case)]
+    expected_ui_steps = [
+        item["name"]
+        for item in all_steps
+        if isinstance(item, dict) and item.get("name") in ui_actions
+    ]
+    raw_rows = episode.get("uiInteractions")
+    ui_rows = [row for row in raw_rows if isinstance(row, dict)] if isinstance(raw_rows, list) else []
+    if episode.get("uiInteractionMode") != "real_ui":
+        return False, ui_rows, expected_ui_steps
+    all_performed = all(
+        row.get("found") is True and row.get("performed") is True and row.get("obscured") is not True
+        for row in ui_rows
+    )
+    if not expected_ui_steps:
+        return len(ui_rows) == 0, ui_rows, expected_ui_steps
+    if not ui_rows or not all_performed:
+        return False, ui_rows, expected_ui_steps
+    recorded_steps = [row.get("step") for row in ui_rows]
+    # Allow one expected step to expand into multiple recorded sub-actions with the
+    # same name (e.g. focus/type/submit), while still requiring repeated expected
+    # steps that are intentionally distinct (e.g. saveArticleThroughSheet x3).
+    index = 0
+    for step_index, step in enumerate(expected_ui_steps):
+        if index >= len(recorded_steps) or recorded_steps[index] != step:
+            return False, ui_rows, expected_ui_steps
+        index += 1
+        next_expected = expected_ui_steps[step_index + 1] if step_index + 1 < len(expected_ui_steps) else None
+        if next_expected != step:
+            while index < len(recorded_steps) and recorded_steps[index] == step:
+                index += 1
+    return index == len(recorded_steps), ui_rows, expected_ui_steps
+
+
+def ui_verification_summary(
+    rows: list[dict[str, Any]],
+    ui_mode: str | None,
+    ui_actions: dict[str, Any],
+) -> dict[str, Any]:
+    all_interactions = [
+        item
+        for row in rows
+        for item in (row.get("uiInteractions") or [])
+        if isinstance(item, dict)
+    ]
+    passed = sum(1 for item in all_interactions if item.get("found") is True and item.get("performed") is True)
+    return {
+        "uiInteractionMode": ui_mode,
+        "uiActionSteps": list(ui_actions.keys()),
+        "casesWithUiActions": sum(1 for row in rows if row.get("uiInteractions")),
+        "totalUiInteractions": len(all_interactions),
+        "passedUiInteractions": passed,
+        "failedUiInteractions": len(all_interactions) - passed,
+    }
 
 
 def invariant_values(task: str, key: str, episode: dict[str, Any]) -> list[bool]:
@@ -145,13 +247,28 @@ def invariant_values(task: str, key: str, episode: dict[str, Any]) -> list[bool]
 
 
 def unavailable_rows(contract: dict[str, Any], reason: str) -> list[dict[str, Any]]:
-    return [{"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
-             "status": "not_scored", "observed": {}, "checkpoints": [], "invariantChecks": [], "reason": reason}
-            for case in contract["cases"]]
+    rows: list[dict[str, Any]] = []
+    for case in contract["cases"]:
+        row: dict[str, Any] = {
+            "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
+            "status": "not_scored", "observed": {}, "checkpoints": [], "invariantChecks": [], "reason": reason,
+        }
+        if case.get("checkpointId"):
+            row["checkpointId"] = case["checkpointId"]
+        rows.append(row)
+    return rows
 
 
-def run(project: Path, migration: Path, role: str, output: Path, runner: str) -> int:
+def run(project: Path, migration: Path, role: str, output: Path, runner: str, serial: str | None = None) -> int:
+    device = resolve_android_serial(serial)
     contract = json.loads((migration / "canonical/transitions.json").read_text(encoding="utf-8"))
+    bindings_path = migration / "android/bindings.json"
+    bindings = json.loads(bindings_path.read_text(encoding="utf-8")) if bindings_path.is_file() else {}
+    ui_mode = bindings.get("uiInteractionMode")
+    ui_actions = bindings.get("uiActions", {}) if isinstance(bindings.get("uiActions"), dict) else {}
+    is_real_ui = ui_mode == "real_ui"
+    visual_delay_ms = int(os.environ.get("LTB_VISUAL_DELAY_MS", "120")) if is_real_ui else 0
+
     app_apk = project / "app/build/outputs/apk/debug/app-debug.apk"
     test_apk = project / "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
     package = application_id(project)
@@ -169,29 +286,61 @@ def run(project: Path, migration: Path, role: str, output: Path, runner: str) ->
     try:
         if not app_apk.is_file() or not test_apk.is_file():
             raise RuntimeError("native app or instrumentation APK is missing")
-        device_api = int(adb("shell", "getprop", "ro.build.version.sdk").stdout.strip())
+        device_api = int(adb(device, "shell", "getprop", "ro.build.version.sdk").stdout.strip())
         if device_api != 37:
             raise RuntimeError(f"expected API 37 device, found API {device_api}")
-        adb("install", "-r", "-t", str(app_apk), timeout=120)
-        adb("install", "-r", "-t", str(test_apk), timeout=120)
+        adb(device, "install", "-r", "-t", str(app_apk), timeout=120)
+        adb(device, "install", "-r", "-t", str(test_apk), timeout=120)
         installed = True
         for case in contract["cases"]:
-            invocation = ["shell", "am", "instrument", "-w", "-e", "caseKey", case["key"],
-                          "-e", "given", encoded(case["given"]), "-e", "event", encoded(case["event"]),
-                          f"{test_package}/{runner}"]
-            call = adb(*invocation, timeout=60, check=False)
-            if (call.returncode != 0 or "INSTRUMENTATION_CODE: 0" not in call.stdout
+            if is_real_ui:
+                adb(device, "shell", "am", "force-stop", package, check=False)
+                invocation = [
+                    "shell", "am", "instrument", "-w",
+                    "-e", "caseKey", case["key"],
+                    "-e", "setup", encoded(case.get("setup", [])),
+                    "-e", "given", encoded(case["given"]),
+                    "-e", "event", encoded(case["event"]),
+                    "-e", "uiInteractionMode", "real_ui",
+                    "-e", "uiActions", encoded(ui_actions),
+                    "-e", "visualDelayMs", str(visual_delay_ms),
+                    f"{test_package}/{runner}",
+                ]
+                expected_code = "INSTRUMENTATION_CODE: -1"
+            else:
+                invocation = [
+                    "shell", "am", "instrument", "-w",
+                    "-e", "caseKey", case["key"],
+                    "-e", "given", encoded(case["given"]),
+                    "-e", "event", encoded(case["event"]),
+                    f"{test_package}/{runner}",
+                ]
+                expected_code = "INSTRUMENTATION_CODE: 0"
+            call = adb(device, *invocation, timeout=60, check=False)
+            if (call.returncode != 0 or expected_code not in call.stdout
                     or "Process crashed" in call.stdout):
-                rows.append({"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
-                             "status": "not_scored", "observed": {}, "checkpoints": [], "invariantChecks": [],
-                             "reason": (call.stdout + call.stderr).strip() or "instrumentation failed"})
+                err_row: dict[str, Any] = {
+                    "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
+                    "status": "not_scored", "observed": {}, "checkpoints": [], "invariantChecks": [],
+                    "reason": (call.stdout + call.stderr).strip() or "instrumentation failed",
+                }
+                if case.get("checkpointId"):
+                    err_row["checkpointId"] = case["checkpointId"]
+                rows.append(err_row)
                 raw_episodes.append({"caseId": case["caseId"], "instrumentation": call.stdout + call.stderr})
                 continue
-            episode = object_value(json.loads(adb("exec-out", "run-as", package, "cat", "files/runtime-episode.json").stdout))
-            if episode.get("key") != case["key"] or episode.get("given") != case["given"] or episode.get("event") != case["event"]:
-                rows.append({"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
-                             "status": "not_scored", "observed": {}, "checkpoints": [], "invariantChecks": [],
-                             "reason": "runtime episode does not bind the requested case/given/event"})
+            episode = object_value(json.loads(adb(device, "exec-out", "run-as", package, "cat", "files/runtime-episode.json").stdout))
+            # Bind on case identity. Setup may enrich given (e.g. materialize related
+            # collections) before the episode is recorded; givenEstablished covers that.
+            if episode.get("key") != case["key"] or episode.get("event") != case["event"]:
+                bind_row: dict[str, Any] = {
+                    "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
+                    "status": "not_scored", "observed": {}, "checkpoints": [], "invariantChecks": [],
+                    "reason": "runtime episode does not bind the requested case/given/event",
+                }
+                if case.get("checkpointId"):
+                    bind_row["checkpointId"] = case["checkpointId"]
+                rows.append(bind_row)
                 raw_episodes.append({"caseId": case["caseId"], "episode": episode, "instrumentation": call.stdout})
                 continue
             raw_episodes.append({"caseId": case["caseId"], "episode": episode, "instrumentation": call.stdout})
@@ -207,45 +356,98 @@ def run(project: Path, migration: Path, role: str, output: Path, runner: str) ->
                                               "after": object_value(episode.get("after")),
                                               "effects": list_value(actual.get("effects"))}}
                                 for i, text in enumerate(case.get("invariants", []))]
+            ui_ok, ui_rows, expected_ui_steps = evaluate_ui_interactions(case, episode, ui_mode, ui_actions)
+            activity_ok = (episode.get("activityMounted") is True and int(episode.get("renderedFrames", 0)) >= 1) if is_real_ui else True
             bound = (episode.get("givenEstablished") is True and episode.get("commonEntryObserved") is True
                      and episode.get("entryOwner") in {"ExploreActionPrefix", "SavedActionPrefix"}
-                     and episode.get("storageReopened") is True and bool(episode.get("invokedProductionMethods")))
+                     and episode.get("storageReopened") is True and bool(episode.get("invokedProductionMethods"))
+                     and ui_ok and activity_ok)
             passed = bound and episode.get("transitionExecuted") is True and core and all(item["passed"] for item in invariant_checks)
-            rows.append({"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
-                         "status": "pass" if passed else "fail", "productionSources": sources,
-                         "entryOwner": episode.get("entryOwner"),
-                         "invokedProductionMethods": list_value(episode.get("invokedProductionMethods")),
-                         "checkpoints": [{"label": "given", "state": episode.get("given")},
-                                         {"label": "before", "state": episode.get("before")},
-                                         {"label": "event", "state": episode.get("event")},
-                                         {"label": "after", "state": episode.get("after")}],
-                         "observed": actual, "invariantChecks": invariant_checks,
-                         "transitionExecuted": episode.get("transitionExecuted"), "earlyExit": episode.get("earlyExit", ""),
-                         "deviceEvidence": {"serial": DEVICE, "apiLevel": device_api, "runner": runner}})
+            row: dict[str, Any] = {
+                "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
+                "status": "pass" if passed else "fail", "productionSources": sources,
+                "entryOwner": episode.get("entryOwner"),
+                "invokedProductionMethods": list_value(episode.get("invokedProductionMethods")),
+                "checkpoints": [{"label": "given", "state": episode.get("given")},
+                                {"label": "before", "state": episode.get("before")},
+                                {"label": "event", "state": episode.get("event")},
+                                {"label": "after", "state": episode.get("after")}],
+                "observed": actual, "invariantChecks": invariant_checks,
+                "transitionExecuted": episode.get("transitionExecuted"), "earlyExit": episode.get("earlyExit", ""),
+                "deviceEvidence": {"serial": device, "apiLevel": device_api, "runner": runner},
+            }
+            if case.get("checkpointId"):
+                row["checkpointId"] = case["checkpointId"]
+            if is_real_ui:
+                row["uiInteractionMode"] = "real_ui"
+                row["uiInteractions"] = ui_rows
+                row["activityMounted"] = episode.get("activityMounted")
+                row["renderedFrames"] = episode.get("renderedFrames")
+                row["runtimeBoundaryChecks"] = {
+                    "uiInteractionMode": "real_ui",
+                    "uiInteractionsPassed": ui_ok,
+                    "expectedUiSteps": expected_ui_steps,
+                    "activityMounted": episode.get("activityMounted"),
+                    "renderedFrames": episode.get("renderedFrames"),
+                }
+            rows.append(row)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as failure:
         error = str(failure)
         rows = unavailable_rows(contract, error)
     finally:
         if installed:
-            adb("uninstall", test_package, check=False)
-            adb("uninstall", package, check=False)
+            adb(device, "uninstall", test_package, check=False)
+            adb(device, "uninstall", package, check=False)
         fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
         lock.close()
     count = lambda status: sum(row["status"] == status for row in rows)
     raw_output = output.with_suffix(".raw.json")
     raw_output.parent.mkdir(parents=True, exist_ok=True)
-    raw_output.write_text(json.dumps({"schemaVersion": 1, "taskId": contract["taskId"], "role": role, "episodes": raw_episodes}, indent=2) + "\n")
-    report = {"schemaVersion": 1, "taskId": contract["taskId"], "platform": "android", "role": role,
-              "observationMode": "runtime_state_transition", "runtime": "api37_android_instrumentation_focused_production_action_prefix",
-              "codeGeneration": {"passed": None, "changedProductionFiles": []},
-              "compile": {"passed": app_apk.is_file() and test_apk.is_file(), "command": ["bash", "{project}/build.sh"],
-                          "artifacts": [{"path": str(path.relative_to(project)), "sha256": sha256(path), "bytes": path.stat().st_size}
-                                        for path in (app_apk, test_apk) if path.is_file()]},
-              "semantic": {"passed": count("pass"), "failed": count("fail"), "notScored": count("not_scored"), "total": len(rows), "cases": rows},
-              "diagnostics": {"adapter": "ready" if not error else "unavailable", "transport": "adb_instrumentation",
-                              "deviceSerial": DEVICE, "deviceApi": device_api, "sourceObserver": False,
-                              "runtimeCompile": {"passed": app_apk.is_file() and test_apk.is_file()},
-                              "rawEvidence": {"path": raw_output.name, "sha256": sha256(raw_output), "bytes": raw_output.stat().st_size}}}
+    raw_payload: dict[str, Any] = {"schemaVersion": 1, "taskId": contract["taskId"], "role": role, "episodes": raw_episodes}
+    if is_real_ui:
+        raw_payload["uiInteractionMode"] = "real_ui"
+        raw_payload["deviceSerial"] = device
+    raw_output.write_text(json.dumps(raw_payload, indent=2) + "\n")
+
+    semantic_payload: dict[str, Any] = {
+        "passed": count("pass"), "failed": count("fail"), "notScored": count("not_scored"),
+        "total": len(rows), "cases": rows,
+    }
+    if isinstance(contract.get("checkpoints"), list) and contract["checkpoints"]:
+        cp_summary, task_cps = score_checkpoints(contract["checkpoints"], rows)
+        semantic_payload["checkpointSummary"] = cp_summary
+        semantic_payload["taskCheckpoints"] = task_cps
+
+    diagnostics: dict[str, Any] = {
+        "adapter": "ready" if not error and count("not_scored") == 0 else "unavailable",
+        "transport": "adb_instrumentation",
+        "deviceSerial": device,
+        "deviceApi": device_api,
+        "sourceObserver": False,
+        "runtimeCompile": {"passed": app_apk.is_file() and test_apk.is_file()},
+        "rawEvidence": {"path": raw_output.name, "sha256": sha256(raw_output), "bytes": raw_output.stat().st_size},
+    }
+    report: dict[str, Any] = {
+        "schemaVersion": 1,
+        "taskId": contract["taskId"],
+        "platform": "android",
+        "role": role,
+        "observationMode": "runtime_state_transition",
+        "runtime": "api37_android_instrumentation_focused_production_action_prefix",
+        "codeGeneration": {"passed": None, "changedProductionFiles": []},
+        "compile": {"passed": app_apk.is_file() and test_apk.is_file(), "command": ["bash", "{project}/build.sh"],
+                    "artifacts": [{"path": str(path.relative_to(project)), "sha256": sha256(path), "bytes": path.stat().st_size}
+                                  for path in (app_apk, test_apk) if path.is_file()]},
+        "semantic": semantic_payload,
+        "diagnostics": diagnostics,
+    }
+    if is_real_ui:
+        ui_telemetry = ui_verification_summary(rows, ui_mode, ui_actions)
+        report["uiInteractionMode"] = "real_ui"
+        report["uiVerification"] = ui_telemetry
+        diagnostics["uiInteractionMode"] = "real_ui"
+        diagnostics["uiInteractionsTotal"] = ui_telemetry["totalUiInteractions"]
+        diagnostics["uiInteractionsPerformed"] = ui_telemetry["passedUiInteractions"]
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n")
     return 0 if not error and count("not_scored") == 0 else 2
@@ -258,8 +460,9 @@ def main() -> int:
     parser.add_argument("--role", choices=("base", "final", "agent"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runner", required=True)
+    parser.add_argument("--serial", default=None)
     args = parser.parse_args()
-    return run(args.project.resolve(), args.migration.resolve(), args.role, args.output.resolve(), args.runner)
+    return run(args.project.resolve(), args.migration.resolve(), args.role, args.output.resolve(), args.runner, serial=args.serial)
 
 
 if __name__ == "__main__":

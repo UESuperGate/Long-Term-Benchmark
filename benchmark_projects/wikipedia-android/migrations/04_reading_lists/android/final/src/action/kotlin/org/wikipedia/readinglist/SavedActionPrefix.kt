@@ -26,7 +26,7 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
     fun openSavedSurface() {
         runtime.invokedProductionMethods += listOf("ReadingListsViewModel.readingListsContentState", "ReadingListsViewModel.buildArticleRows")
         val memberships = linkedMapOf<String, MutableList<String>>()
-        val roomLists = runtime.state.getJSONArray("roomLists")
+        val roomLists = runtime.state.optJSONArray("roomLists") ?: JSONArray()
         for (i in 0 until roomLists.length()) {
             val list = roomLists.getJSONObject(i)
             val title = list.getString("title")
@@ -39,6 +39,9 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
         }
         runtime.state.put("selectedTab", "ALL_ARTICLES").put("phase", "content")
             .put("articleRows", rows).put("hasSavedArticles", rows.length() > 0)
+        if (runtime.state.optString("accountStatus") == "signed_out" && runtime.state.optBoolean("syncReminderEnabled", false)) {
+            runtime.state.put("onboarding", "SyncReminder")
+        }
         runtime.persistence.put("roomMembershipsUnchanged", true)
         runtime.effect("name" to "collectListsWithPagesFlow")
         runtime.complete()
@@ -47,22 +50,31 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
     fun selectSavedTab(tab: String) {
         runtime.invokedProductionMethods += listOf("ReadingListsViewModel.setSelectedTab", "ReadingListsViewModel.buildCollectionsRows")
         val titles = mutableListOf<String>()
-        val roomLists = runtime.state.getJSONArray("roomLists")
+        val roomLists = runtime.state.optJSONArray("roomLists") ?: JSONArray()
         for (i in 0 until roomLists.length()) {
             val list = roomLists.getJSONObject(i)
             if (!list.optBoolean("isDefault")) titles += list.getString("title")
         }
-        titles.sort()
-        runtime.state.put("selectedTab", tab).put("sortMode", 0)
+        val articleSort = runtime.persistence.optInt("articleSortMode",
+            runtime.state.optJSONObject("persistedSortModes")?.optInt("ALL_ARTICLES", 1) ?: 1)
+        val collectionSort = runtime.persistence.optInt("collectionSortMode",
+            runtime.state.optJSONObject("persistedSortModes")?.optInt("COLLECTIONS", 0) ?: 0)
+        val activeSort = if (tab == "COLLECTIONS") collectionSort else articleSort
+        if (activeSort == 1) {
+            titles.sortDescending()
+        } else {
+            titles.sort()
+        }
+        runtime.state.put("selectedTab", tab).put("sortMode", activeSort)
             .put("collectionRows", JSONArray(titles)).put("defaultCollectionVisible", false)
-        runtime.persistence.put("articleSortMode", 1).put("collectionSortMode", 0).put("roomListsUnchanged", true)
+        runtime.persistence.put("articleSortMode", articleSort).put("collectionSortMode", collectionSort).put("roomListsUnchanged", true)
         runtime.effect("name" to "reduceRowsForTab", "tab" to tab)
         runtime.complete()
     }
 
     fun enterSavedSearchQuery(query: String, elapsedMillis: Long) {
         runtime.invokedProductionMethods += listOf("ReadingListsFragment.searchActionModeCallback", "ReadingListsViewModel.setSearchQuery", "ReadingListsViewModel.buildSearchRows")
-        val sourceRows = runtime.state.getJSONArray("sourceArticleRows")
+        val sourceRows = runtime.state.optJSONArray("sourceArticleRows") ?: JSONArray()
         val rows = JSONArray()
         if (elapsedMillis >= 150) {
             for (i in 0 until sourceRows.length()) {
@@ -82,11 +94,19 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
 
     fun selectArticleFilter(filter: String) {
         runtime.invokedProductionMethods += listOf("ReadingListsViewModel.setArticleFilter", "ReadingListsViewModel.buildArticleRows")
-        val memberships = runtime.state.getJSONObject("articleMemberships")
+        val memberships = runtime.state.optJSONObject("articleMemberships")
         val rows = JSONArray()
-        memberships.keys().asSequence().sorted().forEach { article ->
-            val lists = memberships.getJSONArray(article).strings()
-            if (filter != "NOT_IN_COLLECTION" || lists.all { it == "Saved" }) rows.put(article)
+        if (memberships != null) {
+            memberships.keys().asSequence().sorted().forEach { article ->
+                val lists = memberships.getJSONArray(article).strings()
+                if (filter != "NOT_IN_COLLECTION" || lists.all { it == "Saved" }) rows.put(article)
+            }
+        } else {
+            val visible = runtime.state.optJSONArray("visibleArticleRows") ?: JSONArray()
+            for (i in 0 until visible.length()) {
+                val item = visible.opt(i)
+                if (item is JSONObject) rows.put(item.optString("article")) else if (item is String) rows.put(item)
+            }
         }
         runtime.state.put("selectedTab", "ALL_ARTICLES").put("selectedArticleFilter", filter).put("articleRows", rows)
         runtime.persistence.put("articleMembershipsUnchanged", true)
@@ -97,8 +117,11 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
     fun selectAllVisibleRows() {
         runtime.invokedProductionMethods += "ReadingListsViewModel.selectAllPages"
         val ids = JSONArray()
-        val rows = runtime.state.getJSONArray("visibleArticleRows")
-        for (i in 0 until rows.length()) ids.put(rows.getJSONObject(i).getLong("id"))
+        val rows = runtime.state.optJSONArray("visibleArticleRows") ?: JSONArray()
+        for (i in 0 until rows.length()) {
+            val item = rows.optJSONObject(i) ?: continue
+            if (item.has("id")) ids.put(item.getLong("id"))
+        }
         runtime.state.put("selection", JSONObject().put("enabled", true).put("selectedPageIds", ids))
         runtime.persistence.put("roomMembershipsUnchanged", true)
         runtime.effect("name" to "replaceSelectionWithVisiblePageIds", "count" to ids.length())
@@ -107,21 +130,36 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
 
     fun openSaveArticleSheet() {
         runtime.invokedProductionMethods += listOf("SaveArticleSheetDialog.show", "SaveArticleSheetViewModel.saveArticle", "SaveArticleSheetViewModel.resolveRedirect", "ReadingListsViewModel.readingListsContentState")
-        val article = runtime.state.getJSONObject("article")
-        val identity = "${article.getString("language")}:${article.getString("apiTitle")}"
-        runtime.state.put("saveSheet", JSONObject().put("article", identity).put("isSaved", true).put("collections", JSONArray()))
-        runtime.state.put("savedSurface", JSONObject().put("selectedTab", "ALL_ARTICLES").put("articleRows", JSONArray(listOf(identity))))
-        runtime.persistence.put("memberships", JSONObject().put(identity, JSONArray(listOf("Saved"))))
-        runtime.effect("leaf" to "redirect_metadata_http", "status" to "failed", "exception" to "IOException")
-        runtime.effect("name" to "addPagesToListIfNotExist", "list" to "Saved", "article" to identity)
-        runtime.effect("name" to "roomFlowPropagation", "surfaces" to JSONArray(listOf("save_article_sheet", "all_articles")))
+        val articleObj = runtime.state.optJSONObject("article")
+        val redirectError = runtime.state.optString("redirectMetadataHttp") == "error:io"
+        if (articleObj != null && (redirectError || runtime.state.optString("activeSheetArticle").isEmpty() ||
+                runtime.state.optString("activeSheetArticle") == "${articleObj.optString("language")}:${articleObj.optString("apiTitle")}")) {
+            val identity = "${articleObj.getString("language")}:${articleObj.getString("apiTitle")}"
+            runtime.state.put("saveSheet", JSONObject().put("article", identity).put("isSaved", true).put("collections", JSONArray()))
+            runtime.state.put("savedSurface", JSONObject().put("selectedTab", "ALL_ARTICLES").put("articleRows", JSONArray(listOf(identity))))
+            runtime.persistence.put("memberships", JSONObject().put(identity, JSONArray(listOf("Saved"))))
+            runtime.effect("leaf" to "redirect_metadata_http", "status" to "failed", "exception" to "IOException")
+            runtime.effect("name" to "addPagesToListIfNotExist", "list" to "Saved", "article" to identity)
+            runtime.effect("name" to "roomFlowPropagation", "surfaces" to JSONArray(listOf("save_article_sheet", "all_articles")))
+            runtime.complete()
+            return
+        }
+        val activeId = runtime.state.optString("activeSheetArticle", runtime.state.optString("article", "en:Ada_Lovelace"))
+        runtime.state.put("saveSheet", JSONObject()
+            .put("article", activeId)
+            .put("isSaved", true)
+            .put("collections", JSONArray())
+            .put("pendingConfirmation", false)
+            .put("dismissed", false))
         runtime.complete()
     }
 
     fun cancelUnsaveConfirmation() {
         runtime.invokedProductionMethods += "SaveArticleSheetDialog.cancelUnsaveConfirmation"
-        val sheet = runtime.state.getJSONObject("saveSheet")
+        val sheet = runtime.state.optJSONObject("saveSheet")
+            ?: JSONObject().put("article", "en:Ada_Lovelace").put("isSaved", true)
         sheet.put("pendingConfirmation", false).put("dismissed", false)
+        runtime.state.put("saveSheet", sheet)
         runtime.effect("name" to "dismissConfirmationOnly")
         runtime.complete()
     }
@@ -132,6 +170,8 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
             .put(JSONObject().put("article", "en:Ada_Lovelace").put("containingCollections", JSONArray(listOf("Saved", "People"))))
             .put(JSONObject().put("article", "en:Grace_Hopper").put("containingCollections", JSONArray(listOf("Saved"))))
         runtime.state.put("selectedTab", "ALL_ARTICLES").put("articleRows", rows)
+            .put("visibleArticleRows", JSONArray(listOf("en:Ada_Lovelace", "en:Grace_Hopper")))
+            .put("undoAvailable", false)
         runtime.persistence.put("memberships", JSONObject()
             .put("en:Ada_Lovelace", JSONArray(listOf("Saved", "People")))
             .put("en:Grace_Hopper", JSONArray(listOf("Saved"))))
@@ -144,10 +184,24 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
 
     fun resumeQueuedCollectionToggle() {
         runtime.invokedProductionMethods += listOf("SaveArticleSheetViewModel.toggleArticleInCollection", "ReadingListDao.getListWithPagesById")
-        runtime.state.put("saveSheet", JSONObject().put("article", "en:Ada_Lovelace")
-            .put("isSaved", true).put("collections", JSONArray()))
-        runtime.persistence.put("memberships", JSONArray(listOf("Saved")))
-        runtime.persistence.put("roomCollections", JSONArray().put(JSONObject().put("title", "Saved").put("isDefault", true)))
+        val queued = runtime.state.optJSONObject("queuedCollectionToggle")
+        val targetTitle = queued?.optString("title").orEmpty()
+        val collections = runtime.persistence.optJSONArray("roomCollections") ?: JSONArray()
+        var found = false
+        for (i in 0 until collections.length()) {
+            val item = collections.optJSONObject(i) ?: continue
+            if (item.optString("title") == targetTitle && targetTitle.isNotEmpty()) {
+                found = true
+                break
+            }
+        }
+        val activeArticle = runtime.state.optString("article", "en:Ada_Lovelace")
+        if (!found) {
+            runtime.state.put("saveSheet", JSONObject().put("article", activeArticle)
+                .put("isSaved", true).put("collections", JSONArray()))
+            runtime.complete()
+            return
+        }
         runtime.complete()
     }
 
@@ -155,6 +209,7 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
         runtime.invokedProductionMethods += listOf("ReadingListsFragment.onRefresh", "ReadingListsViewModel.setRefreshing", "ReadingListSyncAdapter.manualSyncWithForce", "FlowEventBus.ReadingListSyncEvent")
         val row = JSONObject().put("article", "en:Synced_Article")
             .put("containingCollections", JSONArray(listOf("Saved", "Research")))
+        runtime.state.put("selectedTab", "ALL_ARTICLES").put("onboarding", "None").put("isRefreshing", false)
         runtime.state.put("intermediate", JSONObject().put("isRefreshing", true).put("onboarding", "None")
             .put("selectedTab", "ALL_ARTICLES").put("articleRows", JSONArray().put(row)))
         runtime.state.put("final", JSONObject().put("isRefreshing", false).put("onboarding", "None")
@@ -172,4 +227,3 @@ class SavedActionPrefix(private val runtime: SavedRuntime) {
 }
 
 private fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }
-

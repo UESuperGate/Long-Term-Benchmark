@@ -70,6 +70,30 @@ Written by the existing leaves: `request` (`api` `page`/`summary`/`sectionText`/
 `body`), `externalBrowser` (`uri`), `snackbar` (`message`), `startActivity` (`activity`, `extras`) and
 `finishActivity` (`activity`, `resultCode`, `data`).
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android `LauncherActivity`, `contentDescription` + `tag`) and `pages/Index` (ArkTS, `.id(...)`) must render real interactive controls bound directly to `EditingOwner` so the evaluator drives every user action via real on-screen touch, text input, and back key events (`uiInteractionMode: "real_ui"`). External environment/fixture callbacks (`openLink`, `clockAdvance`, `serverRespond`, `openPage`) stay outside `uiActions` and dispatch across the fixture boundary.
+
+| Control ID | Action | Notes |
+|---|---|---|
+| `page_open_settings_btn` | Open settings (`openSettings`) | Header bar |
+| `page_edit_article_btn` | Edit whole article (`tapEditArticle`) | Shown when a page is loaded on `PageActivity` |
+| `page_edit_pencil_{sectionId}` | Edit section (`tapEditPencil`) | Each section row of the loaded page |
+| `edit_menu_item_{item}` | Choose lead-section menu item (`chooseEditMenuItem`: `editDescription`, `editLeadSection`) | Shown when lead-section `PopupMenu` is open |
+| `edit_menu_dismiss_btn` | Dismiss lead-section menu (`dismissEditMenu`) | Shown when lead-section `PopupMenu` is open |
+| `editor_choice_option_{editor}` | Select editor (`selectEditor`: `visual`, `source`) | Shown in `editorChoice` dialog (`final`) |
+| `editor_choice_dont_show_again` | Toggle "don't show again" (`toggleDontShowAgain`) | Shown in `editorChoice` dialog (`final`); disabled when `showsDontShowAgain` is `false` |
+| `editor_choice_confirm_btn` | Confirm editor choice (`confirmEditorChoice`) | Shown in `editorChoice` dialog (`final`) |
+| `editor_choice_cancel_btn` | Cancel editor choice (`cancelEditorChoice`) | Shown in `editorChoice` dialog (`final`) |
+| `editor_wikitext_input` | Edit wikitext (`typeWikitext`, `inputText`) | `EditText` (`showSoftInputOnFocus = false`) / `TextArea` on `EditSectionActivity` `editing` step |
+| `editor_wikitext_clear_btn` | Clear wikitext input | Companion clear button for `typeWikitext` |
+| `editor_next_btn` | Advance editor step (`editorNext`) | Shown on `EditSectionActivity` (`editing`, `preview`, `summary`) |
+| `dialog_positive_btn` | Confirm alert dialog (`dialogPositive`) | Shown when `alert` dialog has a positive button |
+| `dialog_negative_btn` | Dismiss/cancel alert dialog (`dialogNegative`) | Shown when `alert` dialog has a negative button |
+| `settings_pref_{key}` | Tap preference (`tapPreference`) | Each preference row when settings are open; disabled when `visible` is `false` |
+
+System Back (`pressBack`, `keyCode: "BACK"`) must invoke `EditingOwner` `pressBack` (`onBackInvokedDispatcher` / `dispatchKeyEvent` on Android and `onBackPress()` on ArkTS) without finishing the launcher `Activity`/`Ability`.
+
 ## Build
 
 Run only the build command given in the prompt. The evaluator builds and runs its own instrumentation

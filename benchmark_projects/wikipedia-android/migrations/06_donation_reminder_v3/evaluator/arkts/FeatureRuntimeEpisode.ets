@@ -1,36 +1,252 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FeatureEffect, FeatureInput, FeatureLeaf, FeaturePageOwner } from '../integration/FeaturePageIntegration';
+import { CASES } from './CaseData';
+import { FeatureRuntimeLaunch } from './FeatureRuntimeLaunch';
 
-interface Snapshot { featureAvailable: boolean; state: Record<string, Object>; persistence: Record<string, Object>; effects: FeatureEffect[]; pageOwnerId: string; }
-class RecordingLeaf implements FeatureLeaf { effects: FeatureEffect[] = []; emit(effect: FeatureEffect): void { this.effects.push(JSON.parse(JSON.stringify(effect)) as FeatureEffect); } }
-function record(value: string): Record<string, Object> { return JSON.parse(value) as Record<string, Object>; }
-function inputFor(key: string): Record<string, Object> {
-  if (key === 'load_configuration_success') return record('{"given":{"sessionId":"dr-01","state":{"surface":"settings"},"persistence":{},"external":{"configResult":"success","minimumAmount":1.0,"maximumAmount":100.0,"serverPresets":[2.0,10.0,15.0,20.0]}},"event":{"name":"loadConfiguration"}}');
-  if (key === 'load_configuration_failure') return record('{"given":{"sessionId":"dr-02","state":{"surface":"settings"},"persistence":{},"external":{"configResult":"failure"}},"event":{"name":"loadConfiguration"}}');
-  if (key === 'retry_configuration_recovers') return record('{"given":{"sessionId":"dr-03","state":{"surface":"settings","error":"config_unavailable","retryVisible":true},"persistence":{},"external":{"configResult":"success","minimumAmount":1.0,"maximumAmount":100.0,"serverPresets":[2.0,10.0,15.0]}},"event":{"name":"retryConfiguration"}}');
-  if (key === 'select_amount_preset') return record('{"given":{"sessionId":"dr-04","state":{"surface":"settings","amountPresets":[1.0,3.0,5.0],"selectedAmount":1.0},"persistence":{},"external":{}},"event":{"name":"selectDonationPreset","amount":3.0,"index":1}}');
-  if (key === 'custom_amount_valid') return record('{"given":{"sessionId":"dr-05","state":{"surface":"settings","minimumAmount":1.0,"maximumAmount":100.0},"persistence":{},"external":{}},"event":{"name":"enterCustomAmount","text":"4"}}');
-  if (key === 'custom_amount_blank_rejected') return record('{"given":{"sessionId":"dr-06","state":{"surface":"settings","minimumAmount":1.0,"maximumAmount":100.0},"persistence":{},"external":{}},"event":{"name":"enterCustomAmount","text":""}}');
-  if (key === 'select_read_frequency') return record('{"given":{"sessionId":"dr-07","state":{"surface":"settings","frequencyPresets":[5,10,20],"selectedFrequency":5},"persistence":{},"external":{}},"event":{"name":"selectReadFrequency","frequency":10,"index":1}}');
-  if (key === 'save_reminder') return record('{"given":{"sessionId":"dr-08","state":{"surface":"settings","selectedAmount":3.0,"selectedFrequency":10,"confirmEnabled":true},"persistence":{},"external":{}},"event":{"name":"saveReminder","timestamp":1790964000000}}');
-  if (key === 'qualified_read_reaches_goal') return record('{"given":{"sessionId":"dr-09","state":{"surface":"article"},"persistence":{"userEnabled":true,"setupTimestamp":1790964000000,"articleFrequency":5,"articleVisit":4,"isReminderReady":false,"goalReachedCount":0},"external":{"experimentEnabled":true}},"event":{"name":"recordQualifiedRead","timeSpentSec":5}}');
-  if (key === 'second_prompt_consumes_readiness') return record('{"given":{"sessionId":"dr-10","state":{"surface":"article"},"persistence":{"userEnabled":true,"setupTimestamp":1790964000000,"articleFrequency":5,"isReminderReady":true,"timesReminderShown":1,"promptLastSeen":20728},"external":{"experimentEnabled":true}},"event":{"name":"consumeReminderPrompt","currentEpochDay":20729}}');
-  if (key === 'retry_configuration_failure_stays_error') return record('{"given":{"sessionId":"dr-11","state":{"surface":"settings","loading":false,"error":"config_unavailable","retryVisible":true},"persistence":{},"external":{"configResult":"failure"}},"event":{"name":"retryConfiguration"}}');
-  if (key === 'custom_amount_below_minimum_rejected') return record('{"given":{"sessionId":"dr-12","state":{"surface":"settings","minimumAmount":1.0,"maximumAmount":100.0,"selectedAmount":3.0,"confirmEnabled":true},"persistence":{},"external":{}},"event":{"name":"enterCustomAmount","text":"0.5"}}');
-  if (key === 'short_read_below_goal_increments_visit') return record('{"given":{"sessionId":"dr-13","state":{"surface":"article"},"persistence":{"userEnabled":true,"setupTimestamp":1790964000000,"articleFrequency":5,"articleVisit":1,"isReminderReady":false,"goalReachedCount":0},"external":{"experimentEnabled":true}},"event":{"name":"recordQualifiedRead","timeSpentSec":10}}');
-  if (key === 'prompt_suppressed_after_two_impressions') return record('{"given":{"sessionId":"dr-14","state":{"surface":"article","reminderVisible":false},"persistence":{"userEnabled":true,"isReminderReady":true,"timesReminderShown":2,"promptLastSeen":20728},"external":{}},"event":{"name":"consumeReminderPrompt","currentEpochDay":20730}}');
-  throw new Error('unknown case ' + key);
+interface Snapshot {
+  featureAvailable: boolean;
+  state: Record<string, Object>;
+  persistence: Record<string, Object>;
+  effects: FeatureEffect[];
+  pageOwnerId: string;
 }
-function clone(value: Record<string, Object>): Record<string, Object> { return JSON.parse(JSON.stringify(value)) as Record<string, Object>; }
 
-export async function runFeatureEpisode(context: common.UIAbilityContext, key: string, owner: FeaturePageOwner): Promise<Record<string, Object>> {
-  const input = inputFor(key);
-  const given = clone(input['given'] as Record<string, Object>); const event = clone(input['event'] as Record<string, Object>); const leaf = new RecordingLeaf();
-  const featureInput: FeatureInput = { sessionId: String(given['sessionId']), state: clone(given['state'] as Record<string, Object>), persistence: clone(given['persistence'] as Record<string, Object>), external: clone(given['external'] as Record<string, Object>), leaf };
-  await owner.mount(context, featureInput); const before: Snapshot = { featureAvailable: owner.featureAvailable(), state: owner.currentState(), persistence: owner.currentPersistence(), effects: [] as FeatureEffect[], pageOwnerId: owner.ownerId() };
-  await owner.dispatch(event); const reopened = await preferences.getPreferences(context, '06_donation_reminder_v3'); const persisted = JSON.parse(String(await reopened.get('snapshot', '{}'))) as Record<string, Object>;
-  const after: Snapshot = { featureAvailable: owner.featureAvailable(), state: owner.currentState(), persistence: owner.currentPersistence(), effects: leaf.effects, pageOwnerId: owner.ownerId() };
-  const episode: Record<string, Object> = { 'schemaVersion': 2, 'taskId': '06_donation_reminder_v3', 'caseKey': key, 'given': given, 'event': event, 'givenEstablished': String(before.state['sessionId']) === String(given['sessionId']), 'commonEntryObserved': true, 'entryOwner': 'Index.FeaturePageOwner', 'before': before as Object, 'after': after as Object, 'observed': after as Object, 'invokedProductionMethods': ['mount', String(event['name'])], 'transitionExecuted': true, 'earlyExit': false, 'storageReopened': JSON.stringify(persisted) === JSON.stringify(after.persistence) };
-  return episode;
+class RecordingLeaf implements FeatureLeaf {
+  effects: FeatureEffect[] = [];
+
+  emit(effect: FeatureEffect): void {
+    this.effects.push(JSON.parse(JSON.stringify(effect)) as FeatureEffect);
+  }
+}
+
+interface ActiveSession {
+  context: common.UIAbilityContext;
+  owner: FeaturePageOwner;
+  key: string;
+  given: Record<string, Object>;
+  event: Record<string, Object>;
+  steps: Record<string, Object>[];
+  before: Snapshot;
+  leaf: RecordingLeaf;
+  frames: number;
+  error?: string;
+}
+
+let activeSession: ActiveSession | undefined = undefined;
+
+function emptyRecord(): Record<string, Object> {
+  return JSON.parse('{}') as Record<string, Object>;
+}
+
+function asRecord(value: Object | undefined): Record<string, Object> {
+  return value !== undefined && value !== null && !Array.isArray(value)
+    ? (value as Record<string, Object>)
+    : emptyRecord();
+}
+
+function clone(value: Record<string, Object>): Record<string, Object> {
+  return JSON.parse(JSON.stringify(value)) as Record<string, Object>;
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function emitAck(token: string, status: string): void {
+  if (token.length > 0) {
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', 'LTB_ACK:' + token + ':' + status);
+  }
+}
+
+function emitChunked(key: string, episode: Record<string, Object>): void {
+  const payload = encodeURIComponent(JSON.stringify(episode));
+  const size = 900;
+  const total = Math.max(1, Math.ceil(payload.length / size));
+  for (let index = 0; index < total; index += 1) {
+    const chunk = payload.substring(index * size, (index + 1) * size);
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s',
+      'LTB_RUNTIME_CHUNK:' + key + ':' + String(index) + ':' + String(total) + ':' + chunk);
+  }
+}
+
+function inputFor(key: string): Record<string, Object> {
+  const raw = CASES[key];
+  if (raw === undefined) {
+    throw new Error('unknown case ' + key);
+  }
+  return asRecord(raw);
+}
+
+export async function mountStep(
+  context: common.UIAbilityContext,
+  owner: FeaturePageOwner,
+  key: string,
+  token: string
+): Promise<void> {
+  try {
+    const input = inputFor(key);
+    const given = clone(asRecord(input['given']));
+    const event = clone(asRecord(input['event']));
+    const rawSteps = event['steps'];
+    const steps: Record<string, Object>[] = Array.isArray(rawSteps)
+      ? (rawSteps as Record<string, Object>[])
+      : [event];
+    const leaf = new RecordingLeaf();
+    const featureInput: FeatureInput = {
+      sessionId: String(given['sessionId'] ?? ''),
+      state: clone(asRecord(given['state'])),
+      persistence: clone(asRecord(given['persistence'])),
+      external: clone(asRecord(given['external'])),
+      leaf: leaf
+    };
+    await owner.mount(context, featureInput);
+    await pause(60);
+    const before: Snapshot = {
+      featureAvailable: owner.featureAvailable(),
+      state: owner.currentState(),
+      persistence: owner.currentPersistence(),
+      effects: [] as FeatureEffect[],
+      pageOwnerId: owner.ownerId()
+    };
+    activeSession = {
+      context: context,
+      owner: owner,
+      key: key,
+      given: given,
+      event: event,
+      steps: steps,
+      before: before,
+      leaf: leaf,
+      frames: 1
+    };
+    emitAck(token, 'OK');
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
+}
+
+export async function dispatchStep(key: string, stepIdx: number, token: string): Promise<void> {
+  try {
+    const session = activeSession;
+    if (session === undefined || session.key !== key) {
+      throw new Error('active owner mismatch for ' + key);
+    }
+    const step = session.steps[stepIdx];
+    if (step === undefined) {
+      throw new Error('missing step ' + String(stepIdx) + ' for ' + key);
+    }
+    if (session.error === undefined) {
+      try {
+        await session.owner.dispatch(clone(step));
+      } catch (err) {
+        const failure = err as Error;
+        session.error = failure.name + ': ' + failure.message;
+      }
+    }
+    session.frames += 1;
+    await pause(60);
+    emitAck(token, 'OK');
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
+}
+
+export async function finishStep(key: string, token: string): Promise<void> {
+  const session = activeSession;
+  if (session === undefined || session.key !== key) {
+    const errEp = emptyRecord();
+    errEp['schemaVersion'] = 2;
+    errEp['taskId'] = '06_donation_reminder_v3';
+    errEp['caseKey'] = key;
+    errEp['mounted'] = false;
+    errEp['uiRendered'] = false;
+    errEp['error'] = 'active owner missing in finishStep for ' + key;
+    emitChunked(key, errEp);
+    emitAck(token, 'OK');
+    return;
+  }
+
+  try {
+    await pause(100);
+    const reopened = await preferences.getPreferences(session.context, '06_donation_reminder_v3');
+    const persisted = JSON.parse(String(await reopened.get('snapshot', '{}'))) as Record<string, Object>;
+    const after: Snapshot = {
+      featureAvailable: session.owner.featureAvailable(),
+      state: session.owner.currentState(),
+      persistence: session.owner.currentPersistence(),
+      effects: session.leaf.effects,
+      pageOwnerId: session.owner.ownerId()
+    };
+    const rawInvoked = AppStorage.get<string>('appInvokedMethods');
+    const invoked: string[] = rawInvoked !== undefined ? (JSON.parse(rawInvoked) as string[]) : ['mount'];
+
+    const episode = emptyRecord();
+    episode['schemaVersion'] = 2;
+    episode['taskId'] = '06_donation_reminder_v3';
+    episode['caseKey'] = key;
+    episode['given'] = session.given;
+    episode['event'] = session.event;
+    episode['givenEstablished'] = String(session.before.state['sessionId'] ?? '') === String(session.given['sessionId'] ?? '');
+    episode['mounted'] = true;
+    episode['uiRendered'] = true;
+    episode['renderedFrames'] = session.frames + 1;
+    episode['commonEntryObserved'] = true;
+    episode['entryOwner'] = 'Index.FeaturePageOwner';
+    episode['before'] = session.before as Object;
+    episode['after'] = after as Object;
+    episode['observed'] = after as Object;
+    episode['invokedProductionMethods'] = invoked;
+    episode['transitionExecuted'] = true;
+    episode['earlyExit'] = false;
+    episode['storageReopened'] = JSON.stringify(persisted) === JSON.stringify(after.persistence);
+    if (session.error !== undefined) {
+      episode['error'] = session.error;
+    }
+    emitChunked(key, episode);
+    emitAck(token, 'OK');
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
+}
+
+export async function runFeatureRuntimeEntry(
+  context: common.UIAbilityContext,
+  owner: FeaturePageOwner
+): Promise<void> {
+  const action = FeatureRuntimeLaunch.action;
+  const key = FeatureRuntimeLaunch.caseKey;
+  const token = FeatureRuntimeLaunch.token;
+  FeatureRuntimeLaunch.action = '';
+  if (action === 'mount') {
+    await mountStep(context, owner, key, token);
+    return;
+  }
+  await mountStep(context, owner, key, '');
+  const session = activeSession;
+  if (session !== undefined) {
+    for (let i = 0; i < session.steps.length; i += 1) {
+      await dispatchStep(key, i, '');
+    }
+  }
+  await finishStep(key, token);
+}
+
+export async function handleFeatureRuntimeWant(): Promise<void> {
+  const action = FeatureRuntimeLaunch.action;
+  const key = FeatureRuntimeLaunch.caseKey;
+  const stepIdx = FeatureRuntimeLaunch.stepIdx;
+  const token = FeatureRuntimeLaunch.token;
+  FeatureRuntimeLaunch.action = '';
+  if (action === 'dispatch') {
+    await dispatchStep(key, stepIdx, token);
+  } else if (action === 'finish') {
+    await finishStep(key, token);
+  }
 }

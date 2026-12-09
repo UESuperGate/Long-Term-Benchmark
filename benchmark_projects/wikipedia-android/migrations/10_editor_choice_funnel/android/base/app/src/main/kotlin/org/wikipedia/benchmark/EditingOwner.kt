@@ -158,6 +158,29 @@ class EditingOwner(@Suppress("unused") private val context: Context) {
             .put("settings", settingsJson ?: JSONObject.NULL)
     }
 
+    fun uiState(): JSONObject {
+        val currentPage = pageActivity.tabs.getOrNull(pageActivity.tabs.size - 1)?.let { pageActivity.pageFragment.page }
+        val sectionsArr = JSONArray()
+        currentPage?.sections?.forEach { sec ->
+            sectionsArr.put(JSONObject().put("id", sec.id).put("anchor", sec.anchor))
+        }
+        val editorText = (activities.top as? EditSectionActivity)?.text ?: ""
+        val prefsArr = JSONArray()
+        settings?.preferences?.forEach { p ->
+            prefsArr.put(
+                JSONObject()
+                    .put("key", p.key)
+                    .put("title", p.title)
+                    .put("visible", p.isVisible)
+                    .put("summary", p.summary ?: JSONObject.NULL)
+            )
+        }
+        return JSONObject()
+            .put("sections", sectionsArr)
+            .put("editorText", editorText)
+            .put("preferences", prefsArr)
+    }
+
     fun effects(): JSONArray = JSONArray(log.rows.toString())
 
     fun invokedMethods(): JSONArray = JSONArray(trace)

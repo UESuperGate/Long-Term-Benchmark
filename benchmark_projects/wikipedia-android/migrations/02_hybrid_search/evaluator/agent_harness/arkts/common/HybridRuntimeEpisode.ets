@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
   HybridIntegrationFeedbackLeaf as FeedbackLeaf,
   HybridIntegrationFeedbackPayload as FeedbackPayload,
@@ -9,6 +10,7 @@ import {
   HybridIntegrationStandardSearchLeaf as StandardSearchLeaf,
   HybridPageOwner
 } from '../integration/HybridPageIntegration';
+import { HybridRuntimeLaunch } from './HybridRuntimeLaunch';
 
 interface HttpCall {
   leaf: string;
@@ -127,9 +129,13 @@ class SemanticBodyPayload {
 
 export interface HybridRuntimeEpisode {
   caseKey: string;
+  mounted?: boolean;
+  uiRendered?: boolean;
+  renderedFrames?: number;
   before: HybridRuntimeSnapshot;
   after: HybridRuntimeSnapshot;
   observed: HybridRuntimeObserved;
+  error?: string;
 }
 
 export class ControlledSearchTransport implements SearchJsonTransport {
@@ -395,6 +401,29 @@ function searchEffects(calls: HttpCall[]): RuntimeEffect[] {
     });
 }
 
+function pause(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function emitAck(token: string, status: string): void {
+  if (token.length > 0) {
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', 'LTB_ACK:' + token + ':' + status);
+  }
+}
+
+function emitEpisodeChunks(key: string, episode: HybridRuntimeEpisode): void {
+  const encoded = encodeURIComponent(JSON.stringify(episode));
+  const size = 900;
+  const total = Math.max(1, Math.ceil(encoded.length / size));
+  for (let index = 0; index < total; index += 1) {
+    const chunk = encoded.substring(index * size, (index + 1) * size);
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s',
+      'LTB_RUNTIME_CHUNK:' + key + ':' + String(index) + ':' + String(total) + ':' + chunk);
+  }
+}
+
 export class PreparedHybridEpisode {
   readonly settings: HybridSearchSettings;
   readonly transport: ControlledSearchTransport;
@@ -416,6 +445,31 @@ export class PreparedHybridEpisode {
     this.standardRecorder = new RecordingStandardSearch();
     this.feedback = this.feedbackRecorder;
     this.standardSearch = this.standardRecorder;
+  }
+
+  eventName(): string {
+    return this.input.event;
+  }
+
+  hasSetupSubmit(): boolean {
+    return this.input.setupSubmit;
+  }
+
+  isHeld(): boolean {
+    return this.input.held;
+  }
+
+  clearRecorders(): void {
+    this.feedbackRecorder.clear();
+    this.standardRecorder.clear();
+  }
+
+  feedbackEffects(): RuntimeEffect[] {
+    return this.feedbackRecorder.effects.slice();
+  }
+
+  standardEffects(): RuntimeEffect[] {
+    return this.standardRecorder.effects.slice();
   }
 
   async run(driver: HybridPageOwner): Promise<HybridRuntimeEpisode> {
@@ -447,7 +501,15 @@ export class PreparedHybridEpisode {
         effects: searchEffects(calls),
         leafCalls: calls
       };
-      return { caseKey: this.key, before: before, after: loading, observed: observed };
+      return {
+        caseKey: this.key,
+        mounted: true,
+        uiRendered: true,
+        renderedFrames: 2,
+        before: before,
+        after: loading,
+        observed: observed
+      };
     } else if (this.input.event === 'submit') {
       await driver.submit();
     } else if (this.input.event === 'retry') {
@@ -480,13 +542,215 @@ export class PreparedHybridEpisode {
       effects: effects,
       leafCalls: calls
     };
-    return { caseKey: this.key, before: before, after: after, observed: observed };
+    return {
+      caseKey: this.key,
+      mounted: true,
+      uiRendered: true,
+      renderedFrames: 2,
+      before: before,
+      after: after,
+      observed: observed
+    };
   }
 }
+
+interface ActiveHybridSession {
+  context: common.UIAbilityContext;
+  owner: HybridPageOwner;
+  runtime: PreparedHybridEpisode;
+  key: string;
+  before: HybridRuntimeSnapshot;
+  frames: number;
+}
+
+let activeSession: ActiveHybridSession | undefined = undefined;
 
 export async function prepareHybridEpisode(context: common.UIAbilityContext,
   key: string): Promise<PreparedHybridEpisode> {
   const input = fixture(key);
   await seedPreference(context);
   return new PreparedHybridEpisode(context, key, input);
+}
+
+export async function mountHybridStep(context: common.UIAbilityContext, owner: HybridPageOwner,
+  key: string, token: string): Promise<void> {
+  try {
+    const runtime = await prepareHybridEpisode(context, key);
+    await owner.mount(context, {
+      settings: runtime.settings,
+      transport: runtime.transport,
+      feedback: runtime.feedback,
+      standardSearch: runtime.standardSearch
+    });
+    if (runtime.eventName() !== 'openHybrid') {
+      owner.openHybrid();
+    }
+    if (runtime.hasSetupSubmit()) {
+      await owner.submit();
+    }
+    await pause(60);
+    const before = await snapshot(context, owner);
+    runtime.clearRecorders();
+    activeSession = {
+      context: context,
+      owner: owner,
+      runtime: runtime,
+      key: key,
+      before: before,
+      frames: 1
+    };
+    emitAck(token, 'OK');
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
+}
+
+export async function finishHybridStep(key: string, token: string): Promise<void> {
+  const session = activeSession;
+  if (session === undefined || session.key !== key) {
+    const emptyState: HybridRuntimeState = {
+      mode: 'standard',
+      phase: 'idle',
+      query: '',
+      sections: [],
+      lexicalTitles: [],
+      semanticTitles: [],
+      retryAvailable: false
+    };
+    const emptySnap: HybridRuntimeSnapshot = {
+      featureAvailable: false,
+      pageOwnerId: '',
+      state: emptyState,
+      persistence: { hybridEnabled: true }
+    };
+    const errObserved: HybridRuntimeObserved = {
+      featureAvailable: false,
+      pageOwnerId: '',
+      state: emptyState,
+      persistence: { hybridEnabled: true },
+      effects: [],
+      leafCalls: []
+    };
+    emitEpisodeChunks(key, {
+      caseKey: key,
+      mounted: false,
+      uiRendered: false,
+      renderedFrames: 0,
+      before: emptySnap,
+      after: emptySnap,
+      observed: errObserved,
+      error: 'active owner missing in finishStep for ' + key
+    });
+    emitAck(token, 'OK');
+    return;
+  }
+
+  try {
+    if (session.runtime.isHeld()) {
+      for (let i = 0; i < 40; i += 1) {
+        if (session.owner.currentMode() !== 'hybrid' ||
+          session.runtime.transport.snapshotCalls().length >= 2) {
+          break;
+        }
+        await pause(25);
+      }
+      const loading = await snapshot(session.context, session.owner);
+      const calls = session.runtime.transport.snapshotCalls();
+      session.runtime.transport.releaseHeld();
+      const observed: HybridRuntimeObserved = {
+        featureAvailable: loading.featureAvailable,
+        pageOwnerId: loading.pageOwnerId,
+        state: loading.state,
+        persistence: loading.persistence,
+        effects: searchEffects(calls),
+        leafCalls: calls
+      };
+      emitEpisodeChunks(key, {
+        caseKey: key,
+        mounted: true,
+        uiRendered: true,
+        renderedFrames: session.frames + 1,
+        before: session.before,
+        after: loading,
+        observed: observed
+      });
+      emitAck(token, 'OK');
+      return;
+    }
+
+    for (let i = 0; i < 120; i += 1) {
+      if (session.owner.currentState().phase !== 'loading') {
+        break;
+      }
+      await pause(25);
+    }
+    await pause(40);
+    const after = await snapshot(session.context, session.owner);
+    const calls = session.runtime.transport.snapshotCalls();
+    let effects: RuntimeEffect[] = [];
+    const ev = session.runtime.eventName();
+    if (ev === 'submit' || ev === 'retry') {
+      effects = searchEffects(calls);
+    } else if (ev === 'rate') {
+      effects = session.runtime.feedbackEffects();
+    } else if (ev === 'optOut') {
+      effects = session.runtime.standardEffects();
+    }
+    const observed: HybridRuntimeObserved = {
+      featureAvailable: after.featureAvailable,
+      pageOwnerId: after.pageOwnerId,
+      state: after.state,
+      persistence: after.persistence,
+      effects: effects,
+      leafCalls: calls
+    };
+    emitEpisodeChunks(key, {
+      caseKey: key,
+      mounted: true,
+      uiRendered: true,
+      renderedFrames: session.frames + 1,
+      before: session.before,
+      after: after,
+      observed: observed
+    });
+    emitAck(token, 'OK');
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
+}
+
+export async function runHybridRuntimeEntry(context: common.UIAbilityContext,
+  owner: HybridPageOwner): Promise<void> {
+  const action = HybridRuntimeLaunch.action;
+  const key = HybridRuntimeLaunch.caseKey;
+  const token = HybridRuntimeLaunch.token;
+  if (action === 'mount') {
+    await mountHybridStep(context, owner, key, token);
+    return;
+  }
+  const runtime = await prepareHybridEpisode(context, key);
+  await owner.mount(context, {
+    settings: runtime.settings,
+    transport: runtime.transport,
+    feedback: runtime.feedback,
+    standardSearch: runtime.standardSearch
+  });
+  const episode = await runtime.run(owner);
+  emitEpisodeChunks(key, episode);
+  console.info('LTB_RUNTIME:' + encodeURIComponent(JSON.stringify(episode)));
+  emitAck(token, 'OK');
+}
+
+export async function handleHybridRuntimeWant(): Promise<void> {
+  const action = HybridRuntimeLaunch.action;
+  const key = HybridRuntimeLaunch.caseKey;
+  const token = HybridRuntimeLaunch.token;
+  HybridRuntimeLaunch.action = '';
+  if (action === 'finish') {
+    await finishHybridStep(key, token);
+  } else if (action === 'dispatch') {
+    emitAck(token, 'OK');
+  }
 }

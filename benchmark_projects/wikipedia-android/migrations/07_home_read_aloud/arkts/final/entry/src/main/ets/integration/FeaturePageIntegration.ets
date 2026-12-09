@@ -12,9 +12,36 @@ export class CallbackFeaturePageOwner implements FeaturePageOwner {
   private persistenceReader: () => Record<string, Object>;
   private featureReader: () => boolean;
   private ownerReader: () => string;
-  constructor(mountAction: (context: common.UIAbilityContext, input: FeatureInput) => Promise<void>, dispatchAction: (event: Record<string, Object>) => Promise<void>, stateReader: () => Record<string, Object>, persistenceReader: () => Record<string, Object>, featureReader: () => boolean, ownerReader: () => string) { this.mountAction = mountAction; this.dispatchAction = dispatchAction; this.stateReader = stateReader; this.persistenceReader = persistenceReader; this.featureReader = featureReader; this.ownerReader = ownerReader; }
-  mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> { return this.mountAction(context, input); }
-  dispatch(event: Record<string, Object>): Promise<void> { return this.dispatchAction(event); }
+  private invoked: string[] = [];
+
+  constructor(
+    mountAction: (context: common.UIAbilityContext, input: FeatureInput) => Promise<void>,
+    dispatchAction: (event: Record<string, Object>) => Promise<void>,
+    stateReader: () => Record<string, Object>,
+    persistenceReader: () => Record<string, Object>,
+    featureReader: () => boolean,
+    ownerReader: () => string
+  ) {
+    this.mountAction = mountAction;
+    this.dispatchAction = dispatchAction;
+    this.stateReader = stateReader;
+    this.persistenceReader = persistenceReader;
+    this.featureReader = featureReader;
+    this.ownerReader = ownerReader;
+  }
+
+  mount(context: common.UIAbilityContext, input: FeatureInput): Promise<void> {
+    this.invoked = ['mount'];
+    AppStorage.setOrCreate('appInvokedMethods', JSON.stringify(this.invoked));
+    return this.mountAction(context, input);
+  }
+
+  dispatch(event: Record<string, Object>): Promise<void> {
+    this.invoked.push(String(event['name'] ?? ''));
+    AppStorage.setOrCreate('appInvokedMethods', JSON.stringify(this.invoked));
+    return this.dispatchAction(event);
+  }
+
   currentState(): Record<string, Object> { return this.stateReader(); }
   currentPersistence(): Record<string, Object> { return this.persistenceReader(); }
   featureAvailable(): boolean { return this.featureReader(); }

@@ -20,7 +20,12 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ltb_scoring as scoring  # noqa: E402
 
-HDC = os.environ.get("HDC_BIN", os.environ.get("HDC", str(Path.home() / "Library/OpenHarmony/Sdk/23/toolchains/hdc")))
+ROOT_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+if str(ROOT_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(ROOT_SCRIPTS))
+from ltb_paths import hdc_bin, resolve_hdc_target  # noqa: E402
+
+HDC = str(hdc_bin())
 CHUNK = "LTB_RUNTIME_CHUNK:"
 ACK = "LTB_ACK:"
 
@@ -202,7 +207,7 @@ def perform_ui_action(
     visual_delay_ms: int,
 ) -> bool:
     atype = spec["type"]
-    if atype == "click":
+    if atype in {"click", "clickDispatch"}:
         target_id = resolve_template(spec["targetId"], step)
         pos = locate_with_scroll(target, target_id)
         if pos is None:
@@ -290,8 +295,10 @@ def perform_ui_action(
             )
             return False
         cx, cy, current_text = info
-        if text and current_text:
-            cleared = False
+        text_to_type = text
+        if text and current_text and text.startswith(current_text):
+            text_to_type = text[len(current_text):]
+        elif text and current_text:
             if clear_btn_id:
                 clear_pos2 = locate_with_scroll(target, clear_btn_id)
                 if clear_pos2 is not None:
@@ -300,8 +307,7 @@ def perform_ui_action(
                     refreshed = locate_with_scroll_info(target, target_id)
                     if refreshed is not None:
                         cx, cy, current_text = refreshed
-                    cleared = True
-            if not cleared:
+            if current_text:
                 hdc(target, "shell", f"uitest uiInput click {cx} {cy}", timeout=20)
                 time.sleep(0.1)
                 hdc(target, "shell", "uitest uiInput keyEvent 2072 2017", timeout=20)
@@ -310,12 +316,17 @@ def perform_ui_action(
                 time.sleep(0.08)
         hdc(target, "shell", f"uitest uiInput click {cx} {cy}", timeout=20)
         time.sleep(0.12)
-        if text:
-            segments = text.split("\n")
+        if text_to_type:
+            segments = text_to_type.split("\n")
             for idx, seg in enumerate(segments):
-                if seg:
-                    hdc(target, "shell", f"uitest uiInput text {shlex.quote(seg)}", timeout=20)
-                    time.sleep(0.08)
+                words = seg.split(" ")
+                for w_idx, word in enumerate(words):
+                    if word:
+                        hdc(target, "shell", f"uitest uiInput text {shlex.quote(word)}", timeout=20)
+                        time.sleep(0.06)
+                    if w_idx < len(words) - 1:
+                        hdc(target, "shell", "uitest uiInput keyEvent 2050", timeout=20)
+                        time.sleep(0.04)
                 if idx < len(segments) - 1:
                     hdc(target, "shell", "uitest uiInput keyEvent 2054", timeout=20)
                     time.sleep(0.08)
@@ -341,6 +352,30 @@ def perform_ui_action(
         if locate_with_scroll(target, target_id) is not None:
             return perform_ui_action(
                 target, step_name, {"type": "click", "targetId": target_id}, step, ui_interactions, visual_delay_ms
+            )
+        if not perform_ui_action(
+            target,
+            step_name,
+            {"type": "inputText", "targetId": spec["inputTargetId"], "field": spec["field"]},
+            step,
+            ui_interactions,
+            visual_delay_ms,
+        ):
+            return False
+        return perform_ui_action(
+            target,
+            step_name,
+            {"type": "click", "targetId": spec["submitTargetId"]},
+            step,
+            ui_interactions,
+            visual_delay_ms,
+        )
+
+    if atype == "longClickOrInputThenClick":
+        target_id = resolve_template(spec["targetId"], step)
+        if locate_with_scroll(target, target_id) is not None:
+            return perform_ui_action(
+                target, step_name, {"type": "longClick", "targetId": target_id}, step, ui_interactions, visual_delay_ms
             )
         if not perform_ui_action(
             target,
@@ -444,7 +479,40 @@ def read_real_ui_episode(
         dispatched.append({"name": step_name})
         action_spec = ui_actions.get(step_name)
         if action_spec is not None:
-            perform_ui_action(target, step_name, action_spec, step, ui_interactions, visual_delay_ms)
+            performed = perform_ui_action(target, step_name, action_spec, step, ui_interactions, visual_delay_ms)
+            # Marker controls are tappable only; payload-bearing fixture steps still need
+            # the full step JSON delivered through the existing dispatch channel.
+            if action_spec.get("type") == "clickDispatch":
+                if not performed:
+                    continue
+                tok = uuid.uuid4().hex[:12]
+                res = hdc(
+                    target,
+                    "shell",
+                    "aa",
+                    "start",
+                    "-a",
+                    "EntryAbility",
+                    "-b",
+                    bundle,
+                    "--ps",
+                    "ltbAction",
+                    "dispatch",
+                    "--ps",
+                    "ltbCase",
+                    key,
+                    "--ps",
+                    "ltbStepIdx",
+                    str(idx),
+                    "--ps",
+                    "ltbToken",
+                    tok,
+                )
+                if "successfully" not in res.stdout:
+                    raise RuntimeError((res.stdout + res.stderr).strip() or f"dispatch step {idx} failed")
+                wait_for_ack(target, tok)
+                if visual_delay_ms > 0:
+                    time.sleep(visual_delay_ms / 1000.0)
         else:
             tok = uuid.uuid4().hex[:12]
             res = hdc(
@@ -512,9 +580,10 @@ def main() -> int:
     p.add_argument("--migration", type=Path, required=True)
     p.add_argument("--role", required=True)
     p.add_argument("--output", type=Path, required=True)
-    p.add_argument("--target", default=os.environ.get("LTB_HDC_TARGET", "127.0.0.1:10178"))
+    p.add_argument("--target", default=None)
     p.add_argument("--visual-delay-ms", type=int, default=None)
     a = p.parse_args()
+    a.target = resolve_hdc_target(a.target)
     project, migration = a.project.resolve(), a.migration.resolve()
     contract = json.loads((migration / "canonical/transitions.json").read_text())
     bindings = json.loads((migration / "arkts/bindings.json").read_text())

@@ -84,3 +84,27 @@ Production code must reach them through `org.wordpress.android.sdk` (ArkTS: `sdk
   }
 }
 ```
+
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render real interactive controls bound directly to `PostsScreenOwner` (`contentDescription` + `tag` on Android / `.id(...)` on ArkTS) so the evaluator drives every user action via real on-screen touch/input events:
+
+| Control ID | Action | Notes |
+|---|---|---|
+| `wp_open_posts` | Open Posts screen (`openPosts`) | Always available |
+| `tab_{tab}` | Switch active tab (`selectTab`: `PUBLISHED`, `DRAFTS`, `SCHEDULED`, `TRASHED`) | Shown when `screen != null` |
+| `refresh_tab_{tab}` | Pull-to-refresh tab (`pullToRefresh`) without switching tabs | Shown when `screen != null` |
+| `load_more_btn` | Load next page (`scrollToEnd`) | List footer when `screen != null` |
+| `search_open_btn` | Open search (`openSearch`) | RS toolbar when search inactive |
+| `search_tab_{tab}` | Select search target tab (`PUBLISHED`, `DRAFTS`, `SCHEDULED`, `TRASHED`) | Shown in search panel |
+| `search_input` | Search query input (`typeSearch`) | `EditText` / `TextInput` in search panel |
+| `search_clear_btn` | Clear search query (`typeSearch` `""`) | Shown in search panel |
+| `search_close_btn` | Close search (`closeSearch`) | Shown in search panel |
+| `density_toggle_btn` | Toggle comfortable / condensed density (`toggleDensity`) | RS toolbar |
+| `author_filter_{selection}` | Select author filter (`selectAuthorFilter`: `EVERYONE`, `ME`) | RS toolbar when `isAuthorFilterSupported` |
+| `post_row_{postId}` | Open post (`openPost`) | Each visible post row |
+| `cancel_opening_post_btn` | Cancel opening post (`cancelOpeningPost`) | Shown while `isOpeningPost` |
+| `confirm_pending_action_btn` | Confirm pending dialog (`confirmPendingAction`) | Shown when `pendingConfirmation != null` |
+| `dismiss_pending_action_btn` | Dismiss pending dialog (`dismissPendingAction`) | Shown when `pendingConfirmation != null` |
+| `snackbar_action_btn` | Tap snackbar action (`snackbarAction`) | Shown when `lastSnackbar.actionLabel != null` |
+| `create_post_btn` | Create new post (`createNewPost`) | RS top bar |

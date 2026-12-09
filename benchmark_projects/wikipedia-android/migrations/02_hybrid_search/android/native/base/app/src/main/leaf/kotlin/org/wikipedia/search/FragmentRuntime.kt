@@ -63,8 +63,6 @@ object RuntimeFragmentLeaves {
     }
 }
 
-class HybridHarnessActivity : Activity()
-
 fun HybridSearchResultsScreen(
     viewModel: SearchResultsViewModel,
     modifier: Modifier,

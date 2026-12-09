@@ -1,0 +1,270 @@
+{
+  "schemaVersion": 1,
+  "taskId": "02_hybrid_search",
+  "canonicalContract": "../canonical/transitions.json",
+  "platform": "android",
+  "observationMode": "runtime_state_transition",
+  "bindingVariant": "api37_activity_page_owner_instrumentation_v1",
+  "runtime": "Android API37 HybridHarnessActivity plus evaluator-owned instrumentation",
+  "commonEntry": "NativeHybridInstrumentation.onStart -> HybridHarnessActivity -> real UI touch / input injection & fixture leaves",
+  "uiInteractionMode": "real_ui",
+  "uiActions": {
+    "openHybridSearch": {
+      "type": "click",
+      "targetId": "hybrid_open_btn"
+    },
+    "submitSearch": {
+      "type": "sequence",
+      "actions": [
+        {
+          "type": "inputText",
+          "targetId": "search_query_input",
+          "field": "query"
+        },
+        {
+          "type": "click",
+          "targetId": "search_submit_btn"
+        }
+      ]
+    },
+    "submitSearchAndComplete": {
+      "type": "sequence",
+      "actions": [
+        {
+          "type": "inputText",
+          "targetId": "search_query_input",
+          "field": "query"
+        },
+        {
+          "type": "click",
+          "targetId": "search_submit_btn"
+        }
+      ]
+    },
+    "rateSemanticResult": {
+      "type": "click",
+      "targetId": "semantic_rate_{position}_{positive}"
+    },
+    "retryAndComplete": {
+      "type": "click",
+      "targetId": "hybrid_retry_btn"
+    },
+    "turnOffHybridSearch": {
+      "type": "click",
+      "targetId": "hybrid_opt_out_btn"
+    }
+  },
+  "cases": [
+    {
+      "caseId": "hs_enable_supported",
+      "traceDigest": "4a40e97dae8265ae8671fc7311814d4eb0d944d0d388ee4cbb9397329f84b1ad",
+      "fixture": "fr test-group page with persisted opt-out",
+      "eventEntrypoint": "HybridSearchPageActionPrefix.openHybridSearch",
+      "observations": [
+        "mode",
+        "persisted hybridEnabled",
+        "query"
+      ],
+      "checkpointId": "cp1_experiment_gating_and_opt_out"
+    },
+    {
+      "caseId": "hs_concurrent_dispatch",
+      "traceDigest": "4185cf4fa61d08b1c6bf3aa1739f1f0adc61e1f0b77b2ccab3e8707e718df24b",
+      "fixture": "held lexical and semantic HTTP leaves",
+      "eventEntrypoint": "HybridSearchPageActionPrefix.submitSearch -> SearchResultsViewModel.loadHybridSearchResults",
+      "observations": [
+        "loading state",
+        "both leaf starts before release"
+      ],
+      "checkpointId": "cp2_concurrent_dispatch_and_merge"
+    },
+    {
+      "caseId": "hs_both_sources_lexical_first",
+      "traceDigest": "fa678df6d6a8f13c20be57fac2acc0002328ca32b71a423e876511369433e2e6",
+      "fixture": "controlled successful HTTP leaves and lexicalsemantic group",
+      "eventEntrypoint": "SearchResultsViewModel.loadHybridSearchResults",
+      "observations": [
+        "prefix/full-text calls",
+        "deduplicated lexical titles",
+        "sections order"
+      ],
+      "checkpointId": "cp2_concurrent_dispatch_and_merge"
+    },
+    {
+      "caseId": "hs_both_sources_semantic_first",
+      "traceDigest": "b1d81aecbe17b2a5febfc45310b1d709f2354c51045c0fcb85adcf58359fdd96",
+      "fixture": "controlled successful HTTP leaves and semanticlexical group",
+      "eventEntrypoint": "SearchResultsViewModel.loadHybridSearchResults",
+      "observations": [
+        "semantic and lexical titles",
+        "sections order"
+      ],
+      "checkpointId": "cp2_concurrent_dispatch_and_merge"
+    },
+    {
+      "caseId": "hs_lexical_failure_fallback",
+      "traceDigest": "788cf2f1283ad1fbac6f6d57867f3fc1596c3295004e518e6a37bb8485092d8b",
+      "fixture": "failing lexical leaf and successful semantic leaf",
+      "eventEntrypoint": "SearchResultsViewModel.loadHybridSearchResults",
+      "observations": [
+        "semantic-only success",
+        "lexical_empty notice"
+      ],
+      "checkpointId": "cp3_partial_fallback_and_retry"
+    },
+    {
+      "caseId": "hs_semantic_failure_fallback",
+      "traceDigest": "6ea21993f25e97064eb3c5997d4543ece57d5568ce6e333570bda43d70c5d36b",
+      "fixture": "successful lexical leaf and failing semantic leaf",
+      "eventEntrypoint": "SearchResultsViewModel.loadHybridSearchResults",
+      "observations": [
+        "lexical-only success",
+        "semantic_empty notice"
+      ],
+      "checkpointId": "cp3_partial_fallback_and_retry"
+    },
+    {
+      "caseId": "hs_both_fail",
+      "traceDigest": "ba92aebfc368cf977348f9dc67ddc07bf38c0a080792fb6db5d19478418e5d4e",
+      "fixture": "both HTTP leaves fail",
+      "eventEntrypoint": "SearchResultsViewModel.loadHybridSearchResults",
+      "observations": [
+        "error state",
+        "retry button eligibility",
+        "query preservation"
+      ],
+      "checkpointId": "cp3_partial_fallback_and_retry"
+    },
+    {
+      "caseId": "hs_retry_recovers",
+      "traceDigest": "cdd6c19368e6d40f22c9ced6a961c3fbf72bb853f993ee9e35abab511dd67bcb",
+      "fixture": "error established through submit, then recovered leaves",
+      "eventEntrypoint": "HybridSearchPageActionPrefix.retry",
+      "observations": [
+        "second leaf attempts",
+        "success state",
+        "same page ownership"
+      ],
+      "checkpointId": "cp3_partial_fallback_and_retry"
+    },
+    {
+      "caseId": "hs_feedback_mapping",
+      "traceDigest": "5fd63d15f2a19b90de926d12143f94f208b6bdc62f46c6b834c43e9facc253ef",
+      "fixture": "success established through submit",
+      "eventEntrypoint": "HybridSearchPageActionPrefix.rateSemanticResult",
+      "observations": [
+        "rating state",
+        "feedback payload leaf",
+        "unchanged results"
+      ],
+      "checkpointId": "cp1_experiment_gating_and_opt_out"
+    },
+    {
+      "caseId": "hs_opt_out",
+      "traceDigest": "b7ef6993b052c1dfe4a7c24da42b39073bf7718a62ae53ff6b0dda3a0f162af6",
+      "fixture": "enabled success state established through page events",
+      "eventEntrypoint": "HybridSearchPageActionPrefix.turnOffHybridSearch",
+      "observations": [
+        "standard mode",
+        "persisted opt-out",
+        "preserved query"
+      ],
+      "checkpointId": "cp1_experiment_gating_and_opt_out"
+    },
+    {
+      "caseId": "hs_positive_feedback_second_item",
+      "traceDigest": "3ab31912ce5b2ca9da474fe5dd36532712024e879ec0d5b524bcf42151574b89",
+      "fixture": "RuntimeSearchLeaves.positive_feedback_second_item",
+      "eventEntrypoint": "HybridSearchPageActionPrefix.rateSemanticResult",
+      "observations": [
+        "phase",
+        "semanticTitles"
+      ],
+      "checkpointId": "cp1_experiment_gating_and_opt_out"
+    },
+    {
+      "caseId": "hs_prefix_sufficient_skips_fulltext",
+      "traceDigest": "5fe8b7c256bb4cae18b5433e47b3d90370abdd2015b2f2e1d5e5d3f19bceb372",
+      "fixture": "RuntimeSearchLeaves.prefix_sufficient_skips_fulltext",
+      "eventEntrypoint": "SearchResultsViewModel.loadHybridSearchResults",
+      "observations": [
+        "mode",
+        "phase",
+        "sections",
+        "lexicalTitles",
+        "semanticTitles"
+      ],
+      "checkpointId": "cp2_concurrent_dispatch_and_merge"
+    },
+    {
+      "caseId": "hs_semantic_empty_response_notice",
+      "traceDigest": "cf80da7c96054c55b6b82dda1ca9afb9c9567c7cba4040ef113cc3433d08afc1",
+      "fixture": "RuntimeSearchLeaves.semantic_empty_response_notice",
+      "eventEntrypoint": "SearchResultsViewModel.loadHybridSearchResults",
+      "observations": [
+        "mode",
+        "phase",
+        "sections",
+        "lexicalTitles",
+        "semanticTitles",
+        "notice"
+      ],
+      "checkpointId": "cp2_concurrent_dispatch_and_merge"
+    },
+    {
+      "caseId": "hs_retry_partial_recovery",
+      "traceDigest": "57728a3d371ef92ca839779888f1f85bfb7d5e6dcb48b9eab431bb25e6ba3afe",
+      "fixture": "RuntimeSearchLeaves.retry_partial_recovery",
+      "eventEntrypoint": "HybridSearchPageActionPrefix.retry",
+      "observations": [
+        "mode",
+        "phase",
+        "sections",
+        "lexicalTitles",
+        "semanticTitles",
+        "notice"
+      ],
+      "checkpointId": "cp3_partial_fallback_and_retry"
+    }
+  ],
+  "checkpoints": [
+    {
+      "checkpointId": "cp1_experiment_gating_and_opt_out",
+      "order": 1,
+      "title": "Experiment gating, feedback & opt-out",
+      "description": "Gate hybrid search by experiment eligibility, submit semantic result feedback, and support user opt-out.",
+      "caseIds": [
+        "hs_enable_supported",
+        "hs_feedback_mapping",
+        "hs_opt_out",
+        "hs_positive_feedback_second_item"
+      ]
+    },
+    {
+      "checkpointId": "cp2_concurrent_dispatch_and_merge",
+      "order": 2,
+      "title": "Concurrent dispatch & result merging",
+      "description": "Dispatch lexical and semantic searches concurrently and merge results regardless of completion order.",
+      "caseIds": [
+        "hs_concurrent_dispatch",
+        "hs_both_sources_lexical_first",
+        "hs_both_sources_semantic_first",
+        "hs_prefix_sufficient_skips_fulltext",
+        "hs_semantic_empty_response_notice"
+      ]
+    },
+    {
+      "checkpointId": "cp3_partial_fallback_and_retry",
+      "order": 3,
+      "title": "Partial source fallback & retry recovery",
+      "description": "Degrade cleanly when either lexical or semantic search fails, report total failure, and recover via retry.",
+      "caseIds": [
+        "hs_lexical_failure_fallback",
+        "hs_semantic_failure_fallback",
+        "hs_both_fail",
+        "hs_retry_recovers",
+        "hs_retry_partial_recovery"
+      ]
+    }
+  ]
+}

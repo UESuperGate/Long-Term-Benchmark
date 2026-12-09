@@ -51,6 +51,30 @@ export function statusOf(action: string): CommentStatus {
   }
 }
 
+export class UiCommentRow {
+  id: number;
+  author: string;
+  snippet: string;
+  status: string;
+
+  constructor(id: number, author: string, snippet: string, status: string) {
+    this.id = id;
+    this.author = author;
+    this.snippet = snippet;
+    this.status = status;
+  }
+}
+
+export class UiSnackbar {
+  message: string;
+  actionLabel: string | null;
+
+  constructor(message: string, actionLabel: string | null) {
+    this.message = message;
+    this.actionLabel = actionLabel;
+  }
+}
+
 export class CommentsScreenOwner {
   private context: common.UIAbilityContext;
   private log: EffectLog = new EffectLog();
@@ -59,8 +83,10 @@ export class CommentsScreenOwner {
   private site: SiteModel = new SiteModel(1, 'https://example.blog');
   private experimentalFeatures: ExperimentalFeatures = new ExperimentalFeatures([]);
   private legacyList: UnifiedCommentListViewModel | null = null;
+  private legacyTab: CommentFilter = CommentFilter.ALL;
   private rsList: CommentsRsListViewModel | null = null;
   private browsingSession: CommentBrowsingSession = new CommentBrowsingSession();
+  private lastSnackbar: UiSnackbar | null = null;
   private lastSnackbarAction: SnackbarAction | null = null;
 
   constructor(context: common.UIAbilityContext) {
@@ -68,6 +94,7 @@ export class CommentsScreenOwner {
   }
 
   private showSnackbar(message: SnackbarMessage): void {
+    this.lastSnackbar = new UiSnackbar(message.message, message.actionLabel);
     this.lastSnackbarAction = message.onAction;
     const row: Record<string, Object | null> = { 'name': 'snackbar', 'message': message.message, 'args': message.args, 'actionLabel': message.actionLabel };
     this.log.emit(row);
@@ -84,6 +111,11 @@ export class CommentsScreenOwner {
     const siteJson = given['site'] !== undefined ? given['site'] as Record<string, Object> : {} as Record<string, Object>;
     this.site = new SiteModel(integer(siteJson, 'id', 1), typeof siteJson['url'] === 'string' ? siteJson['url'] as string : 'https://example.blog');
     this.experimentalFeatures = new ExperimentalFeatures(Array.isArray(given['experimentalFeatures']) ? given['experimentalFeatures'] as string[] : []);
+    this.legacyList = null;
+    this.legacyTab = CommentFilter.ALL;
+    this.rsList = null;
+    this.lastSnackbar = null;
+    this.lastSnackbarAction = null;
   }
 
   private requireServer(): FixtureServer {
@@ -175,14 +207,18 @@ export class CommentsScreenOwner {
           list.onTabChanged(CommentsRsListTab.ALL);
           list.initTab(CommentsRsListTab.ALL);
         } else {
+          this.legacyTab = CommentFilter.ALL;
           this.legacyList = new UnifiedCommentListViewModel(this.site, server, (message: SnackbarMessage) => this.showSnackbar(message),
             (id: number) => this.openDetail(id));
           this.legacyList.start(CommentFilter.ALL);
         }
         break;
-      case 'selectTab':
-        this.legacy().start(text(event, 'tab') as CommentFilter);
+      case 'selectTab': {
+        const filter = text(event, 'tab') as CommentFilter;
+        this.legacyTab = filter;
+        this.legacy().start(filter);
         break;
+      }
       case 'scrollToEnd':
         this.legacy().requestNextPage();
         break;
@@ -215,11 +251,15 @@ export class CommentsScreenOwner {
       case 'dismissPendingAction':
         this.legacy().onBatchModerationConfirmationCanceled();
         break;
-      case 'snackbarAction':
-        if (this.lastSnackbarAction !== null) {
-          this.lastSnackbarAction();
+      case 'snackbarAction': {
+        const action = this.lastSnackbarAction;
+        this.lastSnackbar = null;
+        this.lastSnackbarAction = null;
+        if (action !== null) {
+          action();
         }
         break;
+      }
       case 'serverRespond':
         server.respond(integer(event, 'index', 0));
         break;
@@ -298,6 +338,34 @@ export class CommentsScreenOwner {
       result['legacy'] = legacy;
     }
     return result;
+  }
+
+  uiCurrentTab(): string {
+    if (this.rsList !== null) {
+      return (this.rsList.currentTab ?? CommentsRsListTab.ALL) as string;
+    }
+    return this.legacyTab as string;
+  }
+
+  uiVisibleComments(): UiCommentRow[] {
+    if (this.rsList !== null) {
+      const tab = this.rsList.currentTab ?? CommentsRsListTab.ALL;
+      const state = this.rsList.tabStates.get(tab);
+      if (state === undefined) {
+        return [];
+      }
+      return state.comments.map((comment: CommentRsUiModel) =>
+        new UiCommentRow(comment.remoteCommentId, comment.authorName, comment.snippet, comment.status as string));
+    }
+    if (this.legacyList !== null) {
+      return this.legacyList.uiState.comments.map((comment: CommentEntity) =>
+        new UiCommentRow(comment.remoteCommentId, comment.authorName, comment.content, comment.status as string));
+    }
+    return [];
+  }
+
+  uiSnackbar(): UiSnackbar | null {
+    return this.lastSnackbar;
   }
 
   effects(): Record<string, Object | null>[] {

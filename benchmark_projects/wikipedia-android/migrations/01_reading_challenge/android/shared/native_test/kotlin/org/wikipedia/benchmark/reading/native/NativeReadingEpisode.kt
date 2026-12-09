@@ -3,14 +3,18 @@ package org.wikipedia.benchmark.reading.native
 import android.content.Context
 import android.os.Bundle
 import java.time.LocalDate
-import kotlinx.coroutines.runBlocking
 import org.wikipedia.settings.Prefs
 import org.wikipedia.widgets.readingchallenge.ReadingChallengePageActionPrefix
 import org.wikipedia.widgets.readingchallenge.ReadingChallengePageSnapshot
 import org.wikipedia.widgets.readingchallenge.RuntimeChallengeEffects
 
+data class SnapshotBundle(
+    val snapshot: Map<String, Any>,
+    val persistence: Map<String, Any?>
+)
+
 object NativeReadingEpisode {
-    fun run(options: Bundle, context: Context): String = runBlocking {
+    fun prepareFixture(options: Bundle, context: Context): LocalDate {
         val date = LocalDate.parse(options.getString("date"))
         Prefs.attach(context)
         Prefs.reset()
@@ -20,62 +24,70 @@ object NativeReadingEpisode {
         Prefs.readingChallengeEnrollmentDate = nullable(options.getString("enrollmentDate"))
         Prefs.reopen(context)
         RuntimeChallengeEffects.clear()
+        return date
+    }
 
+    fun captureSnapshot(context: Context, date: LocalDate): SnapshotBundle {
+        Prefs.reopen(context)
         val page = ReadingChallengePageActionPrefix(context)
-        val invoked = mutableListOf<String>()
-        if (options.getString("setupRefresh") == "true") {
-            page.refreshChallengeSurface(date)
-            invoked += "ReadingChallengePageActionPrefix.refreshChallengeSurface"
-        }
-        Prefs.reopen(context)
-        val beforePersistence = persistence()
-        val before = snapshot(page.snapshot(date), date)
+        val persisted = persistence()
+        return SnapshotBundle(
+            snapshot = snapshot(page.snapshot(date), date, persisted),
+            persistence = persisted
+        )
+    }
 
-        when (options.getString("event")) {
-            "refreshChallengeSurface" -> {
-                page.refreshChallengeSurface(date)
-                invoked += "ReadingChallengePageActionPrefix.refreshChallengeSurface"
-            }
-            "enroll" -> {
-                page.enroll(date)
-                invoked += "ReadingChallengePageActionPrefix.enroll"
-            }
-            "openArticle" -> {
-                page.openArticle(date)
-                invoked += "ReadingChallengePageActionPrefix.openArticle>PageLoadCompleteActionPrefix.onPageLoadComplete"
-            }
-            else -> error("unknown event ${options.getString("event")}")
-        }
+    fun targetIdForEvent(eventName: String): String = when (eventName) {
+        "enroll" -> "join_challenge_btn"
+        "openArticle" -> "open_article_btn"
+        "refreshChallengeSurface" -> "refresh_challenge_btn"
+        else -> error("unknown event $eventName")
+    }
 
-        Prefs.reopen(context)
-        val after = snapshot(page.snapshot(date), date)
-        val persistedAfter = persistence()
-        val observed = after.toMutableMap().also {
-            it["persistence"] = persistedAfter.toMutableMap().also { values ->
-                values["unchanged"] = beforePersistence == persistedAfter
+    fun buildEpisodeJson(
+        before: SnapshotBundle,
+        after: SnapshotBundle,
+        invoked: List<String>,
+        uiInteractions: List<Map<String, Any?>>,
+        dispatched: List<Map<String, Any?>>,
+        activityMounted: Boolean,
+        renderedFrames: Int
+    ): String {
+        val observed = after.snapshot.toMutableMap().also {
+            it["persistence"] = after.persistence.toMutableMap().also { values ->
+                values["unchanged"] = before.persistence == after.persistence
             }
             it["effects"] = RuntimeChallengeEffects.snapshot()
         }
-        json(
-            mapOf(
-                "before" to before,
-                "after" to after,
+        return json(
+            linkedMapOf(
+                "before" to before.snapshot,
+                "after" to after.snapshot,
                 "observed" to observed,
                 "entryOwner" to "ReadingChallengePageActionPrefix",
                 "invokedProductionMethods" to invoked,
                 "transitionExecuted" to true,
-                "storageReopened" to true
+                "storageReopened" to true,
+                "uiInteractionMode" to "real_ui",
+                "uiInteractions" to uiInteractions,
+                "dispatched" to dispatched,
+                "activityMounted" to activityMounted,
+                "renderedFrames" to renderedFrames
             )
         )
     }
 
     private fun nullable(value: String?): String = value.orEmpty().takeUnless { it == "null" }.orEmpty()
 
-    private fun snapshot(value: ReadingChallengePageSnapshot, date: LocalDate): Map<String, Any> = mapOf(
+    private fun snapshot(
+        value: ReadingChallengePageSnapshot,
+        date: LocalDate,
+        persisted: Map<String, Any?>
+    ): Map<String, Any> = linkedMapOf(
         "featureAvailable" to value.featureAvailable,
         "clockDate" to date.toString(),
-        "state" to mapOf("name" to value.stateName, "streak" to value.streak),
-        "persistence" to persistence()
+        "state" to linkedMapOf("name" to value.stateName, "streak" to value.streak),
+        "persistence" to persisted
     )
 
     private fun persistence(): Map<String, Any?> = linkedMapOf(
@@ -87,7 +99,7 @@ object NativeReadingEpisode {
 
     private fun json(value: Any?): String = when (value) {
         null -> "null"
-        is String -> "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        is String -> "\"${value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")}\""
         is Number, is Boolean -> value.toString()
         is Map<*, *> -> value.entries.joinToString(prefix = "{", postfix = "}") { "${json(it.key.toString())}:${json(it.value)}" }
         is Iterable<*> -> value.joinToString(prefix = "[", postfix = "]") { json(it) }

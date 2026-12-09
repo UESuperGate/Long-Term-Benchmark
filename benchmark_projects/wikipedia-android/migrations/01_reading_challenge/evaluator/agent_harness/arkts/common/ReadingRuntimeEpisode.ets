@@ -17,6 +17,7 @@ interface ChallengePreferences {
 interface ReadingFixture {
   date: string;
   event: string;
+  setupRefresh?: boolean;
   preferences: ChallengePreferences;
 }
 
@@ -42,6 +43,9 @@ interface ReadingObserved extends ReadingRuntimeSnapshot {
 
 export interface ReadingRuntimeEpisode {
   caseKey: string;
+  mounted: boolean;
+  uiRendered: boolean;
+  renderedFrames: number;
   before: ReadingRuntimeSnapshot;
   after: ReadingRuntimeSnapshot;
   observed: ReadingObserved;
@@ -101,8 +105,12 @@ function fixture(key: string): ReadingFixture {
     return { date: '2026-05-12', event: 'openArticle',
       preferences: { enrolled: true, streak: 1, lastReadDate: '2026-05-11' } };
   }
-  if (key === 'gap_resets' || key === 'read_after_reset') {
-    return { date: '2026-05-14', event: key === 'gap_resets' ? 'refresh' : 'openArticle',
+  if (key === 'gap_resets') {
+    return { date: '2026-05-14', event: 'refresh',
+      preferences: { enrolled: true, streak: 3, lastReadDate: '2026-05-12' } };
+  }
+  if (key === 'read_after_reset') {
+    return { date: '2026-05-14', event: 'openArticle', setupRefresh: true,
       preferences: { enrolled: true, streak: 3, lastReadDate: '2026-05-12' } };
   }
   if (key === 'goal_completion') {
@@ -178,6 +186,8 @@ export class PreparedReadingEpisode {
   private key: string;
   private input: ReadingFixture;
   private recorder: RecordingEffects;
+  private beforeSnapshot?: ReadingRuntimeSnapshot;
+  private frames: number = 0;
 
   constructor(context: common.UIAbilityContext, key: string, input: ReadingFixture) {
     this.context = context;
@@ -188,21 +198,28 @@ export class PreparedReadingEpisode {
     this.effects = this.recorder;
   }
 
-  async run(driver: ReadingPageOwner): Promise<ReadingRuntimeEpisode> {
-    if (this.input.event !== 'refresh') {
+  defersInitialRefresh(): boolean {
+    return this.input.event === 'refresh' || this.input.setupRefresh === true;
+  }
+
+  async prepareInitialSurface(driver: ReadingPageOwner): Promise<void> {
+    if (!this.defersInitialRefresh()) {
       await driver.refresh();
     }
-    const before = await snapshot(this.context, this.input.date, driver);
+    await this.captureBefore(driver);
+  }
+
+  async captureBefore(driver: ReadingPageOwner): Promise<void> {
+    this.beforeSnapshot = await snapshot(this.context, this.input.date, driver);
     this.recorder.clear();
-    if (this.input.event === 'refresh') {
-      await driver.refresh();
-    } else if (this.input.event === 'enroll') {
-      await driver.enroll();
-    } else {
-      await driver.openArticle();
-    }
+    this.frames += 1;
+  }
+
+  async finish(driver: ReadingPageOwner): Promise<ReadingRuntimeEpisode> {
+    const before = this.beforeSnapshot ?? await snapshot(this.context, this.input.date, driver);
     const after = await snapshot(this.context, this.input.date, driver);
     after.persistence.unchanged = samePreferences(before.persistence, after.persistence);
+    this.frames += 1;
     const observed: ReadingObserved = {
       clockDate: after.clockDate,
       featureAvailable: after.featureAvailable,
@@ -211,7 +228,31 @@ export class PreparedReadingEpisode {
       persistence: after.persistence,
       effects: this.recorder.values.slice()
     };
-    return { caseKey: this.key, before: before, after: after, observed: observed };
+    return {
+      caseKey: this.key,
+      mounted: true,
+      uiRendered: true,
+      renderedFrames: this.frames,
+      before: before,
+      after: after,
+      observed: observed
+    };
+  }
+
+  async run(driver: ReadingPageOwner): Promise<ReadingRuntimeEpisode> {
+    await this.prepareInitialSurface(driver);
+    if (this.input.setupRefresh === true) {
+      await driver.refresh();
+      await this.captureBefore(driver);
+    }
+    if (this.input.event === 'refresh') {
+      await driver.refresh();
+    } else if (this.input.event === 'enroll') {
+      await driver.enroll();
+    } else {
+      await driver.openArticle();
+    }
+    return await this.finish(driver);
   }
 }
 

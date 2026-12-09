@@ -4,14 +4,17 @@ import android.content.Context
 import android.os.Bundle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.wikipedia.search.HybridHarnessActivity
 import org.wikipedia.search.HybridSearchPageActionPrefix
 import org.wikipedia.search.HybridSearchPageEffects
 import org.wikipedia.search.HybridSearchPageSnapshot
+import org.wikipedia.search.RuntimeFragmentLeaves
 import org.wikipedia.search.RuntimeSearchLeaves
 import org.wikipedia.settings.Prefs
 
 object NativeHybridEpisode {
-    fun run(options: Bundle, context: Context): String = runBlocking {
+    fun run(options: Bundle, context: Context, bridge: HybridUiBridge): String = runBlocking {
         val key = options.getString("caseKey") ?: error("caseKey missing")
         RuntimeSearchLeaves.reset()
         configure(key)
@@ -21,64 +24,93 @@ object NativeHybridEpisode {
         Prefs.reopen(context)
 
         val effectLeaf = RecordingPageEffects()
-        val page = HybridSearchPageActionPrefix(effectLeaf)
+        val activity = RuntimeFragmentLeaves.activity as? HybridHarnessActivity
+        val page = bridge.runOnMain {
+            activity?.initPage(effectLeaf)
+        } ?: HybridSearchPageActionPrefix(effectLeaf)
         val invoked = mutableListOf<String>()
 
         if (key != "enable_supported") {
-            page.openHybridSearch()
+            bridge.runOnMain { page.openHybridSearch() }
             invoked += "HybridSearchPageActionPrefix.openHybridSearch"
         }
         if (key in setOf("retry_recovers", "retry_partial_recovery", "feedback_mapping", "positive_feedback_second_item", "opt_out")) {
-            page.submitSearch()
+            bridge.runOnMain { page.submitSearch() }
             invoked += "HybridSearchPageActionPrefix.submitSearch>SearchResultsViewModel.loadHybridSearchResults"
-            awaitSettled(page)
+            awaitSettled(page, bridge)
+        }
+        if (key == "retry_recovers") {
+            configureRetry(lexicalError = false)
+        } else if (key == "retry_partial_recovery") {
+            configureRetry(lexicalError = true)
         }
 
         Prefs.reopen(context)
-        val before = snapshot(page.snapshot())
+        val before = bridge.runOnMain { snapshot(page.snapshot()) }
+        bridge.renderStep("mounted given", json(before), 60L)
         effectLeaf.clear()
+
+        val givenJson = JSONObject().put("query", "Paris")
+        val eventPayload = eventJson(key)
+        val eventName = eventPayload.getString("name")
+        val performed = bridge.performUiEvent(eventName, eventPayload, givenJson)
         val effects: List<Map<String, Any>>
 
         when (key) {
             "enable_supported" -> {
-                page.openHybridSearch()
-                invoked += "HybridSearchPageActionPrefix.openHybridSearch"
+                if (performed) {
+                    invoked += "HybridSearchPageActionPrefix.openHybridSearch"
+                }
                 effects = emptyList()
             }
             "concurrent_dispatch" -> {
-                page.submitSearch()
-                invoked += "HybridSearchPageActionPrefix.submitSearch>SearchResultsViewModel.loadHybridSearchResults"
-                RuntimeSearchLeaves.awaitBothStarted()
-                val after = snapshot(page.snapshot())
+                if (performed) {
+                    invoked += "HybridSearchPageActionPrefix.submitSearch>SearchResultsViewModel.loadHybridSearchResults"
+                    RuntimeSearchLeaves.awaitBothStarted()
+                }
+                val after = bridge.runOnMain { snapshot(page.snapshot()) }
+                bridge.renderStep("step: $eventName", json(after), 40L)
                 effects = RuntimeSearchLeaves.channelEffects()
                 RuntimeSearchLeaves.releaseHeld()
-                return@runBlocking episode(before, after, effects, invoked, effectLeaf)
+                return@runBlocking episode(before, after, effects, invoked, effectLeaf, performed, bridge)
             }
             "retry_recovers" -> {
-                effects = retrySearch(page, lexicalError = false, invoked = invoked)
+                if (performed) {
+                    invoked += "HybridSearchPageActionPrefix.retry>SearchResultsViewModel.loadHybridSearchResults"
+                    awaitSettled(page, bridge)
+                }
+                effects = RuntimeSearchLeaves.attemptEffects()
             }
             "retry_partial_recovery" -> {
-                effects = retrySearch(page, lexicalError = true, invoked = invoked)
+                if (performed) {
+                    invoked += "HybridSearchPageActionPrefix.retry>SearchResultsViewModel.loadHybridSearchResults"
+                    awaitSettled(page, bridge)
+                }
+                effects = RuntimeSearchLeaves.attemptEffects()
             }
             "feedback_mapping" -> {
-                page.rateSemanticResult(position = 0, positive = false)
-                invoked += "HybridSearchPageActionPrefix.rateSemanticResult"
+                if (performed) {
+                    invoked += "HybridSearchPageActionPrefix.rateSemanticResult"
+                }
                 effects = effectLeaf.snapshot()
             }
             "positive_feedback_second_item" -> {
-                page.rateSemanticResult(position = 1, positive = true)
-                invoked += "HybridSearchPageActionPrefix.rateSemanticResult"
+                if (performed) {
+                    invoked += "HybridSearchPageActionPrefix.rateSemanticResult"
+                }
                 effects = effectLeaf.snapshot()
             }
             "opt_out" -> {
-                page.turnOffHybridSearch()
-                invoked += "HybridSearchPageActionPrefix.turnOffHybridSearch"
+                if (performed) {
+                    invoked += "HybridSearchPageActionPrefix.turnOffHybridSearch"
+                }
                 effects = effectLeaf.snapshot()
             }
             else -> {
-                page.submitSearch()
-                invoked += "HybridSearchPageActionPrefix.submitSearch>SearchResultsViewModel.loadHybridSearchResults"
-                awaitSettled(page)
+                if (performed) {
+                    invoked += "HybridSearchPageActionPrefix.submitSearch>SearchResultsViewModel.loadHybridSearchResults"
+                    awaitSettled(page, bridge)
+                }
                 effects = if (key.startsWith("both_sources") ||
                     key in setOf("prefix_sufficient_skips_fulltext", "semantic_empty_response_notice")
                 ) {
@@ -90,7 +122,27 @@ object NativeHybridEpisode {
         }
 
         Prefs.reopen(context)
-        episode(before, snapshot(page.snapshot()), effects, invoked, effectLeaf)
+        val after = bridge.runOnMain { snapshot(page.snapshot()) }
+        bridge.renderStep("step: $eventName", json(after), 40L)
+        episode(before, after, effects, invoked, effectLeaf, performed, bridge)
+    }
+
+    private fun eventJson(key: String): JSONObject = when (key) {
+        "enable_supported" -> JSONObject().put("name", "openHybridSearch")
+        "concurrent_dispatch" -> JSONObject().put("name", "submitSearch")
+        "retry_recovers", "retry_partial_recovery" -> JSONObject().put("name", "retryAndComplete")
+        "feedback_mapping" -> JSONObject()
+            .put("name", "rateSemanticResult")
+            .put("title", "History_of_Paris#Origins")
+            .put("position", 0)
+            .put("positive", false)
+        "positive_feedback_second_item" -> JSONObject()
+            .put("name", "rateSemanticResult")
+            .put("title", "Paris_agreement#Background")
+            .put("position", 1)
+            .put("positive", true)
+        "opt_out" -> JSONObject().put("name", "turnOffHybridSearch")
+        else -> JSONObject().put("name", "submitSearchAndComplete")
     }
 
     private fun episode(
@@ -98,7 +150,9 @@ object NativeHybridEpisode {
         after: Map<String, Any?>,
         effects: List<Map<String, Any>>,
         invoked: List<String>,
-        effectLeaf: RecordingPageEffects
+        effectLeaf: RecordingPageEffects,
+        performed: Boolean,
+        bridge: HybridUiBridge
     ): String {
         val observed = after.toMutableMap().also {
             it["effects"] = effects
@@ -112,8 +166,12 @@ object NativeHybridEpisode {
                 "observed" to observed,
                 "entryOwner" to "HybridSearchPageActionPrefix",
                 "invokedProductionMethods" to invoked,
-                "transitionExecuted" to true,
-                "storageReopened" to true
+                "transitionExecuted" to performed,
+                "storageReopened" to true,
+                "uiInteractionMode" to "real_ui",
+                "uiInteractions" to bridge.uiInteractions(),
+                "activityMounted" to bridge.isActivityMounted(),
+                "renderedFrames" to bridge.renderedFrames()
             )
         )
     }
@@ -156,11 +214,7 @@ object NativeHybridEpisode {
         }
     }
 
-    private suspend fun retrySearch(
-        page: HybridSearchPageActionPrefix,
-        lexicalError: Boolean,
-        invoked: MutableList<String>
-    ): List<Map<String, Any>> {
+    private fun configureRetry(lexicalError: Boolean) {
         RuntimeSearchLeaves.configure(
             prefix = listOf("Paris"),
             fullText = emptyList(),
@@ -169,15 +223,12 @@ object NativeHybridEpisode {
             semanticError = false,
             hold = false
         )
-        page.retry()
-        invoked += "HybridSearchPageActionPrefix.retry>SearchResultsViewModel.loadHybridSearchResults"
-        awaitSettled(page)
-        return RuntimeSearchLeaves.attemptEffects()
     }
 
-    private suspend fun awaitSettled(page: HybridSearchPageActionPrefix) {
+    private suspend fun awaitSettled(page: HybridSearchPageActionPrefix, bridge: HybridUiBridge) {
         repeat(300) {
-            if (page.snapshot().phase != "loading") return
+            val phase = bridge.runOnMain { page.snapshot().phase }
+            if (phase != "loading") return
             delay(10)
         }
         error("production page and view model did not settle")

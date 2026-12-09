@@ -67,6 +67,7 @@ export class SearchOwner {
   private mainActivity: MainActivity | null = null;
   private searchActivity: SearchActivity | null = null;
   private settings: SettingsFragment | null = null;
+  private consumedSnackbarCount: number = 0;
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
@@ -74,6 +75,7 @@ export class SearchOwner {
 
   mount(given: Record<string, Object>): void {
     this.trace.push('SearchOwner.mount');
+    this.consumedSnackbarCount = 0;
     this.prefs = new FixturePrefs(given);
     this.server = new FixtureServer(given, this.log, this.clock);
     const install = optText(given, 'appInstallId');
@@ -211,6 +213,7 @@ export class SearchOwner {
         }
         break;
       case 'tapSnackbarAction':
+        this.consumedSnackbarCount = this.countSnackbars();
         this.ui.tapSnackbarAction();
         break;
       case 'tapInfoLearnMore': {
@@ -345,6 +348,35 @@ export class SearchOwner {
     this.clock.runUntilIdle();
   }
 
+  private countSnackbars(): number {
+    let count = 0;
+    for (let i = 0; i < this.log.rows.length; i++) {
+      if (this.log.rows[i]['name'] === 'snackbar') {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private activeSnackbarRow(): Row | null {
+    let count = 0;
+    let latest: Row | null = null;
+    for (let i = 0; i < this.log.rows.length; i++) {
+      const row = this.log.rows[i];
+      if (row['name'] === 'snackbar') {
+        count++;
+        latest = row;
+      }
+    }
+    if (count <= this.consumedSnackbarCount || latest === null) {
+      return null;
+    }
+    const sb: Row = {};
+    sb['message'] = latest['message'] !== undefined ? latest['message'] : null;
+    sb['actionLabel'] = latest['actionLabel'] !== undefined ? latest['actionLabel'] : null;
+    return sb;
+  }
+
   private prefValue(key: string): Object | null {
     const prefs = this.prefs as FixturePrefs;
     return prefs.has(key) ? prefs.values[key] : null;
@@ -373,6 +405,7 @@ export class SearchOwner {
       searchJson = {};
       searchJson['query'] = vm.searchTerm;
       searchJson['languageCode'] = vm.languageCode;
+      searchJson['languageCodes'] = WikipediaApp.instance().languageState.appLanguageCodes.slice();
       searchJson['semanticEnabled'] = frag.isSemanticSearchEffective();
       searchJson['isFirstUse'] = vm.isSemanticSearchFirstUse;
       searchJson['entryCard'] = entryCard;
@@ -449,6 +482,8 @@ export class SearchOwner {
       pageJson['title'] = pf.title !== null ? pf.title.prefixedText() : null;
       pageJson['fragment'] = pf.title !== null ? pf.title.fragment : null;
       pageJson['isLoading'] = pf.isLoading;
+      pageJson['sidePanelVisible'] = pf.sidePanelHandler.isVisible;
+      pageJson['isCabOpen'] = (top as PageActivity).isCabOpen;
       pageJson['lastJsCommand'] = cmds.length > 0 ? cmds[cmds.length - 1] : null;
       pageJson['executedJsCommands'] = cmds;
     }
@@ -479,6 +514,7 @@ export class SearchOwner {
     result['dialog'] = dialogJson;
     result['page'] = pageJson;
     result['settings'] = settingsJson;
+    result['activeSnackbar'] = this.activeSnackbarRow();
     result['prefs'] = prefsRow;
     return result;
   }

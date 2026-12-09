@@ -20,7 +20,15 @@ SDK policy:
 - minAPIVersion: 23
 - targetAPIVersion: 23
 
-Local build environment:
+## Setup on a new machine
+
+See **[SETUP.md](SETUP.md)** for the current macOS clone-and-continue guide (JDK 17, Android API 37, OpenHarmony SDK 23, env vars, device auto-detect, smoke checks). Critical runners resolve tools from the environment first via `scripts/ltb_paths.py`.
+
+Historical Windows absolute paths below are archival only and are not required to continue kit-v2 / `real_ui` calibration work:
+
+<details>
+<summary>Legacy Windows helper paths (archived)</summary>
+
 - DevEco Studio: `C:\Program Files\Huawei\DevEco Studio`
 - OpenHarmony SDK: `C:\Users\xiexi\AppData\Local\OpenHarmony\Sdk\23`
 - Helper script: `powershell -ExecutionPolicy Bypass -File C:\Users\xiexi\qingyu\scripts\set-oh-build-env.ps1`
@@ -45,6 +53,8 @@ Local build environment:
 - Production state-test target matrix: `python C:\Users\xiexi\qingyu\scripts\state_target_matrix.py`
 - Production dynamic state matrix: `powershell -ExecutionPolicy Bypass -File C:\Users\xiexi\qingyu\scripts\run-state-strict-matrix.ps1`
 - DevEco/DeepSeek production candidate run: `powershell -ExecutionPolicy Bypass -File C:\Users\xiexi\qingyu\scripts\run-deveco-deepseek-eval.ps1`
+
+</details>
 
 ## Android benchmark
 

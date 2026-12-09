@@ -2,8 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sys
 from pathlib import Path
 from typing import Any
+
+ROOT_SCRIPTS = Path(__file__).resolve().parents[5] / "scripts"
+if str(ROOT_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(ROOT_SCRIPTS))
+from ltb_checkpoints import score_checkpoints  # noqa: E402
 
 
 def contains(actual: Any, expected: Any) -> bool:
@@ -37,6 +43,60 @@ def core_matches(case: dict[str, Any], episode: dict[str, Any]) -> bool:
     return (contains(actual, structural)
             and effects_match(actual.get("effects", []), expected.get("effects", []))
             and all(str(token).lower() not in names for token in expected.get("absentEffects", [])))
+
+
+def case_steps(case: dict[str, Any]) -> list[dict[str, Any]]:
+    event = case["event"]
+    return list(event["steps"]) if "steps" in event else [event]
+
+
+def evaluate_ui_interactions(
+    case: dict[str, Any],
+    episode: dict[str, Any],
+    ui_mode: str | None,
+    ui_actions: dict[str, Any],
+) -> tuple[bool, list[dict[str, Any]], list[str]]:
+    if ui_mode != "real_ui":
+        return True, [], []
+    expected_ui_steps = [step["name"] for step in case_steps(case) if step["name"] in ui_actions]
+    raw_rows = episode.get("uiInteractions")
+    ui_rows = [row for row in raw_rows if isinstance(row, dict)] if isinstance(raw_rows, list) else []
+    if episode.get("uiInteractionMode") != "real_ui":
+        return False, ui_rows, expected_ui_steps
+    all_performed = all(row.get("found") is True and row.get("performed") is True for row in ui_rows)
+    if not expected_ui_steps:
+        return all_performed, ui_rows, expected_ui_steps
+    if not ui_rows or not all_performed:
+        return False, ui_rows, expected_ui_steps
+    expected_expanded: list[str] = []
+    for step_name in expected_ui_steps:
+        spec = ui_actions.get(step_name, {})
+        repeat = len(spec.get("actions", [])) if spec.get("type") == "sequence" else 1
+        expected_expanded.extend([step_name] * max(1, repeat))
+    recorded_steps = [row.get("step") for row in ui_rows]
+    return recorded_steps == expected_expanded, ui_rows, expected_ui_steps
+
+
+def ui_verification_summary(
+    rows: list[dict[str, Any]],
+    ui_mode: str | None,
+    ui_actions: dict[str, Any],
+) -> dict[str, Any]:
+    all_interactions = [
+        item
+        for row in rows
+        for item in (row.get("uiInteractions") or [])
+        if isinstance(item, dict)
+    ]
+    passed = sum(1 for item in all_interactions if item.get("found") is True and item.get("performed") is True)
+    return {
+        "uiInteractionMode": ui_mode,
+        "uiActionSteps": list(ui_actions.keys()),
+        "casesWithUiActions": sum(1 for row in rows if row.get("uiInteractions")),
+        "totalUiInteractions": len(all_interactions),
+        "passedUiInteractions": passed,
+        "failedUiInteractions": len(all_interactions) - passed,
+    }
 
 
 def invariant_values(key: str, episode: dict[str, Any]) -> list[bool]:
@@ -105,12 +165,31 @@ def invariant_values(key: str, episode: dict[str, Any]) -> list[bool]:
             persistence.get("lastImpressionDate") == "2026-08-30"]
 
 
-def score_case(case: dict[str, Any], episode: dict[str, Any]) -> dict[str, Any]:
+def score_case(
+    case: dict[str, Any],
+    episode: dict[str, Any],
+    *,
+    ui_mode: str | None = None,
+    ui_actions: dict[str, Any] | None = None,
+    platform: str | None = None,
+) -> dict[str, Any]:
     values = invariant_values(case["key"], episode)
     checks = [{"invariant": text, "passed": bool(values[index]), "evidence": {
         "before": episode.get("before", {}), "after": episode.get("after", {})
     }} for index, text in enumerate(case.get("invariants", []))]
     observed = episode.get("observed", {})
+    ui_ok, ui_rows, expected_ui_steps = evaluate_ui_interactions(case, episode, ui_mode, ui_actions or {})
+    if platform == "android":
+        surface_ok = episode.get("activityMounted") is True and int(episode.get("renderedFrames", 0)) >= 2
+    elif platform == "arkts":
+        surface_ok = (
+            episode.get("mounted") is True
+            and episode.get("uiRendered") is True
+            and int(episode.get("renderedFrames", 0)) >= 2
+        )
+    else:
+        surface_ok = True
+
     boundary = [
         {"check": "canonical given/event reached the evaluator adapter", "passed": episode.get("given") == case["given"] and episode.get("event") == case["event"]},
         {"check": "real page owner executed production methods", "passed": episode.get("commonEntryObserved") is True and bool(episode.get("invokedProductionMethods"))},
@@ -118,12 +197,34 @@ def score_case(case: dict[str, Any], episode: dict[str, Any]) -> dict[str, Any]:
         {"check": "production persistence was reopened", "passed": episode.get("storageReopened") is True},
         {"check": "transition completed without evaluator early exit", "passed": episode.get("transitionExecuted") is True and episode.get("earlyExit") is False},
     ]
+    if ui_mode == "real_ui":
+        boundary.append({"check": "UI surface mounted and rendered live frames", "passed": surface_ok})
+        boundary.append({"check": "expected user UI steps executed via real OS control interaction", "passed": ui_ok})
     passed = core_matches(case, episode) and all(item["passed"] for item in checks + boundary)
-    return {"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
-            "status": "pass" if passed else "fail", "observed": observed,
-            "checkpoints": [{"label": "before", "state": episode.get("before", {})},
-                            {"label": "after", "state": episode.get("after", {})}],
-            "invariantChecks": checks, "runtimeBoundaryChecks": boundary}
+    row: dict[str, Any] = {
+        "caseId": case["caseId"],
+        "key": case["key"],
+        "traceDigest": case["traceDigest"],
+        "status": "pass" if passed else "fail",
+        "observed": observed,
+        "checkpoints": [{"label": "before", "state": episode.get("before", {})},
+                        {"label": "after", "state": episode.get("after", {})}],
+        "invariantChecks": checks,
+        "runtimeBoundaryChecks": boundary,
+    }
+    if case.get("checkpointId"):
+        row["checkpointId"] = case["checkpointId"]
+    if ui_mode == "real_ui":
+        row["uiInteractionMode"] = "real_ui"
+        row["uiInteractions"] = ui_rows
+        row["expectedUiSteps"] = expected_ui_steps
+        row["renderedFrames"] = episode.get("renderedFrames")
+        if platform == "android":
+            row["activityMounted"] = episode.get("activityMounted")
+        elif platform == "arkts":
+            row["mounted"] = episode.get("mounted")
+            row["uiRendered"] = episode.get("uiRendered")
+    return row
 
 
 def source_inventory(root: Path, suffixes: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -134,24 +235,77 @@ def source_inventory(root: Path, suffixes: tuple[str, ...]) -> list[dict[str, An
     return rows
 
 
-def write_report(output: Path, task_id: str, platform: str, role: str, rows: list[dict[str, Any]],
-                 sources: list[dict[str, Any]], runtime: dict[str, Any], episodes: list[dict[str, Any]]) -> None:
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def write_report(
+    output: Path,
+    task_id: str,
+    platform: str,
+    role: str,
+    rows: list[dict[str, Any]],
+    sources: list[dict[str, Any]],
+    runtime: dict[str, Any],
+    episodes: list[dict[str, Any]],
+    *,
+    contract: dict[str, Any] | None = None,
+    ui_mode: str | None = None,
+    ui_actions: dict[str, Any] | None = None,
+    diagnostics: dict[str, Any] | None = None,
+    compile_info: dict[str, Any] | None = None,
+    code_generation: dict[str, Any] | None = None,
+) -> None:
     for row in rows:
         if row.get("status") in {"pass", "fail"}:
             row.setdefault("productionSources", sources)
     summary = {"total": len(rows), "pass": sum(row["status"] == "pass" for row in rows),
                "fail": sum(row["status"] == "fail" for row in rows),
                "notScored": sum(row["status"] == "not_scored" for row in rows)}
-    report = {"schemaVersion": 2, "taskId": task_id, "platform": platform, "role": role,
-              "observationMode": "runtime_state_transition", "summary": summary,
-              "semantic": {
-                  "passed": summary["pass"],
-                  "failed": summary["fail"],
-                  "notScored": summary["notScored"],
-                  "total": summary["total"],
-                  "cases": rows,
-              },
-              "runtime": runtime, "sources": sources, "cases": rows}
+    semantic_payload: dict[str, Any] = {
+        "passed": summary["pass"],
+        "failed": summary["fail"],
+        "notScored": summary["notScored"],
+        "total": summary["total"],
+        "cases": rows,
+    }
+    if contract and isinstance(contract.get("checkpoints"), list) and contract["checkpoints"]:
+        cp_summary, task_cps = score_checkpoints(contract["checkpoints"], rows)
+        semantic_payload["checkpointSummary"] = cp_summary
+        semantic_payload["taskCheckpoints"] = task_cps
+
     output.parent.mkdir(parents=True, exist_ok=True)
+    raw_path = output.with_name(output.stem + ".raw.json")
+    raw_path.write_text(json.dumps({
+        "schemaVersion": 1,
+        "taskId": task_id,
+        "platform": platform,
+        "role": role,
+        "uiInteractionMode": ui_mode,
+        "episodes": episodes,
+    }, indent=2, ensure_ascii=False) + "\n")
+
+    report: dict[str, Any] = {
+        "schemaVersion": 2,
+        "taskId": task_id,
+        "platform": platform,
+        "role": role,
+        "observationMode": "runtime_state_transition",
+        "summary": summary,
+        "semantic": semantic_payload,
+        "runtime": runtime,
+        "sources": sources,
+        "cases": rows,
+    }
+    if ui_mode is not None:
+        report["uiInteractionMode"] = ui_mode
+        report["uiVerification"] = ui_verification_summary(rows, ui_mode, ui_actions or {})
+    if code_generation is not None:
+        report["codeGeneration"] = code_generation
+    if compile_info is not None:
+        report["compile"] = compile_info
+    if diagnostics is not None:
+        diag = dict(diagnostics)
+        diag["rawEvidence"] = {"path": raw_path.name, "sha256": file_sha256(raw_path), "bytes": raw_path.stat().st_size}
+        report["diagnostics"] = diag
     output.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
-    output.with_name(output.stem + ".raw.json").write_text(json.dumps({"episodes": episodes}, indent=2, ensure_ascii=False) + "\n")

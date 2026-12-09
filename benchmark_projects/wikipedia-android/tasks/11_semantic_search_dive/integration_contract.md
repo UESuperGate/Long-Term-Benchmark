@@ -95,6 +95,36 @@ Written by the fixture leaves: `request` (`api`, `language`, `query`/`title`, `s
 `experimentExposure` (`experiment`, `group`, `subjectId`), `externalBrowser` (`uri`), `snackbar` (`message`, `actionLabel`),
 `startActivity` (`activity`, `extras`), and `finishActivity` (`activity`, `resultCode`, `data`).
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android, `contentDescription` + `tag`) and `pages/Index` (ArkTS, `.id(...)`) must render real interactive controls bound directly to `SearchOwner` so the evaluator drives every user UI action via real on-screen touch, text input, and back key events (`uiInteractionMode: "real_ui"`). External environment/fixture callbacks (`clockAdvance`, `backgroundApp`, `openPage`) stay outside `uiActions` and dispatch across the fixture boundary.
+
+| Control ID | Action | Notes |
+|---|---|---|
+| `open_search_{invokeSource}` | Open `SearchActivity` (`openSearch`) | Top action bar for `feed_bar`, `search`, `places` |
+| `open_settings_btn` | Open `SettingsFragment` (`openSettings`) | Top action bar |
+| `pref_toggle_{key}` | Toggle preference (`togglePreference`) | Shown in `final` Settings when `semanticSearch.visible == true` (`semanticSearchEnabled`) |
+| `search_lang_tab_{language}` | Switch search language (`selectSearchLanguage`) | Search language tabs for `languageCodes` |
+| `search_query_input` / `search_query_clear_btn` | Type/clear query (`typeQuery`) | `EditText` / `TextInput` + clear button in Search |
+| `recent_search_{query}` / `recent_search_input` + `recent_search_submit_btn` | Tap recent search (`tapRecentSearch`) | `clickOrInputThenClick` with compact single-line ellipsized label |
+| `semantic_entry_card_btn` | Open semantic results (`tapSemanticSearchEntryCard`) | `final` Search entry card |
+| `semantic_entry_info_btn` | Open semantic info dialog (`tapSemanticSearchInfo`) | `final` Search entry card |
+| `semantic_entry_close_btn` | Close semantic entry card (`tapSemanticSearchClose`) | `final` Search entry card |
+| `snackbar_action_btn` | Tap snackbar action (`tapSnackbarAction`) | Active snackbar banner when `actionLabel` is present |
+| `lexical_result_{index}` | Open lexical result (`tapLexicalResult`) | Each visible lexical search result |
+| `semantic_results_retry_btn` | Retry semantic search (`retrySemanticSearch`) | `semanticResults` dialog when `status == "error"` |
+| `semantic_results_close_btn` | Close semantic results (`closeSemanticResults`) | `semanticResults` dialog |
+| `semantic_result_{index}` | Open semantic result (`tapSemanticResult`) | Each result card in `semanticResults` dialog |
+| `semantic_feedback_rate_{isPositive}` | Rate inline feedback (`rateSemanticFeedback`) | `semanticResults` dialog when `feedback.isVisible == true` |
+| `semantic_feedback_input` + `semantic_feedback_submit_btn` | Submit inline feedback (`submitSemanticFeedback`) | `sequence` `[inputText, click]` in `semanticResults` dialog |
+| `info_learn_more_btn` | Open learn-more URL (`tapInfoLearnMore`) | `semanticInfo` dialog |
+| `info_close_btn` | Close info dialog (`closeInfoDialog`) | `semanticInfo` dialog |
+| `feedback_dialog_rate_{isPositive}` | Rate article feedback (`rateFeedbackDialog`) | `semanticFeedback` dialog |
+| `feedback_dialog_input` + `feedback_dialog_submit_btn` | Submit article feedback (`submitFeedbackDialog`) | `sequence` `[inputText, click]` in `semanticFeedback` dialog |
+| `page_open_side_panel_btn` | Open side panel (`openSidePanel`) | `PageActivity` card |
+| `page_open_text_selection_btn` | Open text selection (`openTextSelection`) | `PageActivity` card |
+| system `BACK` | Navigate back (`pressBack`) | `onBackInvokedDispatcher` / `dispatchKeyEvent` / `onBackPressed` (Android) and `onBackPress()` (ArkTS) |
+
 ## Build
 
 Run only the build command given in the prompt. The evaluator builds and runs its own instrumentation

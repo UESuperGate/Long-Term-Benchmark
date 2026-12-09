@@ -45,6 +45,8 @@ export class PostsScreenOwner {
   private site: SiteModel | null = null;
   private legacyList: PostsListViewModel | null = null;
   private rsList: PostRsListViewModel | null = null;
+  private lastSnackbarMessage: string | null = null;
+  private lastSnackbarActionLabel: string | null = null;
   private lastSnackbarAction: SnackbarAction | null = null;
 
   constructor(context: common.UIAbilityContext) {
@@ -52,6 +54,8 @@ export class PostsScreenOwner {
   }
 
   private showSnackbar(message: SnackbarMessage): void {
+    this.lastSnackbarMessage = message.message;
+    this.lastSnackbarActionLabel = message.actionLabel;
     this.lastSnackbarAction = message.onAction;
     const row: Record<string, Object | null> = {};
     row['name'] = 'snackbar';
@@ -282,11 +286,16 @@ export class PostsScreenOwner {
       case 'fluxcPostUploaded':
       case 'settingsSaved':
         break;
-      case 'snackbarAction':
-        if (this.lastSnackbarAction !== null) {
-          this.lastSnackbarAction();
+      case 'snackbarAction': {
+        const action = this.lastSnackbarAction;
+        this.lastSnackbarMessage = null;
+        this.lastSnackbarActionLabel = null;
+        this.lastSnackbarAction = null;
+        if (action !== null) {
+          action();
         }
         break;
+      }
       case 'serverRespond':
         server.respond(intVal(event, 'index', 0));
         break;
@@ -383,6 +392,14 @@ export class PostsScreenOwner {
       legacy['hasMore'] = state.hasMore;
       legacy['error'] = state.error;
       result['legacy'] = legacy;
+    }
+    if (this.lastSnackbarMessage !== null) {
+      const sb: Record<string, Object | null> = {};
+      sb['message'] = this.lastSnackbarMessage;
+      sb['actionLabel'] = this.lastSnackbarActionLabel;
+      result['lastSnackbar'] = sb;
+    } else {
+      result['lastSnackbar'] = null;
     }
     return result;
   }

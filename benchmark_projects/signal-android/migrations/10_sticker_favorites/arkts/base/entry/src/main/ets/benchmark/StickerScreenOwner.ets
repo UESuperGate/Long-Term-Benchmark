@@ -243,6 +243,8 @@ export class StickerScreenOwner {
       kbObj['packs'] = st.packs.map((p: KeyboardStickerPack) => {
         const pObj: Record<string, Object | null> = {};
         pObj['id'] = p.id;
+        pObj['packKey'] = p.packKey;
+        pObj['title'] = p.title;
         pObj['isEmptyFavorites'] = false;
         pObj['stickerCount'] = p.stickers.length;
         pObj['stickers'] = p.stickers.slice(0, 10).map((s: KeyboardSticker) => {
@@ -282,6 +284,17 @@ export class StickerScreenOwner {
       mg['installedPackIds'] = st.installedPacks.map((p: StickerPackItem) => p.id);
       mg['multiSelectEnabled'] = st.multiSelectEnabled;
       mg['selectedPackIds'] = st.selectedPackIds.slice().sort();
+      const allPacks: StickerPackItem[] = [...st.blessedPacks, ...st.notBlessedPacks];
+      mg['packs'] = allPacks.map((p: StickerPackItem) => {
+        const item: Record<string, Object | null> = {};
+        item['id'] = p.id;
+        item['title'] = p.record.title;
+        item['isBlessed'] = p.isBlessed;
+        item['isInstalled'] = p.isInstalled;
+        item['isSelected'] = st.selectedPackIds.includes(p.id);
+        item['menuItems'] = act.menuItems(p);
+        return item;
+      });
       if (act.dialog !== null) {
         const d: Record<string, Object | null> = {};
         d['title'] = act.dialog.title;
@@ -305,7 +318,71 @@ export class StickerScreenOwner {
     out['favoriteCount'] = 0;
     out['favoriteStickers'] = [];
     out['hiddenPackIds'] = [];
+    out['previewStickers'] = this.buildPreviewStickers();
 
+    return out;
+  }
+
+  private buildPreviewStickers(): Record<string, Object | null>[] {
+    const out: Record<string, Object | null>[] = [];
+    const db = this.database;
+    if (db === null) {
+      return out;
+    }
+    const seen = new Set<string>();
+    const packKeyById = new Map<string, string>();
+    for (const row of db.table('sticker_pack').rows) {
+      const pid = row['pack_id'];
+      const pkey = row['pack_key'];
+      if (typeof pid === 'string' && typeof pkey === 'string') {
+        packKeyById.set(pid, pkey);
+      }
+    }
+    for (const row of db.table('attachment').rows) {
+      const pid = row['sticker_pack_id'];
+      const sid = row['sticker_id'];
+      if (typeof pid !== 'string' || typeof sid !== 'number') {
+        continue;
+      }
+      const pkey = typeof row['sticker_pack_key'] === 'string' ? (row['sticker_pack_key'] as string) : '';
+      const emoji = typeof row['sticker_emoji'] === 'string' ? (row['sticker_emoji'] as string) : '';
+      const key = `${pid}:${sid}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        const obj: Record<string, Object | null> = {};
+        obj['packId'] = pid;
+        obj['packKey'] = pkey;
+        obj['stickerId'] = sid;
+        obj['emoji'] = emoji;
+        out.push(obj);
+      }
+    }
+    const countPerPack = new Map<string, number>();
+    for (const row of db.table('sticker').rows) {
+      if (row['cover'] === 1) {
+        continue;
+      }
+      const pid = row['pack_id'];
+      const sid = row['sticker_id'];
+      if (typeof pid !== 'string' || typeof sid !== 'number') {
+        continue;
+      }
+      const cnt = countPerPack.get(pid) ?? 0;
+      if (cnt >= 2) {
+        continue;
+      }
+      const key = `${pid}:${sid}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        countPerPack.set(pid, cnt + 1);
+        const obj: Record<string, Object | null> = {};
+        obj['packId'] = pid;
+        obj['packKey'] = packKeyById.get(pid) ?? '';
+        obj['stickerId'] = sid;
+        obj['emoji'] = typeof row['emoji'] === 'string' ? (row['emoji'] as string) : '';
+        out.push(obj);
+      }
+    }
     return out;
   }
 

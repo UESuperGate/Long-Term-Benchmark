@@ -315,7 +315,7 @@ class LtbOwnerInstrumentation : Instrumentation() {
 
             fun performUiAction(stepName: String, spec: JSONObject, step: JSONObject): Boolean {
                 when (val type = spec.getString("type")) {
-                    "click" -> {
+                    "click", "clickDispatch" -> {
                         val targetId = resolveTemplate(spec.getString("targetId"), step)
                         val view = findVisibleViewById(targetId)
                         if (view == null) {
@@ -345,6 +345,11 @@ class LtbOwnerInstrumentation : Instrumentation() {
                                 .put("x", cx.toDouble())
                                 .put("y", cy.toDouble())
                         )
+                        // Marker controls are tappable only; payload-bearing fixture steps
+                        // still need the full step JSON delivered to the page owner.
+                        if (type == "clickDispatch") {
+                            call("dispatch", step)
+                        }
                         return true
                     }
                     "longClick" -> {
@@ -463,6 +468,31 @@ class LtbOwnerInstrumentation : Instrumentation() {
                             return performUiAction(
                                 stepName,
                                 JSONObject().put("type", "click").put("targetId", targetId),
+                                step,
+                            )
+                        }
+                        val okInput = performUiAction(
+                            stepName,
+                            JSONObject()
+                                .put("type", "inputText")
+                                .put("targetId", spec.getString("inputTargetId"))
+                                .put("field", spec.getString("field")),
+                            step,
+                        )
+                        if (!okInput) return false
+                        return performUiAction(
+                            stepName,
+                            JSONObject().put("type", "click").put("targetId", spec.getString("submitTargetId")),
+                            step,
+                        )
+                    }
+                    "longClickOrInputThenClick" -> {
+                        val targetId = resolveTemplate(spec.getString("targetId"), step)
+                        val direct = findVisibleViewById(targetId)
+                        if (direct != null) {
+                            return performUiAction(
+                                stepName,
+                                JSONObject().put("type", "longClick").put("targetId", targetId),
                                 step,
                             )
                         }

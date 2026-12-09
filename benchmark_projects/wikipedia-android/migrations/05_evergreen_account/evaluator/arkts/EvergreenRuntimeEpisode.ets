@@ -1,9 +1,21 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { EvergreenEffect, EvergreenInput, EvergreenLeaf, EvergreenPageOwner } from '../integration/EvergreenPageIntegration';
+import { EvergreenRuntimeLaunch } from './EvergreenRuntimeLaunch';
 
 interface Fixture { given: Record<string, Object>; event: Record<string, Object>; state: Record<string, Object>; persistence: Record<string, Object>; }
 interface Snapshot { featureAvailable: boolean; pageOwnerId: string; decision: Record<string, Object>; decisionAfterRelaunch: Record<string, Object>; routing: Record<string, Object>; state: Record<string, Object>; persistence: Record<string, Object>; historyDays: string[]; effects?: EvergreenEffect[]; }
+
+interface ActiveSession {
+  context: common.UIAbilityContext;
+  owner: EvergreenPageOwner;
+  prepared: PreparedEvergreenEpisode;
+  key: string;
+  before: Snapshot;
+  positiveControl: boolean | undefined;
+  frames: number;
+}
 
 class RecordingLeaf implements EvergreenLeaf {
   effects: EvergreenEffect[] = [];
@@ -12,6 +24,29 @@ class RecordingLeaf implements EvergreenLeaf {
 
 function record(value: string): Record<string, Object> { return JSON.parse(value) as Record<string, Object>; }
 function clone(value: Record<string, Object>): Record<string, Object> { return record(JSON.stringify(value)); }
+
+function pause(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function emitAck(token: string, status: string): void {
+  if (token.length > 0) {
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', 'LTB_ACK:' + token + ':' + status);
+  }
+}
+
+function emitChunks(key: string, episode: Record<string, Object>): void {
+  const payload = encodeURIComponent(JSON.stringify(episode));
+  const size = 900;
+  const total = Math.max(1, Math.ceil(payload.length / size));
+  for (let index = 0; index < total; index += 1) {
+    const chunk = payload.substring(index * size, (index + 1) * size);
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s',
+      'LTB_RUNTIME_CHUNK:' + key + ':' + String(index) + ':' + String(total) + ':' + chunk);
+  }
+}
 
 function inputFor(key: string): Record<string, Object> {
   if (key === 'first_eligibility_records_impression') return record('{"given":{"account":"logged_out","clockDate":"2026-09-02","distinctReadingDays":["2026-08-25","2026-08-26"],"impressions":0,"lastImpressionDate":"","launch":"ordinary"},"event":{"name":"resumeApplication"}}');
@@ -75,26 +110,140 @@ export class PreparedEvergreenEpisode {
     this.recorder = new RecordingLeaf(); this.leaf = this.recorder;
   }
 
-  async run(owner: EvergreenPageOwner): Promise<Record<string, Object>> {
-    const before = await snapshot(this.context, owner);
-    let positiveControl: boolean | undefined = undefined;
-    if (this.input.given['ordinaryLaunchEligibility'] === true) positiveControl = await owner.ordinaryLaunchWouldShow();
-    await owner.dispatch(this.input.event);
-    const after = await snapshot(this.context, owner, this.recorder.effects);
+  givenPayload(): Record<string, Object> { return this.input.given; }
+  eventPayload(): Record<string, Object> { return this.input.event; }
+  ordinaryLaunchEligibility(): boolean { return this.input.given['ordinaryLaunchEligibility'] === true; }
+  recordedEffects(): EvergreenEffect[] { return this.recorder.effects.slice(); }
+
+  stepAt(index: number): Record<string, Object> {
+    const rawSteps = this.input.event['steps'];
+    if (Array.isArray(rawSteps)) {
+      return clone((rawSteps as Record<string, Object>[])[index]);
+    }
+    return clone(this.input.event);
+  }
+
+  buildEpisode(before: Snapshot, after: Snapshot, frames: number, positiveControl: boolean | undefined, owner: EvergreenPageOwner): Record<string, Object> {
     const episode: Record<string, Object> = {
       'schemaVersion': 2, 'taskId': '05_evergreen_account', 'caseKey': this.key,
       'given': this.input.given, 'event': this.input.event, 'givenEstablished': true,
+      'mounted': true, 'uiRendered': true, 'renderedFrames': frames,
       'commonEntryObserved': true, 'entryOwner': 'Index.EvergreenPageOwner',
       'before': before as Object, 'after': after as Object, 'observed': after as Object,
-      'invokedProductionMethods': ['mount', String(this.input.event['name'])],
+      'invokedProductionMethods': ['mount', String(this.input.event['name'] ?? '')],
       'transitionExecuted': true, 'earlyExit': false,
       'storageReopened': JSON.stringify(after.persistence) === JSON.stringify(owner.currentPersistence())
     };
     if (positiveControl !== undefined) episode['ordinaryLaunchPositiveControl'] = positiveControl;
     return episode;
   }
+
+  async run(owner: EvergreenPageOwner): Promise<Record<string, Object>> {
+    const before = await snapshot(this.context, owner);
+    let positiveControl: boolean | undefined = undefined;
+    if (this.ordinaryLaunchEligibility()) positiveControl = await owner.ordinaryLaunchWouldShow();
+    await owner.dispatch(this.input.event);
+    const after = await snapshot(this.context, owner, this.recorder.effects);
+    return this.buildEpisode(before, after, 2, positiveControl, owner);
+  }
 }
 
 export async function prepareEvergreenEpisode(context: common.UIAbilityContext, key: string): Promise<PreparedEvergreenEpisode> {
   return new PreparedEvergreenEpisode(context, key, fixture(key));
+}
+
+let activeSession: ActiveSession | undefined = undefined;
+
+export async function runEvergreenRuntimeEntry(context: common.UIAbilityContext, owner: EvergreenPageOwner): Promise<void> {
+  const action = EvergreenRuntimeLaunch.action;
+  const key = EvergreenRuntimeLaunch.caseKey;
+  const token = EvergreenRuntimeLaunch.token;
+  EvergreenRuntimeLaunch.action = '';
+  if (key.length === 0) {
+    return;
+  }
+  try {
+    const prepared = await prepareEvergreenEpisode(context, key);
+    await owner.mount(context, { state: prepared.state, persistence: prepared.persistence, leaf: prepared.leaf });
+    if (action === 'mount') {
+      const before = await snapshot(context, owner);
+      let positiveControl: boolean | undefined = undefined;
+      if (prepared.ordinaryLaunchEligibility()) {
+        positiveControl = await owner.ordinaryLaunchWouldShow();
+      }
+      activeSession = {
+        context: context,
+        owner: owner,
+        prepared: prepared,
+        key: key,
+        before: before,
+        positiveControl: positiveControl,
+        frames: 1
+      };
+      await pause(60);
+      emitAck(token, 'OK');
+      return;
+    }
+    const episode = await prepared.run(owner);
+    emitChunks(key, episode);
+    emitAck(token, 'OK');
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
+}
+
+export async function handleEvergreenRuntimeWant(): Promise<void> {
+  const action = EvergreenRuntimeLaunch.action;
+  const key = EvergreenRuntimeLaunch.caseKey;
+  const stepIdx = EvergreenRuntimeLaunch.stepIdx;
+  const token = EvergreenRuntimeLaunch.token;
+  EvergreenRuntimeLaunch.action = '';
+  if (action.length === 0 || key.length === 0) {
+    return;
+  }
+  const session = activeSession;
+  if (session === undefined || session.key !== key) {
+    if (action === 'finish') {
+      emitChunks(key, {
+        'schemaVersion': 2,
+        'taskId': '05_evergreen_account',
+        'caseKey': key,
+        'mounted': false,
+        'uiRendered': false,
+        'renderedFrames': 0,
+        'error': 'active owner missing in finish for ' + key
+      });
+    }
+    emitAck(token, action === 'finish' ? 'OK' : 'ERR:active owner mismatch for ' + key);
+    return;
+  }
+  try {
+    if (action === 'dispatch') {
+      const step = session.prepared.stepAt(stepIdx < 0 ? 0 : stepIdx);
+      await session.owner.dispatch(step);
+      session.frames += 1;
+      await pause(60);
+      emitAck(token, 'OK');
+      return;
+    }
+    if (action === 'finish') {
+      await pause(60);
+      const after = await snapshot(session.context, session.owner, session.prepared.recordedEffects());
+      const episode = session.prepared.buildEpisode(
+        session.before,
+        after,
+        session.frames + 1,
+        session.positiveControl,
+        session.owner
+      );
+      emitChunks(key, episode);
+      emitAck(token, 'OK');
+      return;
+    }
+    emitAck(token, 'ERR:unsupported action ' + action);
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
 }

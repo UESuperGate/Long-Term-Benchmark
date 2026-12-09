@@ -1,42 +1,94 @@
-import { UIAbility, Want } from '@kit.AbilityKit';
+import { AbilityConstant, UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
-import { hilog } from '@kit.PerformanceAnalysisKit';
-import { prepareSemanticCase, runSemanticCase, SemanticPayload } from '../evaluator/SemanticProbe';
+import {
+  captureBeforeStep,
+  clearSetupEffectsStep,
+  dispatchEventStep,
+  dispatchSetupStep,
+  finishStep,
+  mountStep,
+  prepareSemanticCase,
+  runSemanticCase
+} from '../evaluator/SemanticProbe';
 import { DomainPageRuntime } from '../pages/DomainPageOwner';
 
 export default class EntryAbility extends UIAbility {
-  private semanticCase: string = '';
-  private semanticToken: string = '';
+  private pendingAction: string = '';
+  private pendingCase: string = '';
+  private pendingStepIdx: number = -1;
+  private pendingToken: string = '';
+  private windowCreated: boolean = false;
+  private prepared: boolean = false;
 
-  onCreate(want: Want): void {
-    const parameters = want.parameters;
-    if (parameters !== undefined) {
-      const caseValue = parameters['semanticCase'];
-      const tokenValue = parameters['semanticToken'];
-      if (typeof caseValue === 'string') this.semanticCase = caseValue;
-      if (typeof tokenValue === 'string') this.semanticToken = tokenValue;
+  onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+    this.capture(want);
+  }
+
+  onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+    this.capture(want);
+    if (this.windowCreated) {
+      void this.runPending();
     }
   }
 
   onWindowStageCreate(stage: window.WindowStage): void {
-    if (this.semanticCase.length > 0) prepareSemanticCase(this.context, this.semanticCase);
-    else DomainPageRuntime.configureDefault(this.context);
+    if (this.pendingCase.length > 0 && !this.prepared) {
+      prepareSemanticCase(this.context, this.pendingCase);
+      this.prepared = true;
+    } else if (this.pendingCase.length === 0) {
+      DomainPageRuntime.configureDefault(this.context);
+    }
     stage.loadContent('pages/Index', () => {
-      if (this.semanticCase.length > 0) void this.runObserver();
+      this.windowCreated = true;
+      void this.runPending();
     });
   }
 
-  private async runObserver(): Promise<void> {
-    try { this.emitPayload(await runSemanticCase(this.semanticCase)); }
-    catch (error) { this.emitRaw(JSON.stringify({ key: this.semanticCase, error: `${error}` })); }
+  private capture(want: Want): void {
+    const parameters = want.parameters;
+    if (parameters === undefined) {
+      return;
+    }
+    if (parameters['semanticCase'] !== undefined) {
+      this.pendingCase = String(parameters['semanticCase']);
+      AppStorage.setOrCreate('appManagedByHarness', true);
+    }
+    if (parameters['semanticAction'] !== undefined) {
+      this.pendingAction = String(parameters['semanticAction']);
+    } else if (parameters['semanticCase'] !== undefined) {
+      this.pendingAction = 'single';
+    }
+    if (parameters['semanticStepIdx'] !== undefined) {
+      this.pendingStepIdx = parseInt(String(parameters['semanticStepIdx']), 10);
+    }
+    if (parameters['semanticToken'] !== undefined) {
+      this.pendingToken = String(parameters['semanticToken']);
+    }
   }
-  private emitPayload(payload: SemanticPayload): void { this.emitRaw(JSON.stringify(payload)); }
-  private emitRaw(value: string): void {
-    const size = 420;
-    const total = Math.ceil(value.length / size);
-    for (let index = 0; index < total; index += 1) {
-      const line = `LTB_RUNTIME:${this.semanticToken}:${index}:${total}:${value.substring(index * size, (index + 1) * size)}`;
-      hilog.error(0x0000, 'LTBObserver', '%{public}s', line);
+
+  private async runPending(): Promise<void> {
+    if (this.pendingAction.length === 0 || this.pendingCase.length === 0) {
+      return;
+    }
+    const action = this.pendingAction;
+    const key = this.pendingCase;
+    const stepIdx = this.pendingStepIdx;
+    const token = this.pendingToken;
+    this.pendingAction = '';
+    if (action === 'mount') {
+      await mountStep(key, token);
+    } else if (action === 'clearSetupEffects') {
+      await clearSetupEffectsStep(key, token);
+    } else if (action === 'dispatchSetup') {
+      await dispatchSetupStep(key, stepIdx, token);
+    } else if (action === 'captureBefore') {
+      await captureBeforeStep(key, token);
+    } else if (action === 'dispatchEvent') {
+      await dispatchEventStep(key, token);
+    } else if (action === 'finish') {
+      await finishStep(key, token);
+    } else {
+      await runSemanticCase(key, token);
     }
   }
 }

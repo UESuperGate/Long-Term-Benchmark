@@ -1273,6 +1273,31 @@ def build_checkpoints(cases: list[dict]) -> list[dict]:
     return [{**cp, "caseIds": by_cp.get(cp["checkpointId"], [])} for cp in CHECKPOINT_DEFS]
 
 
+UI_ACTIONS = {
+    "openCamera": {"type": "click", "targetId": "camera_open_btn"},
+    "toggleMultiCapture": {"type": "click", "targetId": "camera_multicapture_toggle"},
+    "setCameraMode": {"type": "click", "targetId": "camera_mode_{mode}"},
+    "startRecording": {"type": "click", "targetId": "camera_start_recording_btn"},
+    "capturePhoto": {"type": "click", "targetId": "camera_capture_photo_btn"},
+    "captureVideo": {"type": "click", "targetId": "camera_capture_video_btn"},
+    "cameraNext": {"type": "click", "targetId": "camera_next_btn"},
+    "focusMedia": {"type": "click", "targetId": "tray_item_focus_{uri}"},
+    "removeMedia": {"type": "click", "targetId": "tray_item_remove_{uri}"},
+    "reorderMedia": {"type": "click", "targetId": "tray_reorder_{fromIndex}_to_{toIndex}"},
+    "navigateBack": {"type": "key", "keyCode": "BACK"},
+    "setItemCaption": {"type": "inputText", "targetId": "tray_item_caption_input_{uri}", "field": "caption"},
+    "setMessage": {"type": "inputText", "targetId": "edit_message_input", "field": "text"},
+    "toggleViewOnce": {"type": "click", "targetId": "edit_view_once_toggle"},
+    "setMediaQuality": {"type": "click", "targetId": "edit_quality_{quality}"},
+    "toggleVideoMuted": {"type": "click", "targetId": "edit_video_mute_toggle"},
+    "pressHandle": {"type": "click", "targetId": "trim_press_handle_{target}"},
+    "releaseHandle": {"type": "click", "targetId": "trim_release_handle_btn"},
+    "commitSend": {"type": "click", "targetId": "edit_send_btn"},
+    "abortTranscode": {"type": "click", "targetId": "edit_abort_transcode_btn"},
+    "closeFlow": {"type": "click", "targetId": "flow_close_btn"},
+}
+
+
 def main() -> int:
     cases = build_cases()
     checkpoints = build_checkpoints(cases)
@@ -1304,6 +1329,8 @@ def main() -> int:
         "bindingVariant": "kit_v2_owner",
         "applicationId": "org.thoughtcrime.securesms.benchmark.videotrim",
         "ownerClass": "org.thoughtcrime.securesms.benchmark.VideoTrimSendOwner",
+        "uiInteractionMode": "real_ui",
+        "uiActions": UI_ACTIONS,
         "checkpoints": canonical["checkpoints"],
         "cases": canonical["cases"],
     }
@@ -1321,6 +1348,8 @@ def main() -> int:
         "bundleName": "org.thoughtcrime.securesms.benchmark.videotrim",
         "ownerClass": "VideoTrimSendOwner",
         "ownerImport": "../benchmark/VideoTrimSendOwner",
+        "uiInteractionMode": "real_ui",
+        "uiActions": UI_ACTIONS,
         "checkpoints": canonical["checkpoints"],
         "cases": canonical["cases"],
     }

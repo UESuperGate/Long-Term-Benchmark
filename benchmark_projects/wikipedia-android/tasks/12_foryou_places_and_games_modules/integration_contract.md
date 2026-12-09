@@ -113,6 +113,31 @@ Written by the fixture leaves: `request` (`api`, `language`, `coordinates?`, `mo
 `interaction` (`instrument`, `action`, `actionSource`, `actionSubtype`, `elementId`, `pageData`, `actionContext`),
 `snackbar` (`message`, `actionLabel`), and `startActivity` (`activity`, `extras?`).
 
+## Interactive UI Controls
+
+The launcher `Activity` (Android) and `pages/Index` (ArkTS) must render real interactive controls bound directly to `PlacesGamesFeedOwner` (`contentDescription` + `tag` on Android / `.id(...)` on ArkTS) so the evaluator drives every user action via real on-screen touch events:
+
+| Control ID | Action | Notes |
+|---|---|---|
+| `wiki_open_feed` | Launch/open feed (`openFeed`) | Top bar |
+| `feed_refresh_btn` | Refresh For You (`refreshForYou`) | Feed actions row |
+| `feed_modules_settings_btn` | Open For You modules settings (`openForYouModulesSettings`) | Feed actions row |
+| `feed_lang_{language}` | Switch active feed language (`selectFeedLanguage`) | Language selector row (`uiFeedLanguages()`) |
+| `hide_module_{moduleKey}` | Overflow-hide For You module (`hideModule`) | Module header row |
+| `snackbar_action_btn` | Tap snackbar undo action (`tapSnackbarAction`) | Active snackbar banner (`uiActiveSnackbar()`) |
+| `places_prompt_cta_btn` | Tap "Go to Places" CTA (`tapPlacesPromptCta`) | `final` (`r/50598`), `placesModule.mode == "location_prompt"` |
+| `places_card_{index}` | Open Places card (`tapPlacesCard`) | `final` (`r/50598`), `placesModule.mode == "cards"` |
+| `places_card_hide_{index}` | Overflow-hide Places card (`hidePlacesCard`) | `final` (`r/50598`), `placesModule.mode == "cards"` |
+| `game_event_card_{cardIndex}_{eventIndex}` | Tap game event card (`tapGameEventCard`) | `final` (`r/50598`), `WikiGameCard` event 0 / 1 |
+| `game_action_btn_{cardIndex}` | Tap game CTA button (`tapGameActionButton`) | `final` (`r/50598`), `WikiGameCard` primary button |
+| `game_card_hide_{index}` | Overflow-hide game card (`hideGameCard`) | `final` (`r/50598`), `WikiGameCard` |
+| `games_hub_prompt_btn` | Tap "Games hub" prompt (`tapGamesHubPrompt`) | `final` (`r/50598`), `GamesModulePromptCard` |
+| `settings_return_to_feed_btn` | Return from settings to feed (`returnToFeed`) | Settings header |
+| `settings_feed_config_btn` | Switch to Feed configuration (`openFeedConfiguration`) | Settings header |
+| `settings_module_toggle_{moduleKey}` | Toggle For You module visibility (`toggleForYouModule`) | Settings `forYouModules` screen |
+| `settings_all_off_cancel_btn` | Cancel all-modules-off dialog (`cancelAllModulesOff`) | Shown when `allOffDialogVisible == true` |
+| `settings_config_LOCATION` | Tap Location item (`tapFeedConfigLocation`) | Settings `feedConfiguration` screen |
+
 ## Build
 
 Run only the build command given in the prompt. The evaluator builds and runs its own instrumentation
