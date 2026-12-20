@@ -2,7 +2,7 @@ param(
   [string]$TaskId = "",
   [ValidateSet("Both", "Base", "Final")]
   [string]$Release = "Both",
-  [string]$AndroidSdk = "C:\Users\xiexi\AppData\Local\Android\Sdk",
+  [string]$AndroidSdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "D:\Envs\Android\Sdk" }),
   [string]$Package = "io.element.android.x.debug",
   [string]$Device = "",
   [switch]$KeepInstalled

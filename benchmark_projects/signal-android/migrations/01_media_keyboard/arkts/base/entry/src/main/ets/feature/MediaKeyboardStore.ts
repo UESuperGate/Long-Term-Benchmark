@@ -166,6 +166,17 @@ export class ConversationMediaStore {
 }
 
 export class MediaKeyboardPageOwner {
+  revision: number = 0;
+  uiCallbackCount: number = 0;
+  lastUiControl: string = "";
+  private uiCounts: Record<string, number> = {};
+  uiCount(control: string): number { return this.uiCounts[control] ?? 0; }
+  recordUiCallback(control: string): void { this.lastUiControl = control; this.uiCallbackCount++; this.uiCounts[control] = this.uiCount(control) + 1; }
+  onChanged: (() => void) | null = null;
+  private stickerCatalog: KeyboardSticker[] = [];
+  configureStickers(items: KeyboardSticker[]): void { this.stickerCatalog = [...items]; this.changed(); }
+  stickers(): KeyboardSticker[] { return [...this.stickerCatalog]; }
+  private changed(): void { this.revision++; if (this.onChanged !== null) this.onChanged(); }
   readonly ownerId: string = `media-page-owner-${Date.now()}`;
   private readonly environment: MediaKeyboardEnvironment = new MediaKeyboardEnvironment();
   private keyboard: MediaKeyboardStore = new MediaKeyboardStore((): string[] => this.environment.getAvailableTabs());
@@ -184,18 +195,18 @@ export class MediaKeyboardPageOwner {
     this.keyboard = new MediaKeyboardStore((): string[] => this.environment.getAvailableTabs());
     this.gifs = new GifStore((query: string, offset: number, limit: number): GifPageResult => this.environment.getGifs(query, offset, limit));
     this.conversation = new ConversationMediaStore(this.environment);
-    this.bindOwnerGraph();
+    this.bindOwnerGraph(); this.changed();
   }
-  initializeKeyboard(): void { this.keyboard.initialize(); }
-  restrictTabs(tabs: string[] | null): void { this.keyboard.restrictTabs(tabs); }
-  setSearch(active: boolean, query: string): void { this.keyboard.setSearch(active, query); }
-  selectTab(tab: string): void { this.keyboard.selectTab(tab); }
-  loadFirstGifPage(): void { this.gifs.loadFirstPage(); }
-  retryGifLoad(): void { this.gifs.retry(); }
-  loadMoreGifs(): void { this.gifs.loadMore(); }
-  tapSticker(sticker: KeyboardSticker): void { this.conversation.tapSticker(sticker); }
-  cancelStickerConfirmation(): void { this.conversation.cancelConfirmation(); }
-  confirmStickerSend(): void { this.conversation.confirmSend(); }
+  initializeKeyboard(): void { this.keyboard.initialize(); this.changed(); }
+  restrictTabs(tabs: string[] | null): void { this.keyboard.restrictTabs(tabs); this.changed(); }
+  setSearch(active: boolean, query: string): void { this.keyboard.setSearch(active, query); this.changed(); }
+  selectTab(tab: string): void { this.keyboard.selectTab(tab); this.changed(); }
+  loadFirstGifPage(): void { this.gifs.loadFirstPage(); this.changed(); }
+  retryGifLoad(): void { this.gifs.retry(); this.changed(); }
+  loadMoreGifs(): void { this.gifs.loadMore(); this.changed(); }
+  tapSticker(sticker: KeyboardSticker): void { this.conversation.tapSticker(sticker); this.changed(); }
+  cancelStickerConfirmation(): void { this.conversation.cancelConfirmation(); this.changed(); }
+  confirmStickerSend(): void { this.conversation.confirmSend(); this.changed(); }
   keyboardState(): MediaKeyboardState { return this.keyboard.keyboardState(); }
   gifState(): GifState { return this.gifs.state(); }
   confirmation(): KeyboardSticker | null { return this.conversation.confirmation(); }

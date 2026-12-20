@@ -1,25 +1,38 @@
 import { MediaEditorPageOwner } from '../feature/MediaEditorStore';
-
 @Entry
 @Component
 struct Index {
   private readonly owner: MediaEditorPageOwner = new MediaEditorPageOwner();
-  @State private revision: number = 0;
-  aboutToAppear(): void { this.owner.appear(); this.refresh(); }
-  private refresh(): void { this.revision += 1; }
+  @State private selected: string[] = [];
+  @State private focused: string = '';
+  @State private screen: string = '';
+  @State private canMute: boolean = false;
+  @State private detail: string = '';
+  aboutToAppear(): void { this.owner.onChanged = (): void => this.refresh(); this.owner.appear(); this.refresh(); }
+  private refresh(): void {
+    const state = this.owner.state(); this.selected = state['selectedItemIds'] as string[];
+    this.focused = String(state['focusedItemId']); this.screen = String(state['screen']);
+    this.canMute = (this.owner.eligibility()['muteControlByItem'] as Record<string,Object>)[this.focused] === true;
+    this.detail = JSON.stringify(state['focusedEditorState']);
+  }
   build() {
-    Column({ space: 16 }) {
-      Text('Media editor').fontSize(24).fontWeight(FontWeight.Bold)
-      Text(`Focused: ${String(this.owner.state()['focusedItemId'])}`)
-      Row({ space: 10 }) {
-        Button('Mute').id('toggle-audio').onClick(() => { this.owner.toggleVideoMuted(); this.refresh(); })
-        Button('Next media').id('next-media').onClick(() => { this.owner.setFocusedItem('video-2'); this.refresh(); })
+    Column({space: 8}) {
+      Text('Media editor').fontSize(24)
+      Button('Open media editor').id('open-editor').onClick(() => this.owner.openEditor())
+      Text(`Focused: ${this.focused}`)
+      Text(this.detail)
+      if (this.canMute) { Button('Mute / unmute').id('toggle-audio').onClick(() => this.owner.toggleVideoMuted()) }
+      ForEach(this.selected, (id: string) => {
+        Button(`Show ${id}`).id(`focus-${id}`).onClick(() => this.owner.setFocusedItem(id))
+      })
+      Button('Move first item to end').id('reorder-media').onClick(() => this.owner.reorderSelectedMedia(0,this.selected.length-1))
+      Button('Prepare video').id('prepare-video').onClick(() => this.owner.prepareVideo())
+      Button('Close').id('close-editor').onClick(() => this.owner.requestClose())
+      if (this.screen === 'discard_confirmation') {
+        Text('Discard media?')
+        Button('Cancel').id('cancel-discard').onClick(() => this.owner.cancelDiscard())
       }
-      Row({ space: 10 }) {
-        Button('Move').id('reorder-media').onClick(() => { this.owner.reorderSelectedMedia(0, 1); this.refresh(); })
-        Button('Close').id('close-editor').onClick(() => { this.owner.requestCloseThenCancelDiscard(); this.refresh(); })
-      }
-      Text(`Screen: ${String(this.owner.state()['screen'])}`)
-    }.width('100%').height('100%').padding(24)
+      Text(`Screen: ${this.screen}`)
+    }.width('100%').height('100%').padding(20)
   }
 }

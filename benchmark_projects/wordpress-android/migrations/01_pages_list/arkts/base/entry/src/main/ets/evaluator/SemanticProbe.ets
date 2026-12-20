@@ -41,7 +41,12 @@ function invariantNames(key: string): string[] {
 export async function runSemanticCase(key: string): Promise<SemanticPayload> {
   const owner: LegacyPagesPageOwner = await LegacyPagesPageRuntime.waitForOwner();
   const before: LegacySnapshot = { surface: owner.store().surface, rows: owner.store().rows.map(row => row.id) };
-  owner.openPages();
+  const revision = owner.revision;
+  console.info('LTB_UI_REQUEST:' + JSON.stringify({ sequence: 1, control: 'open-pages', kind: 'click', text: '' }));
+  for (let attempt = 0; owner.revision === revision && attempt < 400; attempt++) {
+    await new Promise<void>((resolve) => { setTimeout(() => resolve(), 25); });
+  }
+  if (owner.revision === revision) throw new Error('Legacy common entry was not clicked');
   const after: LegacySnapshot = { surface: owner.store().surface, rows: owner.store().rows.map(row => row.id) };
   const observed: LegacyObserved = { surface: owner.store().surface, availableActions: ['open_pages'], targetFeatureReached: false };
   const checks: InvariantCheck[] = [];

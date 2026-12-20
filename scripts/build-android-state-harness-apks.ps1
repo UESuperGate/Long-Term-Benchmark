@@ -3,7 +3,7 @@ param(
     [string]$TaskId = "",
     [string]$Release = "",
     [string]$JdkHome = "C:\Users\xiexi\qingyu\.jdks\temurin-21\jdk-21.0.12.1+1",
-    [string]$AndroidSdk = "C:\Users\xiexi\AppData\Local\Android\Sdk"
+    [string]$AndroidSdk = $(if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "D:\Envs\Android\Sdk" })
 )
 
 $ErrorActionPreference = "Stop"

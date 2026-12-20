@@ -1,6 +1,17 @@
 package evaluator.newstats
 
 import android.os.Bundle
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import org.wordpress.android.ui.newstats.StatsPeriod
+import org.wordpress.android.ui.newstats.viewsstats.StatsMetric
+import org.wordpress.android.ui.newstats.viewsstats.ViewsStatsCardUiState
+import org.wordpress.android.ui.newstats.viewsstats.ChartUiState
+import org.wordpress.android.ui.newstats.locations.LocationType
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.Dispatchers
@@ -48,17 +59,80 @@ class NewStatsRuntimeOwnerActivity : ComponentActivity() {
     val countryQueue = ArrayDeque<CountryViewsDataResult>()
     val regionQueue = ArrayDeque<RegionViewsDataResult>()
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        reset("2024-01-16T12:00:00Z")
+    companion object { @Volatile var current: NewStatsRuntimeOwnerActivity? = null }
+    private var clockInstant = "2024-01-16T12:00:00Z"
+    private var views: ViewsStatsViewModel? = null
+    private var locations: LocationsViewModel? = null
+    private var renderJob: Job? = null
+    private lateinit var content: LinearLayout
+    private lateinit var summary: TextView
+    private lateinit var buckets: LinearLayout
+    val callbacks = mutableListOf<String>()
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+    private fun button(row: LinearLayout, id: String, label: String, action: () -> Unit) {
+        row.addView(Button(this).apply {
+            tag = id; text = label; textSize = 11f
+            setOnClickListener { callbacks += id; action() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+    }
+    private fun row(): LinearLayout = LinearLayout(this).also { content.addView(it) }
+    private fun mount() {
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(36), dp(8), dp(12)) }
+        summary = TextView(this).apply { text = "Site statistics"; textSize = 16f }
+        content.addView(summary, LinearLayout.LayoutParams(-1, dp(72)))
+        val metrics = row()
+        StatsMetric.entries.forEach { metric -> button(metrics, "metric-${metric.storageKey}", metric.storageKey) { views?.onMetricSelected(metric) } }
+        val periods = row()
+        listOf(StatsPeriod.Today, StatsPeriod.Last7Days, StatsPeriod.Last30Days).forEach { period ->
+            button(periods, "period-${period.toTypeString()}", period.toTypeString()) {
+                views?.onPeriodChanged(period); views?.loadDataIfNeeded()
+            }
+        }
+        buckets = row()
+        val navigation = row()
+        button(navigation, "navigateBackward", "Previous") { views?.onNavigatePrevious() }
+        button(navigation, "drillIntoSelectedBucket", "Open selected day") { views?.onDrillIntoSelectedBar() }
+        button(navigation, "navigateForwardAfterRestore", "Next") { views?.onNavigateNext() }
+        val refresh = row()
+        button(refresh, "pullToRefresh", "Refresh all") { cache.clear(); views?.refresh() }
+        button(refresh, "retryBackgroundRevalidation", "Refresh chart") { views?.refresh() }
+        button(refresh, "retryLoad", "Retry") { views?.onRetry() }
+        val geography = row()
+        button(geography, "location-countries", "Countries") { locations?.onLocationTypeChanged(LocationType.COUNTRIES) }
+        button(geography, "location-regions", "Regions") { locations?.onLocationTypeChanged(LocationType.REGIONS) }
+        setContentView(content)
+    }
+    private fun render(state: ViewsStatsCardUiState) {
+        val loaded = (state as? ViewsStatsCardUiState.Content)?.chart as? ChartUiState.Loaded
+        summary.text = "${views?.selectedPeriod?.value} | ${views?.effectivePeriod?.value}\n" +
+            if (loaded == null) state.toString() else "Total ${loaded.currentPeriodTotal}; previous ${loaded.previousPeriodTotal}"
+        summary.maxLines = 4
+        buckets.removeAllViews()
+        loaded?.chartData?.currentPeriod?.forEachIndexed { index, point ->
+            button(buckets, "bucket-$index", "${point.label}: ${point.value}") { views?.onBarTapped(index) }
+        }
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("clock", clockInstant)
+        super.onSaveInstanceState(outState)
     }
 
-    fun reset(instant: String) {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        actionBar?.hide()
+        reset(savedInstanceState?.getString("clock") ?: clockInstant, savedInstanceState == null)
+        mount()
+        current = this
+    }
+
+    fun reset(instant: String, clearConfiguration: Boolean = true) {
+        clockInstant = instant
         visitsCalls.clear(); countryCalls.clear(); regionCalls.clear()
         visitsQueue.clear(); countryQueue.clear(); regionQueue.clear()
         cache = StatsResultCache()
         configuration = StatsCardsConfigurationRepository(this)
-        configuration.clear()
+        if (clearConfiguration) configuration.clear()
         val dataSource = Proxy.newProxyInstance(
             StatsDataSource::class.java.classLoader,
             arrayOf(StatsDataSource::class.java)
@@ -114,7 +188,11 @@ class NewStatsRuntimeOwnerActivity : ComponentActivity() {
         SavedStateHandle(saved),
         configuration,
         tracker
-    )
+    ).also { vm ->
+        views = vm
+        renderJob?.cancel()
+        renderJob = lifecycleScope.launch { vm.uiState.collect { render(it) } }
+    }
 
     fun newLocations() = LocationsViewModel(
         selectedSiteRepository,
@@ -122,7 +200,10 @@ class NewStatsRuntimeOwnerActivity : ComponentActivity() {
         repository,
         resourceProvider,
         tracker
-    )
+    ).also { vm ->
+        locations = vm
+        lifecycleScope.launch { vm.uiState.collect { summary.text = it.toString(); summary.maxLines = 4 } }
+    }
 
     fun enqueueVisit(result: StatsVisitsDataResult, gate: CountDownLatch? = null, endDate: String? = null) {
         synchronized(visitsQueue) { visitsQueue.addLast(VisitReply(result, gate, endDate)) }

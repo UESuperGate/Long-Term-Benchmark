@@ -1,6 +1,11 @@
 package evaluator.pages
 
 import android.app.Instrumentation
+import android.view.View
+import android.view.ViewGroup
+import android.view.MotionEvent
+import android.view.InputDevice
+import android.os.SystemClock
 import android.content.Intent
 import evaluator.pagesbase.PagesBaseOwnerActivity
 import kotlinx.serialization.json.JsonArray
@@ -14,8 +19,24 @@ fun runCase(key: String, instrumentation: Instrumentation): String {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val owner = instrumentation.startActivitySync(intent) as PagesBaseOwnerActivity
     val before = mapOf("surface" to owner.surface, "ownerClass" to owner.javaClass.name)
-    instrumentation.runOnMainSync { owner.dispatchOpenPages() }
     instrumentation.waitForIdleSync()
+    Thread.sleep(200)
+    var x = 0f; var y = 0f
+    instrumentation.runOnMainSync {
+        val root = owner.findViewById<ViewGroup>(android.R.id.content)
+        val target = ((root.getChildAt(0) as ViewGroup).getChildAt(0))
+        check(target.isShown && target.isEnabled)
+        val xy = IntArray(2); target.getLocationOnScreen(xy)
+        x = xy[0] + target.width / 2f; y = xy[1] + target.height / 2f
+    }
+    val now = SystemClock.uptimeMillis()
+    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+        val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, x, y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        check(instrumentation.uiAutomation.injectInputEvent(event, true)); event.recycle()
+    }
+    instrumentation.waitForIdleSync()
+    check(owner.commonEntryClicked)
     val after = mapOf(
         "surface" to owner.surface,
         "legacyContentView" to owner.legacyContentView,
@@ -23,6 +44,8 @@ fun runCase(key: String, instrumentation: Instrumentation): String {
     instrumentation.runOnMainSync { owner.finish() }
     return JsonObject(mapOf(
         "key" to JsonPrimitive(key),
+        "uiInteractionMode" to JsonPrimitive("real_ui"),
+        "uiInteractions" to json(listOf(mapOf("targetId" to "open-pages", "found" to true, "performed" to owner.commonEntryClicked))),
         "before" to json(before),
         "after" to json(after),
         "observed" to json(after),

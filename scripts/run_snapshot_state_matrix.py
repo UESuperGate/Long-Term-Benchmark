@@ -31,10 +31,14 @@ from ltb_checkpoints import score_checkpoints  # noqa: E402
 from semantic_candidate_integrity import audit_candidate
 
 
-ROOT = Path(os.environ.get("QINGYU_BENCH_ROOT", r"C:\Users\xiexi\qingyu"))
-ANDROID_SDK = Path(os.environ.get("ANDROID_HOME", r"C:\Users\xiexi\AppData\Local\Android\Sdk"))
+ROOT = Path(os.environ.get("QINGYU_BENCH_ROOT", Path(__file__).resolve().parents[1]))
+ANDROID_SDK = Path(os.environ.get("ANDROID_HOME", r"D:\Envs\Android\Sdk"))
 ADB = ANDROID_SDK / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
-HDC = Path(os.environ.get("QINGYU_HDC", r"C:\Users\xiexi\AppData\Local\OpenHarmony\Sdk\23\toolchains\hdc.exe"))
+HDC = Path(
+    os.environ.get("QINGYU_HDC")
+    or os.environ.get("HDC_BIN")
+    or r"D:\Envs\Huawei\Sdk\default\openharmony\toolchains\hdc.exe"
+)
 BINDINGS = ROOT / "state_tests" / "bindings"
 TRACES = ROOT / "state_tests" / "traces"
 

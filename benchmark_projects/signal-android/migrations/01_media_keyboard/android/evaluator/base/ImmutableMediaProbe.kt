@@ -37,13 +37,14 @@ fun main() {
   )
 
   for (caseId in cases) {
-    val controller = MediaKeyboardController(320)
+    val controller = org.signal.benchmark.media.MediaKeyboardPage().controller
     val before = state(controller)
-    controller.show(MediaKeyboardKey("media"))
+    evaluator.harness.NativeUi.request("open-media")
     val after = state(controller)
     val prefixReached = after["isShowing"] == true && after["current"] == "media"
     println(json(mapOf(
       "caseId" to caseId,
+      "uiInteractionMode" to "real_ui", "uiRequestSequences" to evaluator.harness.NativeUi.drainRequests(),
       "productionEntrypoint" to "MediaKeyboardController.show",
       "before" to before,
       "after" to after,

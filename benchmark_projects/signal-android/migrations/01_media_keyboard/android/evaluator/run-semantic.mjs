@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -11,7 +12,7 @@ const output = path.resolve(arg('--output'));
 const observationsPath = optionalArg('--observations');
 const nativeDevice = optionalArg('--native-device');
 const apkPath = optionalArg('--apk');
-const migration = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+const migration = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const contract = JSON.parse(fs.readFileSync(path.join(migration, 'canonical', 'transitions.json'), 'utf8'));
 const sourceManifest = JSON.parse(fs.readFileSync(path.join(project, 'IMMUTABLE_SOURCES.json'), 'utf8'));
 const productionSources = role === 'agent' ? (() => {

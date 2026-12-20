@@ -4,16 +4,22 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
-import fcntl
 import hashlib
 import json
 import os
 import re
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[5] / 'scripts'))
+import ltb_filelock as fcntl
+from ltb_filelock import lock_path
+from ltb_paths import adb_bin, hdc_bin, hvigorw, openharmony_sdk, java_home
 from typing import Any
+from ltb_arkts_ui import verify_ui_episode
+from ltb_checkpoints import score_checkpoints
 
-ADB = Path(os.environ.get("ANDROID_HOME", str(Path.home() / "Library/Android/sdk"))) / "platform-tools/adb"
+ADB = adb_bin()
 SERIAL = os.environ.get("ANDROID_SERIAL", "emulator-5554")
 RUNNER = "org.signal.benchmark.waveform.evaluator.VoiceWaveformInstrumentation"
 
@@ -147,6 +153,8 @@ def source_inventory(project: Path) -> list[dict[str, Any]]:
 def run(project: Path, role: str, output: Path) -> int:
     migration = Path(__file__).resolve().parents[1]
     contract = json.loads((migration / "canonical/transitions.json").read_text())
+    bindings = json.loads((migration / ('android' if 'android' in Path(__file__).name else 'arkts') / 'bindings.json').read_text())
+    actions = bindings.get('uiActions', {})
     sources = source_inventory(project)
     app_apk = project / "app/build/outputs/apk/debug/app-debug.apk"
     test_apk = project / "app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
@@ -154,7 +162,7 @@ def run(project: Path, role: str, output: Path) -> int:
     rows: list[dict[str, Any]] = []; episodes: list[dict[str, Any]] = []
     installed = False; error = ""; api_level: int | None = None
     externally_locked = os.environ.get("LTB_ANDROID_DEVICE_LOCK_HELD") == "1"
-    lock_context = contextlib.nullcontext(None) if externally_locked else open("/tmp/long-term-benchmark-android-device.lock", "a+")
+    lock_context = contextlib.nullcontext(None) if externally_locked else lock_path("long-term-benchmark-android-device.lock").open("a+")
     with lock_context as lock:
         if lock is not None:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
@@ -162,7 +170,7 @@ def run(project: Path, role: str, output: Path) -> int:
             if not app_apk.is_file() or not test_apk.is_file(): raise RuntimeError("application or instrumentation APK missing")
             api_level = int(adb("shell", "getprop", "ro.build.version.sdk").stdout.strip())
             if api_level != 37: raise RuntimeError(f"expected Android API 37, found {api_level}")
-            adb("install", "-r", "-t", str(app_apk), timeout=180); adb("install", "-r", "-t", str(test_apk), timeout=180); installed = True
+            adb("install", "--no-streaming", "-r", "-t", str(app_apk), timeout=180); adb("install", "--no-streaming", "-r", "-t", str(test_apk), timeout=180); installed = True
             for case in contract["cases"]:
                 call = adb("shell", "am", "instrument", "-w", "-e", "caseKey", case["key"], "-e", "given", encode(case["given"]), "-e", "event", encode(case["event"]), f"{test_package}/{RUNNER}", timeout=90, check=False)
                 if call.returncode != 0 or "INSTRUMENTATION_CODE: 0" not in call.stdout:
@@ -173,8 +181,8 @@ def run(project: Path, role: str, output: Path) -> int:
                 values = semantic_checks(case["key"], episode)
                 invariant_checks = [{"invariant": text, "passed": values[index], "evidence": {"before": episode.get("before"), "checkpoint": episode.get("checkpoint"), "after": episode.get("after")}} for index, text in enumerate(case["invariants"])]
                 bound = episode.get("given") == case["given"] and episode.get("event") == case["event"] and episode.get("givenEstablished") is True and bool(episode.get("pageOwnerId")) and episode.get("transitionExecuted") is True and episode.get("storageReopened") is True and bool(episode.get("productionCalls"))
-                passed = bound and all(values) and all(item["passed"] for item in invariant_checks)
-                rows.append({"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"], "status": "pass" if passed else "fail", "productionSources": sources, "observed": episode.get("observed"), "checkpoints": [{"label": "before", "state": episode.get("before")}, {"label": "held", "state": episode.get("checkpoint")}, {"label": "after", "state": episode.get("after")}], "invariantChecks": invariant_checks, "runtimeBoundaryChecks": {"canonicalInputBound": bound, "pageOwnerId": episode.get("pageOwnerId"), "productionCalls": episode.get("productionCalls")}})
+                passed = bound and verify_ui_episode(case, episode, actions) and all(values) and all(item["passed"] for item in invariant_checks)
+                rows.append({"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"], "status": "pass" if passed else "fail", "checkpointId": case.get("checkpointId"), "uiInteractionMode": "real_ui", "uiInteractions": episode.get("uiInteractions", []), "productionSources": sources, "observed": episode.get("observed"), "checkpoints": [{"label": "before", "state": episode.get("before")}, {"label": "held", "state": episode.get("checkpoint")}, {"label": "after", "state": episode.get("after")}], "invariantChecks": invariant_checks, "runtimeBoundaryChecks": {"canonicalInputBound": bound, "pageOwnerId": episode.get("pageOwnerId"), "productionCalls": episode.get("productionCalls")}})
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, json.JSONDecodeError) as failure:
             error = str(failure)
             rows = [{"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"], "status": "not_scored", "reason": error} for case in contract["cases"]]
@@ -186,6 +194,10 @@ def run(project: Path, role: str, output: Path) -> int:
     count = lambda status: sum(row["status"] == status for row in rows)
     artifacts = [{"name": path.name, "sha256": sha256(path), "bytes": path.stat().st_size} for path in (app_apk, test_apk) if path.is_file()]
     report = {"schemaVersion": 1, "taskId": contract["taskId"], "platform": "android", "role": role, "observationMode": "runtime_state_transition", "runtime": "Android API37 Activity page owner plus instrumentation", "compile": {"passed": len(artifacts) == 2, "artifacts": artifacts}, "semantic": {"passed": count("pass"), "failed": count("fail"), "notScored": count("not_scored"), "total": len(rows), "cases": rows}, "diagnostics": {"adapter": "ready" if not error else "unavailable", "transport": "adb_instrumentation", "deviceSerial": SERIAL, "deviceApi": api_level, "sourceObserver": False, "rawEvidence": {"path": raw.name, "sha256": sha256(raw), "bytes": raw.stat().st_size}}}
+    cp_summary, cp_rows = score_checkpoints(contract['checkpoints'], rows)
+    report['semantic']['checkpointSummary'] = cp_summary
+    report['semantic']['taskCheckpoints'] = cp_rows
+    report['uiInteractionMode'] = 'real_ui'
     output.write_text(json.dumps(report, indent=2) + "\n")
     return 0 if not error and count("not_scored") == 0 else 2
 

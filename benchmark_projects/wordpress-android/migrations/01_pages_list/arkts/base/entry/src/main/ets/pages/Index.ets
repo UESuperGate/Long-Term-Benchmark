@@ -15,6 +15,7 @@ struct Index {
     Column({ space: 16 }) {
       Text('Pages').fontSize(24).fontWeight(FontWeight.Bold)
       Text('Legacy pages list').fontSize(16)
+      Button('Open pages').id('open-pages').onClick(() => { this.owner.openPages(); this.surface = this.owner.store().surface; })
       List() {
         ListItem() { Text('No pages loaded') }
       }.layoutWeight(1).width('100%')

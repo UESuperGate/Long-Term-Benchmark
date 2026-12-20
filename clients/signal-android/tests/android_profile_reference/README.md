@@ -1,0 +1,7 @@
+This directory is an explicitly delegated, build-only original-APK reference tool. No production crypto classes are copied into its APK. All crypto is invoked through the frozen target application class loader.
+
+V1 built artifact and certificate proof are archived in audits/native_dependency_migration_20261210/android-profile-reference-prepare-20261217-v1. device.py is prepared only; it never starts/restores a VM and requires the coordinator to grant the emulator-5554 lease. It protects both actual package inventories and verifies independent cleanup.
+
+Public fixture key is 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f; ACI is 659aa5f4-a28d-fcc1-1ea1-b997537a3d95. Results are written by the original target process to files/profile-reference-result.json and returned in the instrumentation result bundle.
+
+V2 source is prepared, not built or installed. It uses a separate org.longterm.signal.profileref830v2 observer package and the same frozen original target. build_v2.py binds the original avatar stream source hashes, includes the frozen HARM payment ciphertext, and calls original decryptWithLength against public bytes [19,0,2,0]. Original avatar OutputStream and InputStream are used for binary with 0 and 255, lengths, five read chunk sizes, and tamper rejection. It waits for no future Harmony vector. Device execution needs a new explicitly frozen V2 artifact hash; V1 device.py deliberately remains pinned to ac62/39fc.

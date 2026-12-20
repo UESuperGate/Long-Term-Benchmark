@@ -14,15 +14,21 @@ import org.wordpress.android.viewmodel.ResourceProvider
 class NewStatsBaseOwnerActivity : ComponentActivity() {
     lateinit var viewModel: ViewsStatsViewModel
 
+    var commonEntry: Map<String, Any?>? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         viewModel = ViewsStatsViewModel(
             SelectedSiteRepository(), AccountStore(), StatsRepository(), ResourceProvider(),
             SavedStateHandle(), StatsCardsConfigurationRepository(this)
         )
+        setContentView(android.widget.Button(this).apply {
+            tag = "openStats"; text = "Open stats"
+            setOnClickListener { commonEntry = reachCommonEntry() }
+        })
     }
 
-    fun reachCommonEntry(): Map<String, Any?> {
+    private fun reachCommonEntry(): Map<String, Any?> {
         viewModel.onChartTypeChanged(ChartType.LINE)
         return mapOf(
             "activityClass" to javaClass.name,

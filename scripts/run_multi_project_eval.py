@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -24,6 +23,8 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 from cleanup_emulator_apps import cleanup_task_apps  # noqa: E402
 from ltb_checkpoints import score_checkpoints  # noqa: E402
 from ltb_paths import android_sdk, hvigorw, java_home, ohpm_bin_dir, openharmony_sdk  # noqa: E402
+import ltb_filelock as fcntl
+from ltb_filelock import lock_path
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,7 +32,7 @@ REGISTRY = ROOT / "benchmark_projects"
 MODEL = "aisecurity-deepseek/deepseek-v4.1-flash"
 HISTORICAL_MODELS = ("minimax-token-plan/MiniMax-M3",)
 MIN_FREE_BYTES = 8 * 1024**3
-BUILD_LOCK = Path("/tmp/long-term-benchmark-android-full-build.lock")
+BUILD_LOCK = lock_path("long-term-benchmark-android-full-build.lock")
 
 
 def load(path: Path) -> dict[str, Any]:
@@ -176,6 +177,9 @@ def run_logged(
 ) -> int:
     log.parent.mkdir(parents=True, exist_ok=True)
     env = environment(extra_env)
+    if command and command[0] in {"python", "python3"}:
+        command = [sys.executable, *command[1:]]
+    env.setdefault("PYTHONUTF8", "1")
     env["PWD"] = str(cwd)
     with log.open("w", encoding="utf-8") as stream:
         process = subprocess.Popen(
@@ -191,22 +195,31 @@ def run_logged(
         try:
             return process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGTERM)
+            terminate_process_tree(process)
             try:
                 process.wait(timeout=15)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
+                terminate_process_tree(process, force=True)
                 process.wait()
             stream.write(json.dumps({"type": "timeout", "seconds": timeout}) + "\n")
             return 124
         except BaseException:
-            os.killpg(process.pid, signal.SIGTERM)
+            terminate_process_tree(process)
             try:
                 process.wait(timeout=15)
             except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
+                terminate_process_tree(process, force=True)
                 process.wait()
             raise
+
+
+def terminate_process_tree(process: subprocess.Popen, force: bool = False) -> None:
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, check=False)
+    else:
+        os.killpg(process.pid, signal.SIGKILL if force else signal.SIGTERM)
 
 
 def expand(command: list[str], values: dict[str, Path | str]) -> list[str]:

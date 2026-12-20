@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "SPEC-01-behaviors",
+  "projectId": "wikipedia-android",
+  "androidCommit": "6a085362ecf74ff69a3abf689038ba2882976c07",
+  "androidVariant": "prodDebug",
+  "unitId": "app/auth",
+  "behaviorCount": 4,
+  "behaviors": [
+    {
+      "id": "auth.session.password-login-persists",
+      "unitId": "app/auth",
+      "entryId": "settings.account",
+      "preconditions": [
+        "anonymous session",
+        "private MediaWiki test wiki reachable"
+      ],
+      "actions": [
+        "submit valid username/password",
+        "kill process",
+        "cold start"
+      ],
+      "androidExpected": "Authenticated identity restored from durable encrypted cookie/session store without re-prompt.",
+      "observableResults": [
+        "authenticated account chrome",
+        "same username after restart"
+      ],
+      "allowedSystemDifferences": [
+        "platform keystore / preferences UI differences"
+      ],
+      "failureAndRecoveryBranches": [
+        "wrong password rejected",
+        "service unavailable surfaces error"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/CookieJar.ts",
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/MediaWiki.ts",
+        "clients/wikipedia-android/harmony/entry/src/main/ets/app/Runtime.ets"
+      ]
+    },
+    {
+      "id": "auth.session.logout-clears",
+      "unitId": "app/auth",
+      "entryId": "settings.account",
+      "preconditions": [
+        "authenticated session"
+      ],
+      "actions": [
+        "logout",
+        "cold start"
+      ],
+      "androidExpected": "Cookies/account cleared; restart remains anonymous.",
+      "observableResults": [
+        "anonymous chrome after logout and restart"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "partial clear leaving authenticated API calls"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/CookieJar.ts",
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/MediaWiki.ts",
+        "clients/wikipedia-android/harmony/entry/src/main/ets/pages/Index.ets"
+      ]
+    },
+    {
+      "id": "auth.system.authenticator-service",
+      "unitId": "app/auth",
+      "entryId": "system.authenticator",
+      "preconditions": [
+        "Android AccountManager path available on device"
+      ],
+      "actions": [
+        "exercise WikimediaAuthenticator / AuthenticatorService account add/get"
+      ],
+      "androidExpected": "System authenticator integrates with Wikipedia account per upstream.",
+      "observableResults": [
+        "account visible to AccountManager or equivalent denied with documented platform gap"
+      ],
+      "allowedSystemDifferences": [
+        "Harmony has no Android AccountManager; must record explicit platform adaptation before pass"
+      ],
+      "failureAndRecoveryBranches": [
+        "silent no-op"
+      ],
+      "harmonyProductionCode": []
+    },
+    {
+      "id": "auth.central-auth.recovery-stress",
+      "unitId": "app/auth",
+      "entryId": "settings.account",
+      "preconditions": [
+        "multi-wiki central auth account"
+      ],
+      "actions": [
+        "login",
+        "cross-wiki cookie refresh",
+        "forced expiry",
+        "recovery"
+      ],
+      "androidExpected": "Central auth / multi-wiki session recovery matches upstream stress paths.",
+      "observableResults": [
+        "cross-wiki authenticated requests succeed or fail with upstream semantics"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "stale cookies",
+        "partial wiki auth"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/CookieJar.ts",
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/MediaWiki.ts"
+      ]
+    }
+  ]
+}

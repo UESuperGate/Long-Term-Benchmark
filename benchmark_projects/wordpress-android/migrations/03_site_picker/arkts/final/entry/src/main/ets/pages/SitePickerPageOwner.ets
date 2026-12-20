@@ -4,6 +4,8 @@ import { SitePickerStore } from '../model/SitePickerStore';
 
 export class MountedSitePickerPageOwner implements SitePickerPageOwner {
   private store?: SitePickerStore;
+  public revision: number = 0;
+  public invocationTrace: string[] = [];
   private ready: Promise<void> = Promise.resolve();
   private readonly pageOwnerId: string;
   private readonly controllerOwnerId: string;
@@ -25,6 +27,8 @@ export class MountedSitePickerPageOwner implements SitePickerPageOwner {
     await this.ready;
     if (this.store === undefined) throw new Error('SitePicker store is not mounted');
     await this.store.invoke(name, event);
+    this.invocationTrace.push(name);
+    this.revision += 1;
   }
   currentState(): Record<string, Object> { return this.store?.currentState() ?? {}; }
   currentPersistence(): Record<string, Object> { return this.store?.currentPersistence() ?? {}; }

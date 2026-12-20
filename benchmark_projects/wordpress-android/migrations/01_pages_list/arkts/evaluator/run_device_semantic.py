@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -12,6 +11,39 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[6] / "scripts"))
+import ltb_filelock as fcntl
+from ltb_filelock import lock_path
+from ltb_paths import hdc_bin
+from ltb_arkts_ui import tap_control
+from ltb_checkpoints import score_checkpoints
+
+UI_CONTROLS = {
+    "refresh_retry": ["refresh-pages", "retry-action"],
+    "short_search": ["search-toggle", "search-query"],
+    "debounced_search": ["search-toggle", "search-query", "search-query"],
+    "close_search": ["search-toggle", "search-query", "search-toggle"],
+    "author_filter": ["author-filter"],
+    "menu_eligibility": ["menu-11"],
+    "trash_success": ["menu-12", "trash-12", "confirm-trash"],
+    "trash_failure_retry": ["menu-13", "trash-13", "confirm-trash", "retry-action"],
+    "blank_search_clears_results": ["search-toggle", "search-query", "search-query"],
+    "trashed_page_menu": ["menu-14"],
+}
+
+SUPPORT_UI_CONTROLS = {
+    "list_retry": ["retry-list"],
+    "new_bot_success": ["new-bot", "message", "send-reply"],
+    "reply_success": ["conversation-5", "reply-sheet", "message", "attachment", "include-logs", "send-reply"],
+    "offline_reply": ["conversation-6", "reply-sheet", "message", "send-reply"],
+    "reply_failure": ["conversation-7", "reply-sheet", "message", "attachment", "send-reply"],
+    "concurrent_guard": ["conversation-8", "reply-sheet", "message", "send-reply", "message", "send-reply"],
+    "draft_lifecycle": ["conversation-9", "reply-sheet", "message", "attachment", "include-logs", "back", "conversation-10"],
+    "detail_affordances": ["conversation-11", "back", "conversation-12", "back", "conversation-13"],
+    "bot_reply_failure_rollback": ["new-bot", "message", "send-reply"],
+    "reply_preserves_newer_draft": ["conversation-14", "reply-sheet", "message", "send-reply", "message"],
+}
 
 DEFAULT_HDC = "/Users/z1an/Library/OpenHarmony/Sdk/23/toolchains/hdc"
 DEFAULT_TARGET = "127.0.0.1:5557"
@@ -30,8 +62,8 @@ def with_arkts_device_lock(function):
     def locked() -> int:
         target = resolve_hdc_target()
         suffix = hashlib.sha256(target.encode("utf-8")).hexdigest()[:16]
-        legacy_lock = Path("/tmp/long-term-benchmark-arkts-device.lock").open("a+")
-        device_lock = Path(f"/tmp/ltb-arkts-device-{suffix}").open("a+")
+        legacy_lock = lock_path("long-term-benchmark-arkts-device.lock").open("a+")
+        device_lock = lock_path(f"ltb-arkts-device-{suffix}").open("a+")
         fcntl.flock(legacy_lock.fileno(), fcntl.LOCK_EX)
         try:
             fcntl.flock(device_lock.fileno(), fcntl.LOCK_EX)
@@ -86,7 +118,7 @@ def semantic_summary(rows: list[dict[str, Any]]) -> dict[str, int]:
     }
 
 
-def collect_payload(hdc: str, target: str, bundle: str, key: str) -> dict[str, Any]:
+def collect_payload(hdc: str, target: str, bundle: str, key: str, evidence: Path) -> dict[str, Any]:
     token = uuid.uuid4().hex
     prefix = f"{MARKER}{token}:"
     run([hdc, "-t", target, "shell", "hilog", "-r"], check=False)
@@ -99,12 +131,25 @@ def collect_payload(hdc: str, target: str, bundle: str, key: str) -> dict[str, A
     if started.returncode != 0 or "successfully" not in (started.stdout + started.stderr):
         raise RuntimeError(f"ability start failed: {(started.stdout + started.stderr).strip()}")
 
-    deadline = time.monotonic() + 8.0
+    evidence.mkdir(parents=True, exist_ok=True)
+    interactions = []
+    seen = set()
+    deadline = time.monotonic() + 100.0
     last_log = ""
     while time.monotonic() < deadline:
         time.sleep(0.35)
-        captured = run([hdc, "-t", target, "shell", "hilog", "-x", "-T", "LTBObserver"], check=False)
+        captured = run([hdc, "-t", target, "shell", "hilog", "-x"], check=False)
         last_log = captured.stdout + captured.stderr
+        (evidence / "hilog.txt").write_text(last_log, encoding="utf-8")
+        for line in last_log.splitlines():
+            if "LTB_UI_REQUEST:" not in line:
+                continue
+            request = json.loads(line.split("LTB_UI_REQUEST:", 1)[1])
+            seq = request["sequence"]
+            if seq in seen:
+                continue
+            seen.add(seq)
+            interactions.append(tap_control(hdc, target, request["control"], request["control"], evidence / f"ui-{seq}.json", action_type=request.get("kind", "click"), text_value=request.get("text", ""), replace_text=True, allow_disabled=request.get("allowDisabled", False), hide_keyboard=request.get("hideKeyboard", False)))
         chunks: dict[int, str] = {}
         total: int | None = None
         for line in last_log.splitlines():
@@ -120,7 +165,10 @@ def collect_payload(hdc: str, target: str, bundle: str, key: str) -> dict[str, A
             chunks[index] = match.group(3)
         if total is not None and len(chunks) == total:
             raw = "".join(chunks[index] for index in range(total))
-            return json.loads(raw)
+            payload = json.loads(raw)
+            payload["uiInteractions"] = interactions
+            (evidence / "episode.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            return payload
     diagnostic = "\n".join(line for line in last_log.splitlines() if "LTB" in line)[-2000:]
     raise RuntimeError(f"device observer timed out for {key}; LTB log: {diagnostic}")
 
@@ -153,7 +201,7 @@ def main() -> int:
     project = args.project.resolve()
     contract = json.loads(args.contract.resolve().read_text(encoding="utf-8"))
     output = args.output.resolve()
-    hdc = os.environ.get("HDC") or DEFAULT_HDC
+    hdc = os.environ.get("HDC") or str(hdc_bin())
     target = resolve_hdc_target()
     try:
         listed = run([hdc, "list", "targets"]).stdout.split()
@@ -178,7 +226,9 @@ def main() -> int:
     try:
         for case in contract["cases"]:
             try:
-                payload = collect_payload(hdc, target, bundle, case["key"])
+                payload = collect_payload(hdc, target, bundle, case["key"], output.with_suffix(".raw") / case["key"])
+                if payload.get("error"):
+                    raise RuntimeError(payload["error"])
                 if payload.get("key") != case["key"]:
                     raise RuntimeError("runtime payload key does not match requested case")
                 observed = json.loads(payload["observedJson"])
@@ -212,7 +262,20 @@ def main() -> int:
                     for name in case["invariants"]
                 )
                 status = "pass" if observed == case["expected"] and invariants_passed else "fail"
+                ui = payload.get("uiInteractions", [])
+                if contract["taskId"] == "01_pages_list" and args.role == "final":
+                    expected_ui = UI_CONTROLS.get(case["key"], [])
+                    if [r["targetId"] for r in ui] != expected_ui or not all(r["found"] and r["performed"] for r in ui):
+                        status = "fail"
+                if contract["taskId"] == "01_pages_list" and args.role == "base":
+                    if len(ui) != 1 or ui[0]["targetId"] != "open-pages" or not ui[0]["performed"]:
+                        raise RuntimeError("legacy common entry missing real input proof")
+                if contract["taskId"] == "02_unified_support":
+                    expected_ui = ["open-support"] if args.role == "base" else SUPPORT_UI_CONTROLS.get(case["key"], [])
+                    if [r["targetId"] for r in ui] != expected_ui or not all(r["found"] and r["performed"] for r in ui):
+                        raise RuntimeError("missing complete genuine visible-input trace")
                 rows.append({
+                    "uiInteractionMode": "real_ui", "uiInteractions": ui,
                     "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
                     "status": status, "productionSources": sources,
                     "productionBodies": payload["productionBodies"],
@@ -244,9 +307,16 @@ def main() -> int:
             "productionPageLoaded": "pages/Index", "pageOwnershipEnforced": True,
             "externalLeafLogRequired": True, "draftRecreationEnforced": contract["taskId"] == "02_unified_support"},
     }
+    cp_summary, cp_rows = score_checkpoints(contract["checkpoints"], rows)
+    report["semantic"]["checkpointSummary"] = cp_summary
+    report["semantic"]["checkpointResults"] = cp_rows
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    return 0 if all(row["status"] != "not_scored" for row in rows) else 2
+    summary = report["semantic"]["summary"]
+    print(json.dumps(summary))
+    required = len(rows) if args.role == "final" else 0
+    polarity = args.role == "agent" or summary["passed"] == required
+    return 0 if summary["notScored"] == 0 and polarity else 2
 
 
 if __name__ == "__main__":

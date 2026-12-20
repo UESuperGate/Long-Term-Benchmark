@@ -181,6 +181,14 @@ private class Fixture(val site: SiteModel = SiteModel()) {
     }
 }
 
+private val uiTrace = mutableListOf<Map<String, Any?>>()
+private var consumedSnackbar = 0
+private suspend fun awaitSnackbar(owner: PagesRuntimeOwnerActivity): org.wordpress.android.ui.postsrs.SnackbarMessage {
+    withTimeout(10000) { while (owner.snackbarRevision <= consumedSnackbar) delay(20) }
+    consumedSnackbar = owner.snackbarRevision
+    return requireNotNull(owner.latestSnackbar())
+}
+
 private class OwnerSession(
     private val instrumentation: Instrumentation,
     fixtureFactory: () -> Fixture,
@@ -202,6 +210,35 @@ private class OwnerSession(
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         owner = instrumentation.startActivitySync(intent) as PagesRuntimeOwnerActivity
         instrumentation.waitForIdleSync()
+    }
+
+    fun click(id: String) {
+        instrumentation.waitForIdleSync(); android.os.SystemClock.sleep(150)
+        var view: android.view.View? = null
+        val point = IntArray(2)
+        instrumentation.runOnMainSync {
+            view = owner.window.decorView.findViewWithTag(id)
+            requireNotNull(view) { "Missing control $id" }.getLocationOnScreen(point)
+        }
+        val target = requireNotNull(view)
+        check(target.isShown && target.isEnabled) { "Control is unavailable: $id" }
+        val x = point[0] + target.width / 2; val y = point[1] + target.height / 2
+        val now = android.os.SystemClock.uptimeMillis()
+        val down = android.view.MotionEvent.obtain(now,now,0,x.toFloat(),y.toFloat(),0)
+        val up = android.view.MotionEvent.obtain(now,now+70,1,x.toFloat(),y.toFloat(),0)
+        down.source=android.view.InputDevice.SOURCE_TOUCHSCREEN;up.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+        val performed = instrumentation.uiAutomation.injectInputEvent(down,true) && instrumentation.uiAutomation.injectInputEvent(up,true)
+        down.recycle();up.recycle();instrumentation.waitForIdleSync()
+        uiTrace += mapOf("targetId" to id,"found" to true,"performed" to performed,"mode" to "android_touch","x" to x,"y" to y)
+    }
+    fun type(query: String) {
+        val focused = owner.window.decorView.findFocus()?.tag == "search-query"
+        if (!focused) click("search-query")
+        instrumentation.sendKeySync(android.view.KeyEvent(0,0,android.view.KeyEvent.ACTION_DOWN,android.view.KeyEvent.KEYCODE_A,0,android.view.KeyEvent.META_CTRL_ON))
+        instrumentation.sendKeySync(android.view.KeyEvent(0,0,android.view.KeyEvent.ACTION_UP,android.view.KeyEvent.KEYCODE_A,0,android.view.KeyEvent.META_CTRL_ON))
+        if(query.isEmpty()) instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DEL) else instrumentation.sendStringSync(query)
+        instrumentation.waitForIdleSync()
+        uiTrace += mapOf("targetId" to "search-query","found" to true,"performed" to true,"mode" to "android_keyboard","text" to query)
     }
 
     fun event(block: PagesRuntimeOwnerActivity.() -> Unit) {
@@ -255,12 +292,12 @@ private suspend fun openPublished(instrumentation: Instrumentation): Outcome =
         val owner = session.owner
         val f = session.fixture
         val before = mapOf("surface" to owner.surface, "rows" to rowIds(owner, PageRsListTab.PUBLISHED))
-        session.event { open() }
+        session.click("tab-published")
         waitFor { rows(owner, PageRsListTab.PUBLISHED).firstOrNull()?.page?.featuredImageUrl != null }
         val editEvent = CoroutineScope(currentCoroutineContext()).async {
             owner.viewModel.events.first { it is PageRsListEvent.EditPage } as PageRsListEvent.EditPage
         }
-        session.event { openPage(1) }
+        session.click("page-1")
         val opened = editEvent.await()
         waitFor { !owner.viewModel.isOpeningPage.value }
         val state = owner.viewModel.tabStates.value.getValue(PageRsListTab.PUBLISHED)
@@ -305,13 +342,13 @@ private suspend fun refreshRetry(instrumentation: Instrumentation): Outcome =
     }.use { session ->
         val owner = session.owner
         val collection: ControlledCollection
-        session.event { open() }
+        session.click("tab-published")
         waitFor { rowIds(owner, PageRsListTab.PUBLISHED) == listOf(1L) }
         collection = session.fixture.collections.single()
         waitFor { collection.refreshCalls == 1 }
         val baseline = collection.refreshCalls
-        val failureMessage = CoroutineScope(currentCoroutineContext()).async { owner.viewModel.snackbarMessages.first() }
-        session.event { refresh() }
+        val failureMessage = CoroutineScope(currentCoroutineContext()).async { awaitSnackbar(owner) }
+        session.click("refresh-pages")
         val failed = failureMessage.await()
         waitFor { owner.viewModel.tabStates.value[PageRsListTab.PUBLISHED]?.isRefreshing == false }
         val failure = mapOf(
@@ -320,7 +357,7 @@ private suspend fun refreshRetry(instrumentation: Instrumentation): Outcome =
             "feedback" to failed.message,
             "retryAvailable" to (failed.onAction != null),
         )
-        session.event { performSnackbarAction(failed) }
+        session.click("retry-action")
         waitFor { rowIds(owner, PageRsListTab.PUBLISHED) == listOf(1L, 2L) }
         val observed = mapOf(
             "surface" to owner.surface,
@@ -343,11 +380,11 @@ private suspend fun shortSearch(instrumentation: Instrumentation): Outcome =
         Fixture().apply { collectionFactory = { ControlledCollection(listOf(item(1, PostStatus.Publish))) } }
     }.use { session ->
         val owner = session.owner
-        session.event { open() }
+        session.click("tab-published")
         waitFor { rowIds(owner, PageRsListTab.PUBLISHED) == listOf(1L) }
-        session.event { openSearch() }
+        session.click("open-search")
         val baseline = session.fixture.capturedFilters.size
-        session.event { changeSearchQuery("ab") }
+        session.type("ab")
         delay(500)
         val observed = mapOf(
             "surface" to owner.surface,
@@ -372,13 +409,13 @@ private suspend fun debouncedSearch(instrumentation: Instrumentation): Outcome =
         }
     }.use { session ->
         val owner = session.owner
-        session.event { open(PageRsListTab.DRAFTS) }
+        session.click("tab-drafts")
         waitFor { session.fixture.collections.isNotEmpty() }
-        session.event { openSearch() }
+        session.click("open-search")
         val baseline = session.fixture.capturedFilters.size
-        session.event { changeSearchQuery("hel") }
+        session.type("hel")
         delay(100)
-        session.event { changeSearchQuery("hello") }
+        session.type("hello")
         waitFor { session.fixture.capturedFilters.size == baseline + 1 && rowIds(owner, PageRsListTab.DRAFTS) == listOf(7L) }
         val filter = session.fixture.capturedFilters.last()
         val observed = mapOf(
@@ -404,13 +441,13 @@ private suspend fun closeSearch(instrumentation: Instrumentation): Outcome =
         }
     }.use { session ->
         val owner = session.owner
-        session.event { open(PageRsListTab.DRAFTS) }
+        session.click("tab-drafts")
         waitFor { rowIds(owner, PageRsListTab.DRAFTS) == listOf(3L) }
-        session.event { openSearch(); changeSearchQuery("hello") }
+        session.click("open-search"); session.type("hello")
         waitFor { rowIds(owner, PageRsListTab.DRAFTS) == listOf(7L) }
         val old = session.fixture.collections.last()
         val before = mapOf("query" to owner.viewModel.searchQuery.value, "rows" to rowIds(owner, PageRsListTab.DRAFTS))
-        session.event { closeSearch() }
+        session.click("close-search")
         waitFor { rowIds(owner, PageRsListTab.DRAFTS) == listOf(3L) }
         val observed = mapOf(
             "surface" to owner.surface,
@@ -439,7 +476,7 @@ private suspend fun authorFilter(instrumentation: Instrumentation): Outcome =
         Fixture(site).apply { collectionFactory = { ControlledCollection(emptyList()) } }
     }.use { session ->
         val owner = session.owner
-        session.event { selectAuthor(AuthorFilterSelection.ME) }
+        session.click("author-me")
         waitFor { session.fixture.capturedFilters.isNotEmpty() }
         val filter = session.fixture.capturedFilters.single()
         val reopenedPreference = AppPrefsWrapper().pagesListAuthorSelection
@@ -480,6 +517,7 @@ private fun hierarchy(instrumentation: Instrumentation): Outcome =
 private fun menuEligibility(instrumentation: Instrumentation): Outcome =
     OwnerSession(instrumentation) { Fixture() }.use { session ->
         session.event { renderMenu(PostStatus.Publish, true, false, false, true, true) }
+        session.click("page-menu")
         val actions = session.owner.renderedMenuActions.map(::actionName)
         val excluded = listOf("set_as_homepage", "move_to_draft", "trash").filterNot(actions::contains)
         val observed = mapOf("surface" to session.owner.surface, "actions" to actions, "excludedActions" to excluded)
@@ -511,16 +549,16 @@ private suspend fun trash(instrumentation: Instrumentation, failureThenSuccess: 
     }.use { session ->
         val owner = session.owner
         val f = session.fixture
-        session.event { open() }
+        session.click("tab-published")
         waitFor { rowIds(owner, PageRsListTab.PUBLISHED) == listOf(id) }
-        session.event { chooseMenuAction(id, PageRsMenuAction.TRASH) }
+        session.click("menu-$id"); session.click("action-trash")
         val shown = owner.viewModel.pendingConfirmation.value == PageRsListConfirmation.Trash(id)
         if (!failureThenSuccess) {
-            val message = CoroutineScope(currentCoroutineContext()).async { owner.viewModel.snackbarMessages.first() }
-            session.event { confirmPendingAction() }
+            val message = CoroutineScope(currentCoroutineContext()).async { awaitSnackbar(owner) }
+            session.click("confirm-trash")
             val feedback = message.await().message
             waitFor { rowIds(owner, PageRsListTab.PUBLISHED).isEmpty() }
-            session.event { open(PageRsListTab.TRASHED) }
+            session.click("tab-trashed")
             waitFor { rowIds(owner, PageRsListTab.TRASHED) == listOf(id) }
             val serviceEffect = f.leafEffects.single { it["name"] == "trashPage" }
             val observed = mapOf(
@@ -540,17 +578,17 @@ private suspend fun trash(instrumentation: Instrumentation, failureThenSuccess: 
             )
         }
 
-        val failedMessage = CoroutineScope(currentCoroutineContext()).async { owner.viewModel.snackbarMessages.first() }
-        session.event { confirmPendingAction() }
+        val failedMessage = CoroutineScope(currentCoroutineContext()).async { awaitSnackbar(owner) }
+        session.click("confirm-trash")
         val failedFeedback = failedMessage.await().message
         waitFor { rowIds(owner, PageRsListTab.PUBLISHED) == listOf(id) }
         val failure = mapOf("publishedRows" to rowIds(owner, PageRsListTab.PUBLISHED), "feedback" to failedFeedback)
-        session.event { chooseMenuAction(id, PageRsMenuAction.TRASH) }
-        val successMessage = CoroutineScope(currentCoroutineContext()).async { owner.viewModel.snackbarMessages.first() }
-        session.event { confirmPendingAction() }
+        session.click("menu-$id"); session.click("action-trash")
+        val successMessage = CoroutineScope(currentCoroutineContext()).async { awaitSnackbar(owner) }
+        session.click("confirm-trash")
         val successFeedback = successMessage.await().message
         waitFor { rowIds(owner, PageRsListTab.PUBLISHED).isEmpty() }
-        session.event { open(PageRsListTab.TRASHED) }
+        session.click("tab-trashed")
         waitFor { rowIds(owner, PageRsListTab.TRASHED) == listOf(id) }
         val observed = mapOf(
             "surface" to owner.surface,
@@ -584,7 +622,7 @@ private suspend fun scheduledDateOrder(instrumentation: Instrumentation): Outcom
         val owner = session.owner
         val f = session.fixture
         val before = mapOf("surface" to owner.surface, "rows" to rowIds(owner, PageRsListTab.SCHEDULED))
-        session.event { open(PageRsListTab.SCHEDULED) }
+        session.click("tab-scheduled")
         waitFor { rowIds(owner, PageRsListTab.SCHEDULED) == listOf(21L, 22L) }
         val state = owner.viewModel.tabStates.value.getValue(PageRsListTab.SCHEDULED)
         val request = f.capturedFilters.single()
@@ -622,13 +660,13 @@ private suspend fun blankSearchClearsResults(instrumentation: Instrumentation): 
         }
     }.use { session ->
         val owner = session.owner
-        session.event { open(PageRsListTab.DRAFTS) }
+        session.click("tab-drafts")
         waitFor { rowIds(owner, PageRsListTab.DRAFTS) == listOf(3L) }
-        session.event { openSearch(); changeSearchQuery("hello") }
+        session.click("open-search"); session.type("hello")
         waitFor { rowIds(owner, PageRsListTab.DRAFTS) == listOf(7L) }
         val before = mapOf("query" to owner.viewModel.searchQuery.value, "rows" to rowIds(owner, PageRsListTab.DRAFTS))
         val baseline = session.fixture.capturedFilters.size
-        session.event { changeSearchQuery("") }
+        session.type("")
         delay(300)
         val observed = mapOf(
             "surface" to owner.surface,
@@ -650,6 +688,7 @@ private suspend fun blankSearchClearsResults(instrumentation: Instrumentation): 
 private fun trashedPageMenu(instrumentation: Instrumentation): Outcome =
     OwnerSession(instrumentation) { Fixture() }.use { session ->
         session.event { renderMenu(PostStatus.Trash, false, false, false, true, true) }
+        session.click("page-menu")
         val actions = session.owner.renderedMenuActions.map(::actionName)
         val excluded = listOf("view", "set_parent", "trash", "duplicate").filterNot(actions::contains)
         val observed = mapOf("surface" to session.owner.surface, "actions" to actions, "excludedActions" to excluded)
@@ -687,6 +726,7 @@ private fun json(value: Any?): JsonElement = when (value) {
 }
 
 fun runCase(key: String, instrumentation: Instrumentation): String = runBlocking {
+    uiTrace.clear(); consumedSnackbar = 0
     val outcome = when (key) {
         "open_published" -> openPublished(instrumentation)
         "refresh_retry" -> refreshRetry(instrumentation)
@@ -704,6 +744,8 @@ fun runCase(key: String, instrumentation: Instrumentation): String = runBlocking
         else -> error("unknown canonical key: $key")
     }
     json(mapOf(
+        "uiInteractionMode" to "real_ui",
+        "uiInteractions" to uiTrace.toList(),
         "key" to key,
         "before" to outcome.before,
         "after" to outcome.after,

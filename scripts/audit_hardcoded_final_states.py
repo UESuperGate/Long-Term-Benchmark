@@ -14,12 +14,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SUFFIXES = {".java", ".kt", ".ets", ".ts"}
+NON_PRODUCTION_DIRS = {"evaluator", "stubs", ".benchmark-evaluator", "build", ".hvigor", "oh_modules", "node_modules"}
 
 
 def final_sources(migration: Path, platform: str) -> str:
     rows = []
     for path in sorted((migration / platform).rglob("*")):
-        if path.is_file() and path.suffix in SUFFIXES and "final" in path.parts and not {"evaluator", "stubs"} & set(path.parts):
+        if path.is_file() and path.suffix in SUFFIXES and "final" in path.parts and not NON_PRODUCTION_DIRS & set(path.relative_to(migration).parts):
             rows.append(path.read_text(encoding="utf-8", errors="ignore"))
     return re.sub(r'\\"', '"', "\n".join(rows))
 

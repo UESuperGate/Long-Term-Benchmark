@@ -81,7 +81,8 @@ export class MediaEditorStore {
     this.selectedItemIds = next; this.repository.updatePreUploadDisplayOrder(next);
   }
   async recreateFromPersistence(context: common.UIAbilityContext): Promise<void> { this.applyFlow(await this.repository.reopenPersistedFlow(context)); }
-  requestCloseThenCancelDiscard(): void { this.repository.showDiscardConfirmation(); this.screen = 'media_editor'; }
+  requestClose(): void { this.repository.showDiscardConfirmation(); this.screen = 'discard_confirmation'; }
+  cancelDiscard(): void { if (this.screen === 'discard_confirmation') this.screen = 'media_editor'; }
   state(): Record<string, Object> {
     const focused = this.editorStateByItem[this.focusedItemId];
     return { selectedItemIds: [...this.selectedItemIds], focusedItemId: this.focusedItemId,
@@ -108,20 +109,29 @@ export class MediaEditorStore {
 }
 
 export class MediaEditorPageOwner {
+  onChanged: () => void = (): void => {};
+  private uiCounts: Record<string, number> = {};
+  prepared: Record<string,Object> = {};
+  uiCount(id: string): number { return this.uiCounts[id] ?? 0; }
+  private changed(id: string = ''): void { if (id !== '') this.uiCounts[id] = this.uiCount(id)+1; this.onChanged(); }
+  openEditor(): void { this.reopen(); this.changed('open-editor'); }
+  prepareVideo(): void { const state = this.state(); this.prepared = this.store.prepareEditedVideoForSend(String(state['focusedItemId']), state['focusedEditorState'] as Record<string,Object>); this.changed('prepare-video'); }
+
   readonly ownerId: string = `media-editor-owner-${Date.now()}`;
   private readonly leaf: MediaEditorEnvironment = new MediaEditorEnvironment();
   private repository: MediaEditorRepository = new MediaEditorRepository(this.leaf);
   private store: MediaEditorStore = new MediaEditorStore(this.repository, this.leaf);
   externalLeaf(): MediaEditorEnvironment { return this.leaf; }
-  appear(): void { this.store.open(); }
-  reopen(): void { this.repository = new MediaEditorRepository(this.leaf); this.store = new MediaEditorStore(this.repository, this.leaf); this.store.open(); }
+  appear(): void { this.store.open(); this.changed(); }
+  reopen(): void { this.repository = new MediaEditorRepository(this.leaf); this.store = new MediaEditorStore(this.repository, this.leaf); this.store.open(); this.changed(); }
   eligibility(): Record<string, Object> { return this.store.eligibility(); }
-  toggleVideoMuted(): void { this.store.toggleVideoMuted(); }
-  setFocusedItem(id: string): void { this.store.setFocusedItem(id); }
-  reorderSelectedMedia(from: number, to: number): void { this.store.reorderSelectedMedia(from, to); }
+  toggleVideoMuted(): void { this.store.toggleVideoMuted(); this.changed('toggle-audio'); }
+  setFocusedItem(id: string): void { this.store.setFocusedItem(id); this.changed(`focus-${id}`); }
+  reorderSelectedMedia(from: number, to: number): void { this.store.reorderSelectedMedia(from, to); this.changed('reorder-media'); }
   async persistMediaSendFlow(context: common.UIAbilityContext, flow: Record<string, Object>): Promise<void> { await this.repository.persistFlow(context, flow); }
-  async recreateMediaSendFlow(context: common.UIAbilityContext): Promise<void> { this.repository = new MediaEditorRepository(this.leaf); this.store = new MediaEditorStore(this.repository, this.leaf); await this.store.recreateFromPersistence(context); }
-  requestCloseThenCancelDiscard(): void { this.store.requestCloseThenCancelDiscard(); }
+  async recreateMediaSendFlow(context: common.UIAbilityContext): Promise<void> { this.repository = new MediaEditorRepository(this.leaf); this.store = new MediaEditorStore(this.repository, this.leaf); await this.store.recreateFromPersistence(context); this.changed(); }
+  requestClose(): void { this.store.requestClose(); this.changed('close-editor'); }
+  cancelDiscard(): void { this.store.cancelDiscard(); this.changed('cancel-discard'); }
   restoreStoredTransform(value: Record<string, Object>): Record<string, Object> { return this.store.restoreStoredTransform(value); }
   prepareEditedVideoForSend(id: string, editor: Record<string, Object>): Record<string, Object> { return this.store.prepareEditedVideoForSend(id, editor); }
   transcodePreparedVideo(): Record<string, Object> { return this.store.transcodePreparedVideo(); }

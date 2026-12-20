@@ -1,0 +1,43 @@
+--- a/bindings/matrix-sdk-ffi/src/client.rs
++++ b/bindings/matrix-sdk-ffi/src/client.rs
+@@ -1050,13 +1050,33 @@
+         auth_data: Option<AuthData>,
+         erase_data: bool,
+     ) -> Result<(), ClientError> {
+-        if let Some(auth_data) = auth_data {
+-            _ = self.inner.account().deactivate(None, Some(auth_data.into()), erase_data).await?;
+-        } else {
+-            _ = self.inner.account().deactivate(None, None, erase_data).await?;
+-        }
+-
+-        Ok(())
++        #[cfg(target_env = "ohos")]
++        let authenticated = auth_data.is_some();
++        let error = match self.inner.account().deactivate(None, auth_data.map(Into::into), erase_data).await {
++            Ok(_) => return Ok(()),
++            Err(error) => error,
++        };
++
++        #[cfg(target_env = "ohos")]
++        if authenticated {
++            use matrix_sdk::{Error, HttpError};
++            use ruma::api::{client::error::ErrorKind, error::{DeserializationError, FromHttpResponseError}};
++
++            // Some homeservers perform deactivation but omit the required
++            // identity-server unbind result. Confirm the old token was revoked
++            // before reporting success and never send a second deactivation.
++            let missing_unbind_result = matches!(&error,
++                Error::Http(HttpError::Api(FromHttpResponseError::Deserialization(
++                    DeserializationError::Json(json),
++                ))) if json.is_data() && json.to_string().starts_with("missing field `id_server_unbind_result`")
++            );
++            if missing_unbind_result && matches!(self.inner.whoami().await,
++                Err(probe) if matches!(probe.client_api_error_kind(), Some(ErrorKind::UnknownToken { .. }))
++            ) {
++                return Ok(());
++            }
++        }
++        Err(error.into())
+     }
+ }
+ 

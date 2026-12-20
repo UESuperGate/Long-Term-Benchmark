@@ -1,0 +1,32 @@
+import util from '@ohos.util';
+import { common } from '@kit.AbilityKit';
+import names, { NormalizedProfileName } from 'libsignal_profile_name.so';
+
+interface NameInput { given: string | null; family: string | null; }
+@Entry
+@Component
+struct Index {
+  @State private output: string = 'RUNNING';
+  aboutToAppear(): void {
+    this.run().catch((error: Error) => { this.output=JSON.stringify({passed:false,error:error.message}); });
+  }
+  private async run(): Promise<void> {
+    const context=this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const bytes=await context.resourceManager.getRawFileContent('profile-name-inputs.json');
+    const inputs=JSON.parse(new util.TextDecoder().decodeToString(bytes)) as NameInput[];
+    const vectors: NormalizedProfileName[]=[];
+    for (const input of inputs) vectors.push(names.fromParts(input.given ?? '',input.family ?? ''));
+    const western: NormalizedProfileName=names.fromParts(' Given\t',' Family\r');
+    const cjkv: NormalizedProfileName=names.fromParts('名','姓');
+    const emptyGiven: NormalizedProfileName=names.fromParts('','Family');
+    const checks: Record<string, boolean>={};
+    checks['nativeGivenFamilySpacing']=western.joinedName==='Given Family' && western.serializedName==='Given\0Family';
+    checks['nativeCjkvFamilyFirst']=cjkv.isCJKV && cjkv.joinedName==='姓 名' && cjkv.serializedName==='名\0姓';
+    checks['nativeMissingGivenSerializesEmpty']=emptyGiven.serializedName==='' && emptyGiven.joinedName==='Family';
+    checks['actualPlatformIcuVersionReported']=vectors.length===inputs.length && vectors.length>0 &&
+        vectors.every((value:NormalizedProfileName)=>/^\d+(?:\.\d+)*$/.test(value.icuVersion));
+    this.output=JSON.stringify({passed:Object.values(checks).every((value:boolean)=>value),checks,
+      profileNames:vectors,icuVersion:vectors[0].icuVersion,androidDifferentialPassed:false,fullProfileUiPassed:false});
+  }
+  build(){Column(){Text(this.output).id('profilename-validation-result')}.width('100%').height('100%')}
+}

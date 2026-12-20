@@ -1,3 +1,4 @@
+import { SearchClock } from '../pages/PagesPageOwner';
 import {
   PageRecord,
   PageRequest,
@@ -126,6 +127,31 @@ class ControlledPagesService implements PagesServiceLeaf {
   }
 }
 
+interface PendingTimer { remaining: number; resolve: () => void; }
+class ControlledSearchClock implements SearchClock {
+  private timers: PendingTimer[] = [];
+  settle(milliseconds: number): Promise<void> {
+    return new Promise<void>((resolve) => { this.timers.push({ remaining: milliseconds, resolve: resolve }); });
+  }
+  async advance(milliseconds: number): Promise<void> {
+    for (const timer of this.timers) timer.remaining -= milliseconds;
+    const ready = this.timers.filter((timer: PendingTimer): boolean => timer.remaining <= 0);
+    this.timers = this.timers.filter((timer: PendingTimer): boolean => timer.remaining > 0);
+    for (const timer of ready) timer.resolve();
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+  }
+}
+let activeClock: ControlledSearchClock = new ControlledSearchClock();
+let uiSequence: number = 0;
+async function input(owner: PagesPageOwner, control: string, text: string = '', kind: string = 'click'): Promise<void> {
+  const revision = owner.revision;
+  console.info('LTB_UI_REQUEST:' + JSON.stringify({ sequence: ++uiSequence, control: control, kind: kind, text: text }));
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (owner.revision > revision && (kind !== 'inputText' || owner.store().query === text)) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Visible input callback not observed: ${control}`);
+}
 let activeService: ControlledPagesService = new ControlledPagesService();
 let activePersistentInput: ControlledPagesPersistentInput = new ControlledPagesPersistentInput();
 
@@ -180,7 +206,8 @@ export function prepareSemanticCase(key: string): void {
   }
   activeService = service;
   activePersistentInput = persistent;
-  PagesPageRuntime.configure(service, persistent);
+  activeClock = new ControlledSearchClock(); uiSequence = 0;
+  PagesPageRuntime.configure(service, persistent, activeClock);
 }
 
 function evidence(owner: PagesPageOwner): RuntimeEvidence {
@@ -260,9 +287,9 @@ async function openPublished(key: string, owner: PagesPageOwner): Promise<Semant
 
 async function refreshRetry(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
   const before: RowsSnapshot = { rows: ids(owner) };
-  await owner.refresh();
+  await input(owner, 'refresh-pages');
   const failureFrame: RefreshFrame = { rows: ids(owner), refreshing: owner.store().refreshing, feedback: owner.store().feedback, retryAvailable: true };
-  await owner.retryRefresh();
+  await input(owner, 'retry-action');
   const recovery: RefreshRecovery = { rows: ids(owner), refreshing: owner.store().refreshing, error: null };
   const observed: RefreshObserved = { surface: owner.store().surface, failure: failureFrame,
     recovery: recovery, requestCount: activeService.requests.length - 1 };
@@ -277,8 +304,9 @@ async function refreshRetry(key: string, owner: PagesPageOwner): Promise<Semanti
 async function shortSearch(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
   const before: ShortBefore = { rows: ids(owner), searchActive: owner.store().searchActive };
   const requestCount = activeService.requests.length;
-  owner.openSearch();
-  await owner.updateSearch('ab', 500);
+  await input(owner, 'search-toggle');
+  await input(owner, 'search-query', 'ab', 'inputText');
+  await activeClock.advance(500);
   const observed: ShortObserved = { surface: owner.store().surface, searchActive: owner.store().searchActive, query: owner.store().query,
     rows: ids(owner), searchRequestCount: activeService.requests.length - requestCount };
   return payload(key, owner, before, observed, observed, activeService.effects.slice(), [
@@ -288,11 +316,13 @@ async function shortSearch(key: string, owner: PagesPageOwner): Promise<Semantic
 }
 
 async function debouncedSearch(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
-  owner.openSearch();
+  await input(owner, 'search-toggle');
   const requestCount = activeService.requests.length;
   const before: SearchSnapshot = { query: owner.store().query, requestCount: 0 };
-  await owner.updateSearch('hel', 100);
-  await owner.updateSearch('hello', 250);
+  await input(owner, 'search-query', 'hel', 'inputText');
+  await activeClock.advance(100);
+  await input(owner, 'search-query', 'hello', 'inputText');
+  await activeClock.advance(250);
   const request = activeService.requests.length > requestCount ? activeService.requests[requestCount] : emptyRequest();
   const rows: SearchRow[] = owner.store().rows.map(row => {
     const item: SearchRow = { id: row.page.id, statusLabel: row.statusLabel };
@@ -315,11 +345,12 @@ async function debouncedSearch(key: string, owner: PagesPageOwner): Promise<Sema
 }
 
 async function closeSearch(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
-  owner.openSearch();
-  await owner.updateSearch('hello', 250);
+  await input(owner, 'search-toggle');
+  await input(owner, 'search-query', 'hello', 'inputText');
+  await activeClock.advance(250);
   const before: CloseBefore = { selectedTab: owner.store().selectedTab, query: owner.store().query, rows: ids(owner) };
   const requestCount = activeService.requests.length;
-  await owner.closeSearch();
+  await input(owner, 'search-toggle');
   const observed: CloseObserved = { surface: owner.store().surface, searchActive: owner.store().searchActive, query: owner.store().query,
     selectedTab: owner.store().selectedTab, rows: ids(owner), reloadDelayMs: owner.store().lastReloadDelayMs };
   return payload(key, owner, before, observed, observed, activeService.effects.slice(), [
@@ -331,7 +362,7 @@ async function closeSearch(key: string, owner: PagesPageOwner): Promise<Semantic
 async function authorFilter(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
   const before: AuthorBefore = { selection: owner.store().authorSelection, persistedSelection: owner.store().persistedAuthorSelection };
   const requestCount = activeService.requests.length;
-  await owner.selectAuthor('me');
+  await input(owner, 'author-filter');
   const request = activeService.requests.length > requestCount ? activeService.requests[requestCount] : emptyRequest();
   const authorRequest: AuthorRequest = { authorIds: request.authorIds };
   const observed: AuthorObserved = { surface: owner.store().surface, selection: owner.store().authorSelection,
@@ -360,7 +391,7 @@ async function publishedHierarchy(key: string, owner: PagesPageOwner): Promise<S
 
 async function menuEligibility(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
   const before: MenuBefore = { pageId: 11, status: 'published' };
-  owner.openMenu(11);
+  await input(owner, 'menu-11');
   const observed: MenuObserved = { surface: owner.store().surface, actions: owner.store().menu.actions.slice(),
     excludedActions: owner.store().menu.excludedActions.slice() };
   return payload(key, owner, before, observed, observed, activeService.effects.slice(), [
@@ -371,10 +402,11 @@ async function menuEligibility(key: string, owner: PagesPageOwner): Promise<Sema
 
 async function trashSuccess(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
   const before: TrashBefore = { publishedRows: ids(owner), trashCalls: activeService.trashIds.length };
-  owner.chooseTrash(12);
+  await input(owner, 'menu-12');
+  await input(owner, 'trash-12');
   const confirmationShown = owner.store().pendingTrash === 12;
   const beforeConfirmCalls = activeService.trashIds.length;
-  await owner.confirmTrash();
+  await input(owner, 'confirm-trash');
   const serviceEffect: TrashEffect = activeService.effects.length > 0 ? activeService.effects[0] as TrashEffect :
     { name: 'none', entity: '', pageId: 0 };
   const observed: TrashObserved = { surface: owner.store().surface, confirmationShown: confirmationShown, serviceEffect: serviceEffect,
@@ -387,10 +419,11 @@ async function trashSuccess(key: string, owner: PagesPageOwner): Promise<Semanti
 
 async function trashFailureRetry(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
   const before: RowsSnapshot = { rows: ids(owner) };
-  owner.chooseTrash(13);
-  await owner.confirmTrash();
+  await input(owner, 'menu-13');
+  await input(owner, 'trash-13');
+  await input(owner, 'confirm-trash');
   const failureFrame: TrashFailureFrame = { publishedRows: ids(owner), feedback: owner.store().feedback };
-  await owner.retryTrash();
+  await input(owner, 'retry-action');
   const recovery: TrashRecovery = { publishedRows: ids(owner), trashedRows: owner.store().trashedRows.slice(), feedback: owner.store().feedback };
   const observed: TrashFailureObserved = { surface: owner.store().surface, failure: failureFrame,
     recovery: recovery,
@@ -430,11 +463,13 @@ async function scheduledDateOrder(key: string, owner: PagesPageOwner): Promise<S
 }
 
 async function blankSearchClearsResults(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
-  owner.openSearch();
-  await owner.updateSearch('hello', 250);
+  await input(owner, 'search-toggle');
+  await input(owner, 'search-query', 'hello', 'inputText');
+  await activeClock.advance(250);
   const before: CloseBefore = { selectedTab: owner.store().selectedTab, query: owner.store().query, rows: ids(owner) };
   const requestCount = activeService.requests.length;
-  await owner.updateSearch('', 300);
+  await input(owner, 'search-query', '', 'inputText');
+  await activeClock.advance(300);
   const observed: BlankSearchObserved = {
     surface: owner.store().surface,
     searchActive: owner.store().searchActive,
@@ -451,7 +486,7 @@ async function blankSearchClearsResults(key: string, owner: PagesPageOwner): Pro
 
 async function trashedPageMenu(key: string, owner: PagesPageOwner): Promise<SemanticPayload> {
   const before: MenuBefore = { pageId: 14, status: 'trashed' };
-  owner.openMenu(14);
+  await input(owner, 'menu-14');
   const actions = owner.store().menu.actions.slice();
   const excluded = ['view', 'set_parent', 'trash', 'duplicate'].filter((action: string) => actions.indexOf(action) < 0);
   const observed: MenuObserved = { surface: owner.store().surface, actions: actions, excludedActions: excluded };

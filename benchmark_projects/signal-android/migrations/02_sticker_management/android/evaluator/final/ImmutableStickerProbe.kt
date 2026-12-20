@@ -1,5 +1,6 @@
 package benchmark.evaluator
 
+import evaluator.harness.NativeUi
 import android.app.Application
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
@@ -26,6 +27,13 @@ import java.lang.reflect.Field
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+
+
+private suspend fun input(control: String, kind: String = "click", text: String = "") {
+  kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { NativeUi.request(control, kind, text) }
+  val expected = if (kind == "drag" || kind == "drop") kind else control
+  waitUntil { org.thoughtcrime.securesms.stickers.StickerManagementPage.current.lastCallback == expected }
+}
 
 private var harnessApplication: Application? = null
 
@@ -184,6 +192,7 @@ private fun emit(
 ) {
   println(json(mapOf(
     "caseId" to caseId,
+    "uiInteractionMode" to "real_ui", "uiRequestSequences" to NativeUi.drainRequests(),
     "productionEntrypoint" to entrypoint,
     "before" to before,
     "after" to after,
@@ -205,6 +214,7 @@ private fun emitReachableTransitionFailure(
 ) {
   println(json(mapOf(
     "caseId" to caseId,
+    "uiInteractionMode" to "real_ui", "uiRequestSequences" to NativeUi.drainRequests(),
     "productionEntrypoint" to entrypoint,
     "before" to observedState,
     "after" to observedState,
@@ -225,17 +235,19 @@ private fun emitReachableTransitionFailure(
 fun main() = runBlocking {
   run {
     reset("sm-001", listOf(record("a", true), record("b", true)))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 2 }
-    vm.toggleSelection(vm.uiState.value.installedPacks.first())
+    input("pack-a")
     val before = state(vm.uiState.value)
-    vm.setMultiSelectEnabled(false)
+    input("exit-selection")
     emit("sm_state_001_exit_multiselect", "StickerManagementViewModel.setMultiSelectEnabled", before, state(vm.uiState.value), emptyList(), mapOf("selectionEstablishedBy" to "StickerManagementViewModel.toggleSelection", "backingInstalledIds" to listOf("a", "b")))
   }
 
   run {
     reset("sm-002", listOf(record("p1", false, "One")))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.availableNotBlessedPacks.isNotEmpty() }
     delay(25) // callbackFlow emits its first row before registering the database observer.
     val before = state(vm.uiState.value, "p1")
@@ -268,7 +280,7 @@ fun main() = runBlocking {
     }
     val restoreJobHook = installBeforeJobAddHook(recordAsynchronousEffect, recordInlineEffect)
     try {
-      vm.installStickerPack(vm.uiState.value.availableNotBlessedPacks.single())
+      input("install-${vm.uiState.value.availableNotBlessedPacks.single().id.value}")
       waitUntil { vm.uiState.value.actionConfirmation is StickerManagementConfirmation.InstalledPack }
       waitUntil { statuses == listOf("IN_PROGRESS", "DOWNLOADED") }
       emit("sm_state_002_install_lifecycle", "StickerManagementViewModel.installStickerPack/StickerManagementRepository.installStickerPack", before, state(vm.uiState.value, "p1"), leafEffects(), mapOf("availablePackLoadedFrom" to "StickerManagementRepository.getStickerPacks", "linkedDevices" to false), statuses.toList(), timeline.toList())
@@ -280,12 +292,13 @@ fun main() = runBlocking {
 
   run {
     reset("sm-003", listOf(record("p1", false, "One")))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.availableNotBlessedPacks.isNotEmpty() }
     delay(25) // Ensure the production repository owns the external database notification leaf.
     val observationLeaf = DownloadStatusObservationLeaf("p1")
     val collection = launch(start = CoroutineStart.UNDISPATCHED) { vm.uiState.collect(observationLeaf::onState) }
-    vm.installStickerPack(vm.uiState.value.availableNotBlessedPacks.single())
+    input("install-${vm.uiState.value.availableNotBlessedPacks.single().id.value}")
     waitUntil {
       vm.uiState.value.actionConfirmation is StickerManagementConfirmation.InstalledPack &&
         downloadStatus(vm.uiState.value, "p1") == "DOWNLOADED"
@@ -314,20 +327,24 @@ fun main() = runBlocking {
 
   run {
     reset("sm-004", listOf(record("a", true), record("b", true), record("c", true)))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 3 }
     val before = state(vm.uiState.value)
-    vm.updatePosition(0, 2)
+    input("pack-a", "drag", "pack-c")
     emit("sm_state_004_drag_reorder", "StickerManagementViewModel.updatePosition", before, state(vm.uiState.value), emptyList(), mapOf("installedPacksLoadedFrom" to "StickerManagementRepository.getStickerPacks"))
+    input("installed-list", "drop") // Finish the physical gesture after observing the in-drag checkpoint.
+    NativeUi.drainRequests()
   }
 
   run {
     val backing = reset("sm-005", listOf(record("a", true), record("b", true), record("c", true)))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 3 }
     val before = state(vm.uiState.value)
-    vm.updatePosition(0, 2)
-    vm.saveInstalledPacksSortOrder()
+    input("pack-a", "drag", "pack-c")
+    input("installed-list", "drop")
     waitUntil { SignalDatabase.stickers.effects.any { it["name"] == "setStickerPacksOrder" } }
     val after = state(vm.uiState.value).toMutableMap()
     after["reopenedInstalledPackIds"] = SignalDatabase.stickers.reopenBacking().getAllStickerPacks().filter { it.isInstalled }.map { it.packId }
@@ -336,80 +353,87 @@ fun main() = runBlocking {
 
   run {
     reset("sm-006", listOf(record("a", true), record("b", true)))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 2 }
     val before = state(vm.uiState.value)
-    vm.toggleSelection(vm.uiState.value.installedPacks.first())
+    input("pack-a")
     emit("sm_state_006_select_enters_multiselect", "StickerManagementViewModel.toggleSelection", before, state(vm.uiState.value), emptyList(), mapOf("installedPacksLoadedFrom" to "StickerManagementRepository.getStickerPacks"))
   }
 
   run {
     reset("sm-007", listOf(record("a", true), record("b", true), record("c", true)))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 3 }
-    vm.toggleSelection(vm.uiState.value.installedPacks.first())
+    input("pack-a")
     val before = state(vm.uiState.value)
-    vm.toggleSelectAll()
+    input("select-all")
     emit("sm_state_007_select_all_toggle", "StickerManagementViewModel.toggleSelectAll", before, state(vm.uiState.value), emptyList(), mapOf("selectionEstablishedBy" to "StickerManagementViewModel.toggleSelection"))
   }
 
   run {
     reset("sm-008", listOf(record("a", true), record("b", true), record("c", true)))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 3 }
-    vm.toggleSelection(vm.uiState.value.installedPacks[0])
-    vm.toggleSelection(vm.uiState.value.installedPacks[2])
+    input("pack-a")
+    input("pack-c")
     val ids = setOf(StickerPackId("a"), StickerPackId("c"))
     val before = state(vm.uiState.value)
-    vm.onUninstallStickerPacksRequested(ids)
+    input("request-delete")
     emit("sm_state_008_request_multi_delete", "StickerManagementViewModel.onUninstallStickerPacksRequested", before, state(vm.uiState.value), leafEffects(), mapOf("selectionEstablishedBy" to "StickerManagementViewModel.toggleSelection"))
   }
 
   run {
     reset("sm-009", listOf(record("a", true), record("b", true), record("c", true)))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 3 }
-    vm.toggleSelection(vm.uiState.value.installedPacks[0])
-    vm.toggleSelection(vm.uiState.value.installedPacks[2])
+    input("pack-a")
+    input("pack-c")
     val ids = setOf(StickerPackId("a"), StickerPackId("c"))
-    vm.onUninstallStickerPacksRequested(ids)
+    input("request-delete")
     val before = state(vm.uiState.value)
-    vm.onUninstallStickerPacksCanceled()
+    input("cancel-delete")
     emit("sm_state_009_cancel_multi_delete", "StickerManagementViewModel.onUninstallStickerPacksCanceled", before, state(vm.uiState.value), leafEffects(), mapOf("promptEstablishedBy" to "StickerManagementViewModel.onUninstallStickerPacksRequested"))
   }
 
   run {
     reset("sm-010", listOf(record("a", true), record("b", true), record("c", true)), linkedDevices = true)
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 3 }
-    vm.toggleSelection(vm.uiState.value.installedPacks[0])
-    vm.toggleSelection(vm.uiState.value.installedPacks[2])
+    input("pack-a")
+    input("pack-c")
     val ids = setOf(StickerPackId("a"), StickerPackId("c"))
-    vm.onUninstallStickerPacksRequested(ids)
+    input("request-delete")
     val before = state(vm.uiState.value)
-    vm.onUninstallStickerPacksConfirmed(ids)
+    input("confirm-delete")
     waitUntil { vm.uiState.value.actionConfirmation is StickerManagementConfirmation.UninstalledPacks }
     emit("sm_state_010_confirm_multi_delete", "StickerManagementViewModel.onUninstallStickerPacksConfirmed/StickerManagementRepository.uninstallStickerPacks", before, state(vm.uiState.value), leafEffects(), mapOf("promptEstablishedBy" to "StickerManagementViewModel.onUninstallStickerPacksRequested", "linkedDevices" to true))
   }
 
   run {
     reset("sm-011", listOf(record("p2", false, "Two")), linkedDevices = true)
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.availableNotBlessedPacks.isNotEmpty() }
     delay(25)
     val before = state(vm.uiState.value, "p2")
-    vm.installStickerPack(vm.uiState.value.availableNotBlessedPacks.single())
+    input("install-${vm.uiState.value.availableNotBlessedPacks.single().id.value}")
     waitUntil { vm.uiState.value.actionConfirmation is StickerManagementConfirmation.InstalledPack && downloadStatus(vm.uiState.value, "p2") == "DOWNLOADED" }
     emit("sm_state_011_install_notifies_linked_devices", "StickerManagementViewModel.installStickerPack/StickerManagementRepository.installStickerPack", before, state(vm.uiState.value, "p2"), leafEffects(), mapOf("availablePackLoadedFrom" to "StickerManagementRepository.getStickerPacks", "linkedDevices" to true))
   }
 
   run {
     val backing = reset("sm-012", listOf(record("a", true), record("b", true), record("c", true), record("d", true)))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 4 }
     val before = state(vm.uiState.value)
-    vm.updatePosition(2, 0)
-    vm.saveInstalledPacksSortOrder()
+    input("pack-c", "drag", "pack-a")
+    input("installed-list", "drop")
     waitUntil { SignalDatabase.stickers.effects.any { it["name"] == "setStickerPacksOrder" } }
     val after = state(vm.uiState.value).toMutableMap()
     after["reopenedInstalledPackIds"] = SignalDatabase.stickers.reopenBacking().getAllStickerPacks().filter { it.isInstalled }.map { it.packId }
@@ -418,11 +442,12 @@ fun main() = runBlocking {
 
   run {
     reset("sm-013", listOf(record("a", true), record("b", true)))
-    val vm = StickerManagementViewModel()
+    val vm = org.thoughtcrime.securesms.stickers.StickerManagementPage.create()
+    input("open-stickers")
     waitUntil { vm.uiState.value.installedPacks.size == 2 }
-    vm.toggleSelection(vm.uiState.value.installedPacks.first())
+    input("pack-a")
     val before = state(vm.uiState.value)
-    vm.toggleSelection(vm.uiState.value.installedPacks.first())
+    input("pack-a")
     emit("sm_state_013_deselect_last_exits_multiselect", "StickerManagementViewModel.toggleSelection", before, state(vm.uiState.value), emptyList(), mapOf("selectionEstablishedBy" to "StickerManagementViewModel.toggleSelection"))
   }
 }

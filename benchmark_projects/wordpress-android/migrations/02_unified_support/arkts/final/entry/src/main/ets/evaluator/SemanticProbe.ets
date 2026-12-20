@@ -11,6 +11,27 @@ import {
   UnifiedSupportPageRuntime
 } from '../pages/UnifiedSupportPageOwner';
 
+let uiSequence: number = 0;
+async function input(owner: UnifiedSupportPageOwner, control: string, text: string = '', kind: string = 'click', disabled: boolean = false): Promise<void> {
+  if (control === 'message' && owner.store().selected?.status.toLowerCase() !== 'bot' && !owner.store().replyForm.sheetVisible) {
+    await input(owner, 'reply-sheet');
+  }
+  const revision = owner.revision;
+  console.info('LTB_UI_REQUEST:' + JSON.stringify({ sequence: ++uiSequence, control: control, text: text, kind: kind, allowDisabled: disabled, hideKeyboard: kind === 'inputText' }));
+  if (disabled) { await new Promise<void>((resolve) => setTimeout(resolve, 6000)); return; }
+  for (let attempt = 0; attempt < 300; attempt++) {
+    const textMatches = kind !== 'inputText' || (control === 'message' ? owner.store().replyForm.message === text : owner.store().replyForm.attachments.join('') === text);
+    if (owner.revision > revision && textMatches) return;
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`Visible callback not observed: ${control}; draft=${owner.store().replyForm.message}; attachments=${owner.store().replyForm.attachments.join(",")}`);
+}
+async function openConversationUi(owner: UnifiedSupportPageOwner, id: number): Promise<void> {
+  if (owner.store().selected !== undefined) await input(owner, 'back');
+  await input(owner, `conversation-${id}`);
+  if (owner.store().selected?.id !== id) throw new Error(`Conversation ${id} did not mount`);
+}
+
 export interface SemanticPayload {
   key: string;
   beforeJson: string;
@@ -231,6 +252,7 @@ function emptyAffordance(): RenderedAffordance {
 }
 
 export function prepareSemanticCase(key: string): void {
+  uiSequence = 0;
   leafCalls = [];
   effectLog = [];
   const service = new ControlledSupportService(leafCalls, effectLog);
@@ -275,6 +297,7 @@ export function prepareSemanticCase(key: string): void {
   } else if (key === 'detail_affordances') {
     service.listResults.push([conversation(11, 'bot', true, []), conversation(12, 'open', true, []),
       conversation(13, 'closed', false, [])]);
+    service.conversationResults.push(conversation(11, 'bot', true, []), conversation(12, 'open', true, []), conversation(13, 'closed', false, []));
   } else if (key === 'list_empty_state') {
     service.listResults.push([]);
   } else if (key === 'bot_reply_failure_rollback') {
@@ -389,7 +412,7 @@ async function listFailure(key: string, owner: UnifiedSupportPageOwner): Promise
 
 async function listRetry(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
   const before: SurfaceSnapshot = { surface: owner.store().surface };
-  await owner.retryConversations();
+  await input(owner, 'retry-list');
   const rows: ListRow[] = owner.store().conversations.map(conversation => {
     const row: ListRow = { id: conversation.id, presentation: 'bot' };
     return row;
@@ -403,10 +426,11 @@ async function listRetry(key: string, owner: UnifiedSupportPageOwner): Promise<S
 
 async function newBotSuccess(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
   const before: SurfaceSnapshot = { surface: owner.store().surface };
-  owner.createBotConversation();
-  owner.updateDraft('How do I publish?');
+  await input(owner, 'new-bot');
+  await input(owner, 'message', 'How do I publish?', 'inputText');
   const effectStart = effectLog.length;
-  await owner.sendReply('How do I publish?');
+  await input(owner, 'send-reply');
+  await owner.waitForSend();
   const selected = owner.store().selected === undefined ? emptyConversation() : owner.store().selected as SupportConversation;
   const messages: MessageObserved[] = selected.messages.map(message => {
     const item: MessageObserved = { author: message.author, text: message.text };
@@ -430,13 +454,14 @@ async function newBotSuccess(key: string, owner: UnifiedSupportPageOwner): Promi
 }
 
 async function replySuccess(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
-  await owner.openConversation(5);
-  owner.updateDraft('Please help');
-  owner.updateAttachments(['image-a']);
-  owner.setIncludeAppLogs(true);
+  await openConversationUi(owner, 5);
+  await input(owner, 'message', 'Please help', 'inputText');
+  await input(owner, 'attachment', 'image-a', 'inputText');
+  await input(owner, 'include-logs');
   const before: RowsSnapshot = { rows: messageIds(owner) };
   const effectStart = effectLog.length;
-  const send = owner.sendReply('Please help');
+  await input(owner, 'send-reply');
+  const send = owner.waitForSend();
   await allowAsyncProgress();
   const draftClearedWhilePending = owner.store().sending && owner.store().replyForm.message === '';
   activeService.releaseReply();
@@ -458,10 +483,11 @@ async function replySuccess(key: string, owner: UnifiedSupportPageOwner): Promis
 }
 
 async function offlineReply(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
-  await owner.openConversation(6);
-  owner.updateDraft('Still there?');
+  await openConversationUi(owner, 6);
+  await input(owner, 'message', 'Still there?', 'inputText');
   const before: RowsSnapshot = { rows: messageIds(owner) };
-  await owner.sendReply('Still there?');
+  await input(owner, 'send-reply');
+  await owner.waitForSend();
   const observed: OfflineObserved = { surface: owner.store().surface, selectedMessages: messageIds(owner), draft: owner.store().replyForm.message,
     error: owner.store().error, sending: owner.store().sending, repositoryCallCount: activeService.replyCalls.length };
   return payload(key, owner, before, observed, observed, [], [
@@ -471,12 +497,13 @@ async function offlineReply(key: string, owner: UnifiedSupportPageOwner): Promis
 }
 
 async function replyFailure(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
-  await owner.openConversation(7);
-  owner.updateDraft('Retry me');
-  owner.updateAttachments(['image-b']);
+  await openConversationUi(owner, 7);
+  await input(owner, 'message', 'Retry me', 'inputText');
+  await input(owner, 'attachment', 'image-b', 'inputText');
   const before: RowsSnapshot = { rows: messageIds(owner) };
   const effectStart = effectLog.length;
-  const send = owner.sendReply('Retry me');
+  await input(owner, 'send-reply');
+  const send = owner.waitForSend();
   await allowAsyncProgress();
   const pendingSelected = owner.store().selected === undefined ? emptyConversation() :
     owner.store().selected as SupportConversation;
@@ -496,11 +523,14 @@ async function replyFailure(key: string, owner: UnifiedSupportPageOwner): Promis
 }
 
 async function concurrentGuard(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
-  await owner.openConversation(8);
+  await openConversationUi(owner, 8);
+  await input(owner, 'message', 'first', 'inputText');
   const before: SurfaceSnapshot = { surface: owner.store().surface };
-  const first = owner.sendReply('first');
+  await input(owner, 'send-reply');
+  const first = owner.waitForSend();
   await allowAsyncProgress();
-  await owner.sendReply('second');
+  await input(owner, 'message', 'second', 'inputText');
+  await input(owner, 'send-reply', '', 'click', true);
   const sent = activeService.replyCalls.map(call => call.message);
   const observed: ConcurrentObserved = { surface: owner.store().surface, sendingWhileHeld: owner.store().sending,
     repositoryCallCountWhileHeld: activeService.replyCalls.length, sentMessages: sent };
@@ -522,17 +552,16 @@ function draftFrame(owner: UnifiedSupportPageOwner): DraftFrame {
 }
 
 async function draftLifecycle(key: string, owner: UnifiedSupportPageOwner, recreator: PageRecreator): Promise<SemanticPayload> {
-  await owner.openConversation(9);
-  owner.updateDraft('draft-a');
-  owner.updateAttachments(['a']);
-  owner.setIncludeAppLogs(true);
-  owner.setReplySheetVisible(true);
+  await openConversationUi(owner, 9);
+  await input(owner, 'message', 'draft-a', 'inputText');
+  await input(owner, 'attachment', 'a', 'inputText');
+  await input(owner, 'include-logs');
   const before: SurfaceSnapshot = { surface: owner.store().surface };
   await recreator.recreate();
   const recreatedOwner = await UnifiedSupportPageRuntime.waitForOwnerAfter(owner.ownerId);
   await recreatedOwner.waitUntilReady();
   const afterRecreate = draftFrame(recreatedOwner);
-  await recreatedOwner.openConversation(10);
+  await openConversationUi(recreatedOwner, 10);
   const afterSwitch = draftFrame(recreatedOwner);
   const observed: DraftObserved = { surface: recreatedOwner.store().surface, afterRecreate: afterRecreate, afterSwitch: afterSwitch };
   return payload(key, recreatedOwner, before, observed, observed, [], [
@@ -547,6 +576,9 @@ async function draftLifecycle(key: string, owner: UnifiedSupportPageOwner, recre
 
 async function detailAffordances(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
   const before: SurfaceSnapshot = { surface: owner.store().surface };
+  await openConversationUi(owner, 11);
+  await openConversationUi(owner, 12);
+  await openConversationUi(owner, 13);
   const rendered: RenderedAffordance[] = owner.renderedAffordances();
   const botSource = rendered.length > 0 ? rendered[0] : emptyAffordance();
   const openSource = rendered.length > 1 ? rendered[1] : emptyAffordance();
@@ -588,10 +620,11 @@ async function listEmptyState(key: string, owner: UnifiedSupportPageOwner): Prom
 
 async function botReplyFailureRollback(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
   const before: SurfaceSnapshot = { surface: owner.store().surface };
-  owner.createBotConversation();
-  owner.updateDraft('How do I upgrade?');
+  await input(owner, 'new-bot');
+  await input(owner, 'message', 'How do I upgrade?', 'inputText');
   const effectStart = effectLog.length;
-  await owner.sendReply('How do I upgrade?');
+  await input(owner, 'send-reply');
+  await owner.waitForSend();
   const selected = owner.store().selected === undefined ? emptyConversation() : owner.store().selected as SupportConversation;
   const effects = eventEffects(effectStart);
   const serviceEffect: CreateEffect = effects.length > 0 ? effects[0] as CreateEffect :
@@ -613,13 +646,14 @@ async function botReplyFailureRollback(key: string, owner: UnifiedSupportPageOwn
 }
 
 async function replyPreservesNewerDraft(key: string, owner: UnifiedSupportPageOwner): Promise<SemanticPayload> {
-  await owner.openConversation(14);
-  owner.updateDraft('First draft');
+  await openConversationUi(owner, 14);
+  await input(owner, 'message', 'First draft', 'inputText');
   const before: RowsSnapshot = { rows: messageIds(owner) };
   const effectStart = effectLog.length;
-  const send = owner.sendReply('First draft');
+  await input(owner, 'send-reply');
+  const send = owner.waitForSend();
   await allowAsyncProgress();
-  owner.updateDraft('Newer text');
+  await input(owner, 'message', 'Newer text', 'inputText');
   activeService.releaseReply();
   await send;
   const observed: NewerDraftObserved = {

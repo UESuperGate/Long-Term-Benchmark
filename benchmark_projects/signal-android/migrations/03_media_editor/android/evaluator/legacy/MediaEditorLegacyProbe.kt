@@ -1,5 +1,7 @@
 package benchmark.evaluator
 
+import evaluator.harness.NativeUi
+import org.signal.benchmark.editor.MediaEditorPage
 import org.signal.core.models.media.TransformProperties
 import org.signal.mediasend.EditorState
 import org.signal.mediasend.screens.edit.video.VideoTrimData
@@ -13,9 +15,11 @@ private val ids = listOf(
 )
 
 fun main() {
-  val trim = EditorState.VideoTrim(VideoTrimData(endTimeUs = 1000, totalInputDurationUs = 1000))
-  val transform = TransformProperties.empty()
   ids.forEach { caseId ->
-    println("{\"caseId\":\"$caseId\",\"givenEstablished\":true,\"productionEntrypoint\":\"EditorState.VideoTrim+TransformProperties.empty\",\"before\":{\"clipDurationUs\":${trim.clipDurationUs},\"videoEdited\":${transform.videoEdited}},\"after\":{\"clipDurationUs\":${trim.clipDurationUs},\"videoEdited\":${transform.videoEdited}},\"effects\":[],\"terminalFailure\":{\"kind\":\"missing_canonical_transition_after_reachable_prefix\",\"prefixReached\":true,\"reason\":\"base production state has no per-video mute transition\"}}")
+    val page = MediaEditorPage()
+    NativeUi.request("open-editor")
+    val trim = requireNotNull(page.trim)
+    val transform = requireNotNull(page.transform)
+    println("{\"caseId\":\"$caseId\",\"givenEstablished\":true,\"uiInteractionMode\":\"real_ui\",\"uiRequestSequences\":${NativeUi.drainRequests()},\"productionEntrypoint\":\"EditorState.VideoTrim+TransformProperties.empty\",\"before\":{\"clipDurationUs\":${trim.clipDurationUs},\"videoEdited\":${transform.videoEdited}},\"after\":{\"clipDurationUs\":${trim.clipDurationUs},\"videoEdited\":${transform.videoEdited}},\"effects\":[],\"terminalFailure\":{\"kind\":\"missing_canonical_transition_after_reachable_prefix\",\"prefixReached\":true,\"reason\":\"base production state has no per-video mute transition\"}}")
   }
 }

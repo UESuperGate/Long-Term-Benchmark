@@ -6,6 +6,32 @@ import evaluator.newstatsbase.NewStatsBaseOwnerActivity
 import org.json.JSONObject
 import java.util.concurrent.FutureTask
 
+
+private lateinit var inputInstrumentation: Instrumentation
+private val uiInteractions = mutableListOf<Map<String, Any?>>()
+private fun touch(owner: android.app.Activity, id: String) {
+    var target: android.view.View? = null
+    var rect = android.graphics.Rect()
+    val deadline = System.currentTimeMillis() + 8000
+    while (target == null && System.currentTimeMillis() < deadline) {
+        inputInstrumentation.runOnMainSync {
+            val found = owner.window.decorView.findViewWithTag<android.view.View>(id)
+            if (found != null && found.isShown && found.isEnabled && found.isClickable && found.getGlobalVisibleRect(rect) && rect.width() > 0 && rect.height() > 0) target = found
+        }
+        if (target == null) Thread.sleep(30)
+    }
+    check(target != null) { "Missing visible UI control $id" }
+    val now = android.os.SystemClock.uptimeMillis()
+    val x = rect.exactCenterX(); val y = rect.exactCenterY()
+    val down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+    val up = android.view.MotionEvent.obtain(now, now + 70, android.view.MotionEvent.ACTION_UP, x, y, 0)
+    val performed = inputInstrumentation.uiAutomation.injectInputEvent(down, true) && inputInstrumentation.uiAutomation.injectInputEvent(up, true)
+    down.recycle(); up.recycle()
+    check(performed) { "OS input rejected $id" }
+    inputInstrumentation.waitForIdleSync()
+    uiInteractions += mapOf("control" to id, "found" to true, "performed" to performed, "bounds" to rect.flattenToString(), "transport" to "UiAutomation.touch")
+}
+
 private val invariants = mapOf(
     "metric_replot_persist" to listOf("the persisted semantic choice remains visitors across restoration", "chart header and series represent the same selected metric", "switching metrics does not reload data already present in the period response"),
     "hourly_fallback_restore" to listOf("the hourly views fallback never overwrites the user's visitors preference", "returning to a multi-day period restores the compatible preference", "the bottom row and chart retain one coherent period"),
@@ -23,15 +49,16 @@ private val invariants = mapOf(
 )
 
 fun runCase(key: String, instrumentation: Instrumentation): String {
+    inputInstrumentation = instrumentation
+    uiInteractions.clear()
     val intent = Intent().setClassName(instrumentation.targetContext.packageName, "evaluator.newstatsbase.NewStatsBaseOwnerActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val owner = instrumentation.startActivitySync(intent) as NewStatsBaseOwnerActivity
-    val task = FutureTask { owner.reachCommonEntry() }
-    owner.runOnUiThread(task)
-    val after = task.get()
+    touch(owner, "openStats")
+    val after = requireNotNull(owner.commonEntry)
     owner.finish()
     return JSONObject(
         mapOf(
-            "key" to key,
+            "key" to key, "commonEntryClicked" to true, "uiInteractionMode" to "real_ui", "uiInteractions" to uiInteractions,
             "before" to emptyMap<String, Any>(),
             "after" to after,
             "observed" to JSONObject.NULL,

@@ -10,7 +10,10 @@ class SitePickerBaseOwnerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         viewModel = SitePickerViewModel(WPJetpackIndividualPluginHelper())
-        viewModel.onContinueFlowSelected()
+        setContentView(android.widget.Button(this).apply {
+            text = "Continue"; tag = "legacy-continue"
+            setOnClickListener { viewModel.onContinueFlowSelected() }
+        })
         current = this
     }
     override fun onDestroy() { if (current === this) current = null; super.onDestroy() }

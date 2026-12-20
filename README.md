@@ -1,4 +1,48 @@
-# Element X Multi-Platform Long-Term Benchmark
+# Multi-Project Long-Term Benchmark
+
+## Current accepted scope — 2026-12-10
+
+All **38 tasks are accepted**, including the 17 Element X tasks under the same
+acceptance policy. Project names identify source projects, not acceptance tiers.
+The unified inventory is [accepted_tasks.json](accepted_tasks.json); the
+[task status document](docs/accepted-task-status.md) lists every task and its
+checkpoint/testcase distribution.
+
+| Project | Accepted tasks | Checkpoints | Testcases | Real-ui and dual-platform calibration complete |
+|---|---:|---:|---:|---:|
+| Element X | 17 | 58 | 261 | 17 |
+| Signal | 7 | 22 | 91 | 7 |
+| WordPress | 5 | 15 | 66 | 5 |
+| Wikipedia | 9 | 27 | 126 | 9 |
+| **Total** | **38** | **122** | **544** | **38** |
+
+Completion is recorded from **10 locally verified tasks** and **28 tasks confirmed
+by the user on 2026-12-10 as completed on other machines**. Missing local archives
+for those 28 tasks are not outstanding work. This records completion provenance;
+it does not claim an independent local verification of the external reports.
+There are no outstanding real-ui or Android/ArkTS base/final calibration tasks
+in this accepted set under the confirmed status.
+
+This completion status covers the **task contracts**, not whole-application
+migration. The [full-application scope review](audits/full_app_parity_20261210/README.md)
+found task-specific Harmony projects and concrete production-service gaps;
+same-version Android/Harmony full-product equivalence is not established.
+
+The [full-version Android inventory](audits/full_client_inventory_20261210/README.md)
+now covers all 64 source versions used by the accepted tasks, with source-domain
+coverage, Harmony migration gaps, dependency boundaries and commit relationships.
+The [shared full-client baseline plan](docs/full-client-migration-plan.md) defines
+versioned product snapshots and the implementation/acceptance sequence; no new
+client baseline or agent_result is claimed complete.
+
+Counts refer to logical tasks and cases, without multiplying by platform or role.
+Candidate, saturated, review and excluded tasks remain outside this inventory.
+**agent_result remains deferred; this update starts no agent runs and does not
+change historical agent scores.** The implementation and dated audit sections
+below preserve historical context; use the unified inventory for current totals
+and completion status.
+
+## Element X implementation background
 
 This workspace contains long-horizon Element X tasks for Android and
 ArkTS/OpenHarmony, including the original five-task suite and release-derived
@@ -8,8 +52,8 @@ runners differ only in how they apply a transition and capture the resulting
 state.
 
 The ArkTS migrations use task-scoped Matrix service boundaries and semantic UI
-ids. Runtime audits have found migration omissions, so full base/final parity
-is not yet established for the extended suite. The Android benchmark is built from the
+ids. Historical runtime audits found migration omissions; current completion
+status and its evidence sources are recorded above. The Android benchmark is built from the
 official [Element X Android](https://github.com/element-hq/element-x-android)
 release tags and keeps the upstream Kotlin/Compose and Matrix Rust SDK
 architecture.

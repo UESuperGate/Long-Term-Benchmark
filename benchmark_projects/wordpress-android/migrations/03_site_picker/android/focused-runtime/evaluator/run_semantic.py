@@ -3,13 +3,18 @@ from __future__ import annotations
 
 import argparse
 import base64
-import fcntl
 import hashlib
 import json
 import os
 import re
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[7] / 'scripts'))
+import ltb_filelock as fcntl
+from ltb_filelock import lock_path
+from ltb_paths import adb_bin
+from ltb_checkpoints import score_checkpoints
 
 
 def load(path: Path) -> dict:
@@ -17,7 +22,7 @@ def load(path: Path) -> dict:
 
 
 def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True)
+    return subprocess.run(argv, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=120)
 
 
 def artifact(project: Path, path: Path) -> dict:
@@ -54,6 +59,11 @@ def verify_manifest(project: Path) -> tuple[list[dict], list[str]]:
             if compiled_digest != row["sha256"]:
                 errors.append(f"{compiled_relative}: compiled production byte mismatch")
         rows.append({"path": row["path"], "sha256": row["sha256"], "gitBlob": row["gitBlob"]})
+    # Bind the mounted application adapter and framework leaf stubs as well as upstream bytes.
+    for folder in (project.parent / 'evaluator' / f"{manifest.get('role')}-main", project.parent / 'evaluator' / f"{manifest.get('role')}-stubs"):
+        for path in sorted(folder.rglob('*')):
+            if path.is_file() and path.suffix in {'.kt', '.java'}:
+                rows.append({'path': str(path.relative_to(project.parent)), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'bytes': path.stat().st_size})
     return rows, errors
 
 
@@ -70,7 +80,7 @@ def main() -> int:
     parser.add_argument("--serial", default=os.environ.get("ANDROID_SERIAL", "emulator-5554"))
     args = parser.parse_args()
     project, contract = args.project.resolve(), load(args.contract.resolve())
-    lock = Path("/tmp/long-term-benchmark-android-device.lock").open("a+")
+    lock = lock_path("long-term-benchmark-android-device.lock").open("a+")
     fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
     try:
         sources, integrity = verify_manifest(project)
@@ -82,16 +92,17 @@ def main() -> int:
             binding_errors.append(str(error))
         app_apks = sorted((project / "build/outputs/apk/debug").glob("*-debug.apk"))
         test_apks = sorted((project / "build/outputs/apk/androidTest/debug").glob("*-debug-androidTest.apk"))
-        adb = str(Path(os.environ.get("ANDROID_HOME", str(Path.home() / "Library/Android/sdk"))) / "platform-tools/adb")
+        adb = str(adb_bin())
         device = run([adb, "-s", args.serial, "shell", "getprop", "ro.build.version.sdk"])
         ready = device.returncode == 0 and device.stdout.strip() == "37"
         install_errors = []
         if ready and app_apks and test_apks and not integrity and not binding_errors:
             for apk in (app_apks[-1], test_apks[-1]):
-                installed = run([adb, "-s", args.serial, "install", "-r", "-t", str(apk)])
+                installed = run([adb, "-s", args.serial, "install", "--no-streaming", "-r", "-t", str(apk)])
                 if installed.returncode or "Success" not in installed.stdout:
                     install_errors.append(installed.stderr.strip() or installed.stdout.strip())
         rows = []
+        raw_episodes = []
         component = f"{test_id}/evaluator.sitepicker.instrumentation.SemanticInstrumentation" if test_id else ""
         for case in contract["cases"]:
             if not ready or not app_apks or not test_apks or integrity or binding_errors or install_errors:
@@ -107,14 +118,17 @@ def main() -> int:
             except Exception as error:
                 rows.append(not_scored(case, f"invalid runtime payload: {error}"))
                 continue
+            raw_episodes.append({'caseId': case['caseId'], 'episode': actual, 'instrumentation': result.stdout})
             checks = actual.get("invariantChecks", [])
             invariant_names = [row.get("invariant") for row in checks]
-            if args.role == "base" and actual.get("observed") is None and actual.get("actionPrefix", {}).get("reachedCommonEntry") is True and actual.get("actionPrefix", {}).get("targetActionReachable") is False:
+            if args.role == "base" and actual.get("observed") is None and actual.get("actionPrefix", {}).get("reachedCommonEntry") is True and actual.get("actionPrefix", {}).get("targetActionReachable") is False and actual.get("commonEntryClicked") is True:
                 status = "fail"
             else:
                 complete = invariant_names == case["invariants"] and all(row.get("passed") is True for row in checks)
-                status = "pass" if actual.get("observed") == case["expected"] and complete else "fail"
-            rows.append({"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"], "status": status, "productionSources": sources, "productionBodies": actual.get("productionBodies", []), "checkpoints": [{"label": "before", "state": actual.get("before")}, {"label": "after", "state": actual.get("after")}], "observed": actual.get("observed"), "effects": (actual.get("observed") or {}).get("effects", []), "invariantChecks": checks, "actionPrefix": actual.get("actionPrefix")})
+                ui_rows = actual.get('uiInteractions', [])
+                real_ui = actual.get('uiInteractionMode') == 'real_ui' and bool(ui_rows) and all(row.get('found') and row.get('performed') for row in ui_rows)
+                status = "pass" if actual.get("observed") == case["expected"] and complete and real_ui else "fail"
+            rows.append({"caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"], "status": status, "checkpointId": case.get("checkpointId"), "uiInteractions": actual.get("uiInteractions", []), "productionSources": sources, "productionBodies": actual.get("productionBodies", []), "checkpoints": [{"label": "before", "state": actual.get("before")}, {"label": "after", "state": actual.get("after")}], "observed": actual.get("observed"), "effects": (actual.get("observed") or {}).get("effects", []), "invariantChecks": checks, "actionPrefix": actual.get("actionPrefix")})
         if test_id:
             run([adb, "-s", args.serial, "uninstall", test_id])
         if app_id:
@@ -122,6 +136,12 @@ def main() -> int:
         summary = {"passed": sum(r["status"] == "pass" for r in rows), "failed": sum(r["status"] == "fail" for r in rows), "notScored": sum(r["status"] == "not_scored" for r in rows), "total": len(rows)}
         report = {"schemaVersion": 1, "taskId": contract["taskId"], "platform": "android", "role": args.role, "observationMode": "runtime_state_transition", "runtime": "application-owned focused runtime on Android API37 ART", "device": {"serial": args.serial, "apiLevel": 37 if ready else None}, "codeGeneration": {"passed": True, "changedProductionFiles": []}, "compile": {"passed": bool(app_apks and test_apks), "command": ["bash", "build.sh"], "artifacts": [artifact(project, p) for p in (app_apks[-1], test_apks[-1])] if app_apks and test_apks else []}, "semantic": {"cases": rows, "summary": summary}, "provenance": {"sourceManifest": artifact(project, project / "upstream-source-manifest.json") if (project / "upstream-source-manifest.json").is_file() else None}, "diagnostics": {"adapter": "ready" if summary["notScored"] == 0 else "incomplete", "transport": "adb_instrumentation" if ready else "unavailable", "sourceIntegrity": "passed" if not integrity else integrity, "bindingErrors": binding_errors, "installErrors": install_errors, "sourcePatternScoring": False, "roleMarkerUsedForVerdict": False}}
         args.output.parent.mkdir(parents=True, exist_ok=True)
+        raw = args.output.with_suffix('.raw.json')
+        raw.write_text(json.dumps({'episodes': raw_episodes}, indent=2), encoding='utf-8')
+        report['diagnostics']['rawEvidence'] = {'path': raw.name, 'sha256': hashlib.sha256(raw.read_bytes()).hexdigest()}
+        cp_summary, cp_rows = score_checkpoints(contract['checkpoints'], rows)
+        report['semantic']['checkpointSummary'] = cp_summary
+        report['semantic']['taskCheckpoints'] = cp_rows
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(summary))
         valid = summary["notScored"] == 0 and ((args.role == "base" and summary["failed"] == len(rows)) or (args.role != "base" and summary["passed"] == len(rows)))

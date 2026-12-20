@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -14,9 +13,16 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'scripts'))
+import ltb_filelock as fcntl
+from ltb_filelock import lock_path
+from ltb_paths import hdc_bin
+from ltb_arkts_ui import tap_control
+from ltb_checkpoints import score_checkpoints
 
 
-DEFAULT_HDC = "/Users/z1an/Library/OpenHarmony/Sdk/23/toolchains/hdc"
+DEFAULT_HDC = str(hdc_bin())
 DEFAULT_TARGET = "127.0.0.1:10178"
 MARKER = "LTB_RUNTIME:"
 
@@ -139,6 +145,13 @@ def site_invariants(key: str, case: dict[str, Any], episode: dict[str, Any]) -> 
     if key == "restore_search_pin_mode":
         evidence = episode["runtimeEvidence"]
         return [evidence.get("pageRecreated") is True and state.get("searchQuery") == "needle" and state.get("actionMode") == "pin", not effect_names(effects) & {"writePinnedPreferences", "writeRecentPreferences"}, state.get("rowSelectionEnabled") is False]
+    if key == 'wpcom_only_mode_filter':
+        return [92 not in ids and ids == [91, 93], sections.get('pinned') == [91] and sections.get('all') == [93],
+                episode['after']['persistence'].get('persistedPinnedLocalIds') == [91] and not episode['after']['persistence'].get('persistedRecentLocalIds', [])]
+    if key == 'unpin_to_all_sorted':
+        return [state.get('persistedPinnedLocalIds') == [], ids == [36, 35] and sections.get('all') == [36, 35], len(ids) == len(set(ids)) == 2]
+    if key == 'select_existing_recent_reorder':
+        return [episode['after']['persistence'].get('persistedRecentLocalIds') == [48, 46, 47], ids == [45, 48, 46, 47] and len(set(ids)) == 4, sections.get('pinned') == [45] and 45 not in sections.get('recent', [])]
     return [state.get("selectionOutcome") == {"status": "selected", "localId": 82}, state.get("pinEditingVisible") is False and state.get("addSiteVisible") is False, effect_names(effects) == {"writeRecentPreferences", "publishSiteSelection", "closePicker"}]
 
 
@@ -167,6 +180,16 @@ def stats_invariants(key: str, case: dict[str, Any], episode: dict[str, Any]) ->
         return ["backgroundRevalidation" in methods, set(given.get("requestIdentity", {})) == {"surface", "siteId", "today", "period", "variant"}, state.get("views") == 7100 and state.get("needsRevalidation") is False]
     if key == "pull_refresh_inflight_isolation":
         return [effects and effects[0].get("name") == "invalidateCachedStatsBeforeRefresh", "storeOlderRequestResult" not in names, state.get("refreshingAfterCompletion") is False and state.get("visibleViews") == 7200]
+    if key == "metric_reselect_same_noop":
+        return [state.get("persistedMetric") == case["given"].get("persistedMetric"), "fetchStatsForPeriod" not in names, state.get("chartState") == "loaded"]
+    if key == "bar_tap_toggle_clear":
+        data = state.get("loadedPeriodData", {})
+        current = sum(p.get("views", 0) for p in data.get("points", []))
+        previous = sum(p.get("views", 0) for p in data.get("previousPoints", []))
+        return [state.get("selectedBar") is None and state.get("effectivePeriod") == state.get("committedPeriod"), state.get("chartHeader") == {"current": current, "previous": previous, "difference": current-previous} and state.get("bottomValues", {}).get("views") == current, "fetchStatsForPeriod" not in names]
+    if key == "foreground_error_retry_recovery":
+        before = episode["before"]["state"]
+        return [before.get("initialChartState") == "error" and before.get("initialBottomStatsState") == "hidden", state.get("periodFetchCount") == 2 and "fetchStatsForPeriod" in names and state.get("bottomStatsState") == "loaded", state.get("chartState") == "loaded" and state.get("period") == case["given"].get("period")]
     regions = state.get("regions", {})
     return [regions.get("isPlanGated") is True and case["given"].get("userCanViewStats") is True, not (regions.get("isPlanGated") and regions.get("isAuthError")), state.get("countriesStatePreserved") == case["given"].get("countriesState")]
 
@@ -181,7 +204,7 @@ def invariant_checks(task_id: str, case: dict[str, Any], episode: dict[str, Any]
     ]
 
 
-def collect_episode(hdc: str, target: str, bundle: str, key: str) -> dict[str, Any]:
+def collect_episode(hdc: str, target: str, bundle: str, key: str, evidence_dir: Path) -> dict[str, Any]:
     token = uuid.uuid4().hex
     prefix = f"{MARKER}{token}:"
     run([hdc, "-t", target, "shell", "aa", "force-stop", bundle], check=False)
@@ -192,12 +215,24 @@ def collect_episode(hdc: str, target: str, bundle: str, key: str) -> dict[str, A
     ], check=False)
     if started.returncode != 0 or "successfully" not in (started.stdout + started.stderr):
         raise RuntimeError(f"ability start failed: {(started.stdout + started.stderr).strip()}")
-    deadline = time.monotonic() + 20
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    interactions = []
+    seen = set()
+    deadline = time.monotonic() + 100
     last_log = ""
     while time.monotonic() < deadline:
         time.sleep(0.35)
-        captured = run([hdc, "-t", target, "shell", "hilog", "-x", "-T", "LTBObserver"], check=False)
+        captured = run([hdc, "-t", target, "shell", "hilog", "-x"], check=False)
         last_log = captured.stdout + captured.stderr
+        for line in last_log.splitlines():
+            if 'LTB_UI_REQUEST:' in line:
+                request = json.loads(line.split('LTB_UI_REQUEST:', 1)[1])
+                sequence = request['sequence']
+                if sequence not in seen:
+                    seen.add(sequence)
+                    action = tap_control(hdc, target, request['control'], request['name'],
+                        evidence_dir / f'{key}-{sequence}.layout.json', action_type=request['kind'], text_value=request.get('text', ''))
+                    interactions.append(action)
         chunks: dict[int, str] = {}
         total: int | None = None
         for line in last_log.splitlines():
@@ -216,6 +251,10 @@ def collect_episode(hdc: str, target: str, bundle: str, key: str) -> dict[str, A
             episode = json.loads(payload["episodeJson"])
             if episode.get("caseKey") != key:
                 raise RuntimeError("runtime episode case key differs from requested case")
+            episode['uiInteractions'] = interactions
+            episode['uiInteractionMode'] = 'real_ui'
+            (evidence_dir / f'{key}.hilog.txt').write_text(last_log, encoding='utf-8')
+            (evidence_dir / f'{key}.episode.json').write_text(json.dumps(episode, indent=2), encoding='utf-8')
             return episode
     diagnostic = "\n".join(line for line in last_log.splitlines() if "LTB" in line)[-4000:]
     raise RuntimeError(f"API23 page-owner episode timed out for {key}; {diagnostic}")
@@ -255,12 +294,12 @@ def main() -> int:
     installed = False
     error = ""
     suffix = hashlib.sha256(args.target.encode("utf-8")).hexdigest()[:16]
-    legacy = Path("/tmp/long-term-benchmark-arkts-device.lock").open("a+")
-    target_lock = Path(f"/tmp/ltb-arkts-device-{suffix}").open("a+")
+    legacy = lock_path("long-term-benchmark-arkts-device.lock").open("a+")
+    target_lock = lock_path(f"ltb-arkts-device-{suffix}").open("a+")
     fcntl.flock(legacy.fileno(), fcntl.LOCK_EX)
     fcntl.flock(target_lock.fileno(), fcntl.LOCK_EX)
     try:
-        validate_bindings(migration, contract)
+        bindings = validate_bindings(migration, contract)
         sources = source_inventory(project)
         hap = find_hap(project)
         listed = run([args.hdc, "list", "targets"]).stdout.split()
@@ -280,7 +319,7 @@ def main() -> int:
         recreate_key = "restore_search_pin_mode" if contract["taskId"] == "03_site_picker" else "period_origin_restore"
         for case in contract["cases"]:
             try:
-                episode = collect_episode(args.hdc, args.target, bundle, case["key"])
+                episode = collect_episode(args.hdc, args.target, bundle, case["key"], output.with_suffix(".evidence"))
                 evidence = episode.get("runtimeEvidence", {})
                 boundary = [
                     ("canonical given is evaluator supplied", episode.get("given") == case.get("given") and episode.get("givenEstablished") is True),
@@ -294,12 +333,29 @@ def main() -> int:
                 ]
                 if case["key"] == recreate_key:
                     boundary.append(("canonical recreation mounts a new Index owner", evidence.get("pageRecreated") is True and evidence.get("previousPageOwnerId") != evidence.get("pageOwnerId") and evidence.get("previousControllerOwnerId") != evidence.get("controllerOwnerId")))
+                if bindings.get('uiInteractionMode') == 'real_ui':
+                    expected_steps = list(case['given'].get('givenEstablishedBy', [])) + [case['event']]
+                    external = {'recreatePicker'}
+                    if contract['taskId'] == '04_new_stats':
+                        external = {'loadPeriodData', 'revisitStatsSurface', 'backgroundRevalidation', 'recreateStatsSurface'}
+                    expected_names = [step['name'] for step in expected_steps if step['name'] not in external]
+                    if contract['taskId'] == '04_new_stats' and args.role == 'base':
+                        expected_names = ['openStats']
+                    interactions = episode.get('uiInteractions', [])
+                    boundary.append(('all canonical user inputs use visible UI controls',
+                        [row['step'] for row in interactions] == expected_names and
+                        all(row.get('found') and row.get('performed') for row in interactions)))
+                if contract['taskId'] == '04_new_stats' and args.role == 'base':
+                    ui = episode.get('uiInteractions', [])
+                    if len(ui) != 1 or ui[0].get('step') != 'openStats' or not ui[0].get('performed'):
+                        raise RuntimeError('legacy stats common entry did not receive real input')
                 checks = invariant_checks(contract["taskId"], case, episode)
                 observed = episode["observed"]
                 passed = exact_observation(case, observed) and all(check["passed"] for check in checks) and all(value for _, value in boundary)
                 rows.append({
                     "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
                     "status": "pass" if passed else "fail", "productionSources": sources,
+                    "checkpointId": case.get("checkpointId"), "uiInteractions": episode.get("uiInteractions", []),
                     "productionBodies": episode.get("invokedProductionMethods", []),
                     "checkpoints": [{"label": "given", "state": case["given"]}, {"label": "before", "state": episode["before"]}, {"label": "event", "state": case["event"]}, {"label": "after", "state": episode["after"]}],
                     "observed": observed, "effects": observed.get("effects", []),
@@ -342,6 +398,9 @@ def main() -> int:
             "binding": "ready" if not error else "unavailable", "setupError": error or None,
         },
     }
+    cp_summary, cp_rows = score_checkpoints(contract['checkpoints'], rows)
+    report['semantic']['checkpointSummary'] = cp_summary
+    report['semantic']['taskCheckpoints'] = cp_rows
     write_report(output, report)
     return 0 if semantic["notScored"] == 0 else 2
 

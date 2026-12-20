@@ -2,6 +2,12 @@ package org.wordpress.android.support.unified.ui
 
 import android.net.Uri
 import android.os.Bundle
+import android.view.Window
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
@@ -29,12 +35,14 @@ class SupportRuntimeOwnerActivity : ComponentActivity() {
     internal val surface: String get() = root.contentDescription.toString()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
-        root = FrameLayout(this).apply { contentDescription = SURFACE }
+        root = FrameLayout(this).apply { contentDescription = SURFACE; fitsSystemWindows = true }
         detailView = ComposeView(this)
         root.addView(detailView)
         setContentView(root)
         viewModel
+        renderSelectedDetail()
         generation = generations.incrementAndGet()
         current = this
         callLog += "SupportRuntimeOwnerActivity.onCreate"
@@ -97,6 +105,19 @@ class SupportRuntimeOwnerActivity : ComponentActivity() {
             val loading by viewModel.isLoadingConversation.collectAsState()
             val sending by viewModel.isSendingReply.collectAsState()
             val replyForm by viewModel.replyFormState.collectAsState()
+            val conversations by viewModel.conversations.collectAsState()
+            if (conversation == null) {
+                MaterialTheme {
+                    Column(Modifier.fillMaxSize()) {
+                        Text("Get help")
+                        Button(onClick = ::createBotConversation) { Text("New bot") }
+                        Button(onClick = ::retryConversations) { Text("Retry") }
+                        for (item in conversations) {
+                            Button(onClick = { openConversation(item.id) }) { Text("Conversation ${item.id}") }
+                        }
+                    }
+                }
+            }
             conversation?.let { value ->
                 MaterialTheme {
                     UnifiedConversationDetailScreen(
@@ -106,18 +127,20 @@ class SupportRuntimeOwnerActivity : ComponentActivity() {
                         isSendingReply = sending,
                         userName = viewModel.userInfo.value.userName,
                         onBackClick = viewModel::onBackClick,
-                        onSendReply = viewModel::sendReply,
+                        onSendReply = ::sendReply,
                         onDownloadAttachment = {},
                         authorizationHeader = viewModel.getAuthorizationHeader(),
                         videoDownloadState = VideoDownloadState.Idle,
                         onStartVideoDownload = {},
                         onResetVideoDownloadState = {},
                         replyFormState = replyForm,
-                        onReplyMessageChange = viewModel::updateReplyMessage,
-                        onReplyIncludeAppLogsChange = viewModel::updateReplyIncludeAppLogs,
-                        onReplyBottomSheetVisibilityChange = viewModel::updateReplyBottomSheetVisibility,
+                        onReplyMessageChange = ::updateReplyMessage,
+                        onReplyIncludeAppLogsChange = ::updateReplyIncludeAppLogs,
+                        onReplyBottomSheetVisibilityChange = ::updateReplySheetVisibility,
                         attachmentActionsListener = object : AttachmentActionsListener {
-                            override fun onAddImageClick() = Unit
+                            override fun onAddImageClick() {
+                                SupportRuntimeOwnerDependencies.pickAttachments?.let { picker -> addReplyAttachments(picker()) }
+                            }
                             override fun onRemoveImage(uri: Uri) = viewModel.removeReplyAttachment(uri)
                         },
                     )
@@ -135,5 +158,6 @@ class SupportRuntimeOwnerActivity : ComponentActivity() {
 }
 
 internal object SupportRuntimeOwnerDependencies {
+    @Volatile var pickAttachments: (() -> List<Uri>)? = null
     @Volatile var factory: ViewModelProvider.Factory? = null
 }

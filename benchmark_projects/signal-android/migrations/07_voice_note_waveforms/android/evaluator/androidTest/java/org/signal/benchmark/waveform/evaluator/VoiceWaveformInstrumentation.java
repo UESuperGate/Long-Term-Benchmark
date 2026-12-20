@@ -35,8 +35,11 @@ public final class VoiceWaveformInstrumentation extends Instrumentation {
       onMain(() -> target.prepare(given));
       WaveformPageOwner owner = activity.owner();
       JSONObject before = owner.snapshot();
+      org.json.JSONArray interactions = new org.json.JSONArray();
       AtomicReference<JSONObject> checkpoint = new AtomicReference<>(new JSONObject());
-      switch (key) {
+      if (event.optString("name").equals("requestRenderableWaveform")) {
+        interactions.put(clickPreview(target, event.optString("name")));
+      } else switch (key) {
         case "generate_upload_ready_waveform" -> onMain(() -> owner.generateWaveform(fullScale(), 2_000_000L));
         case "audio_upload_waits_for_waveform" -> {
           onMain(owner::startUploadGraph);
@@ -51,18 +54,17 @@ public final class VoiceWaveformInstrumentation extends Instrumentation {
         case "outgoing_pointer_carries_waveform" -> onMain(owner::serializeOutgoingPointer);
         case "reject_oversized_remote_waveform" -> onMain(owner::validateIncomingEnvelope);
         case "persist_valid_sender_waveform" -> onMain(owner::importIncomingAttachment);
-        case "resample_sender_waveform_without_media" -> onMain(() -> owner.requestRenderableWaveform(fullScale(), 10_000_000L));
-        case "regenerate_stale_local_waveform" -> onMain(() -> owner.requestRenderableWaveform(fullScale(), 2_000_000L));
-        case "recover_empty_generation_placeholder" -> onMain(() -> owner.requestRenderableWaveform(silenceThenFullScale(), 4_000_000L));
         case "backup_round_trip_sender_waveform" -> onMain(owner::backupRestoreAndRender);
         case "generate_half_silence_waveform" -> onMain(() -> owner.generateWaveform(silenceThenFullScale(), 4_000_000L));
         case "persist_max_size_sender_waveform" -> onMain(owner::importIncomingAttachment);
-        case "cache_hit_local_100bar_resamples_to_46" -> onMain(() -> owner.requestRenderableWaveform(fullScale(), 5_000_000L));
         default -> throw new IllegalArgumentException("Unknown evaluator case: " + key);
       }
       onMain(target::syncSurface);
       JSONObject after = owner.snapshot();
       JSONObject episode = new JSONObject()
+          .put("uiInteractionMode", "real_ui")
+          .put("uiInteractions", interactions)
+          .put("activityMounted", !target.isFinishing() && !target.isDestroyed())
           .put("schemaVersion", 1)
           .put("taskId", "07_voice_note_waveforms")
           .put("key", key)
@@ -88,6 +90,32 @@ public final class VoiceWaveformInstrumentation extends Instrumentation {
       result.putString("error", error.toString());
       finish(1, result);
     }
+  }
+
+  private JSONObject clickPreview(VoiceWaveformActivity activity, String step) throws Exception {
+    waitForIdleSync();
+    android.os.SystemClock.sleep(150);
+    AtomicReference<android.view.View> selected = new AtomicReference<>();
+    onMain(() -> selected.set(activity.getWindow().getDecorView().findViewWithTag("waveform_preview_btn")));
+    android.view.View view = selected.get();
+    JSONObject row = new JSONObject().put("step", step).put("targetId", "waveform_preview_btn").put("mode", "android_touch").put("found", false).put("performed", false);
+    android.graphics.Rect rect = new android.graphics.Rect();
+    if (view == null || !view.isShown() || !view.isEnabled() || !view.isClickable() || !view.getGlobalVisibleRect(rect)) return row;
+    row.put("found", true);
+    int x = rect.centerX(), y = rect.centerY();
+    // The page's only overlapping surfaces are system bars, excluded by WindowInsets above.
+    long now = android.os.SystemClock.uptimeMillis();
+    android.view.MotionEvent down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, x, y, 0);
+    android.view.MotionEvent up = android.view.MotionEvent.obtain(now, now + 70, android.view.MotionEvent.ACTION_UP, x, y, 0);
+    down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+    up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+    try {
+      boolean pressed = getUiAutomation().injectInputEvent(down, true);
+      boolean released = getUiAutomation().injectInputEvent(up, true);
+      row.put("performed", pressed && released).put("x", x).put("y", y);
+    } finally { down.recycle(); up.recycle(); }
+    waitForIdleSync();
+    return row;
   }
 
   private String required(String name) {

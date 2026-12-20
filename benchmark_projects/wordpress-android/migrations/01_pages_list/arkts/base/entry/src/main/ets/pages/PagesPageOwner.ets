@@ -8,6 +8,7 @@ import {
 } from '../features/PagesController';
 
 export class LegacyPagesPageOwner {
+  revision: number = 0;
   readonly ownerId: string;
   readonly controllerId: string;
   readonly controller: LegacyPagesController = new LegacyPagesController();
@@ -19,7 +20,7 @@ export class LegacyPagesPageOwner {
 
   aboutToAppear(): void { this.controller.open(); }
   store(): LegacyPagesStore { return this.controller.store; }
-  openPages(): void { this.controller.open(); }
+  openPages(): void { this.controller.open(); this.revision++; }
 }
 
 export class LegacyPagesPageRuntime {

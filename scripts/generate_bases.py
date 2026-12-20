@@ -259,7 +259,7 @@ export default {
 }
 """
 
-    local_properties = """sdk.dir=C:/Users/xiexi/AppData/Local/OpenHarmony/Sdk
+    local_properties = """sdk.dir=D:/Envs/OpenHarmony/Sdk
 """
 
     app_json = f"""{{

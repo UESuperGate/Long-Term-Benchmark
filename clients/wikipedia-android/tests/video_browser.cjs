@@ -1,0 +1,24 @@
+'use strict';
+// Actual browser decoding of public video; this is not native-device evidence.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
+const root=path.resolve(__dirname,'../../..'),ts=require('C:/Program Files/Huawei/DevEco Studio/tools/hvigor/hvigor/node_modules/typescript');
+const {chromium}=require(path.join(root,'_sources/wordpress-gutenberg-mobile-v11070/gutenberg/node_modules/playwright-core'));
+const cache=new Map();function load(name){const file=path.join(root,'clients/wikipedia-android/harmony/entry/src/main/ets/core',name+'.ts');if(cache.has(file))return cache.get(file);const exports={};cache.set(file,exports);new Function('exports','require',ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText)(exports,n=>load(n.replace(/^\.\//,'')));return exports;}
+async function main(){
+ const out=path.resolve(process.argv[2]);fs.mkdirSync(out,{recursive:false});const report={passed:false,agentResult:false,scope:'Actual Chromium HTMLMediaElement decoding with production seek script; not Harmony native evidence'};let browser;
+ try{
+  const fixture=fs.readFileSync(path.join(root,'audits/wikipedia_full_migration_20261210/media-video-protocol-v1/videoinfo.json'));report.protocolSha256=crypto.createHash('sha256').update(fixture).digest('hex');
+  const info=JSON.parse(fixture).query.pages[0].videoinfo[0],player=load('VideoPlayer'),url=load('Media').mediaVideo(info);report.url=url;assert(url.endsWith('480p.vp9.webm'));
+  const html=player.videoHtml(url);fs.writeFileSync(path.join(out,'player.html'),html);report.htmlSha256=crypto.createHash('sha256').update(html).digest('hex');
+  browser=await chromium.launch({executablePath:'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true,args:['--autoplay-policy=no-user-gesture-required']});report.browser=browser.version();
+  const page=await browser.newPage({viewport:{width:854,height:480}});report.events=[];report.console=[];page.on('console',m=>report.console.push(m.text()));await page.exposeFunction('captureVideo',value=>report.events.push(JSON.parse(value)));await page.addInitScript(()=>{window.WikipediaMediaBridge={postMessage(value){window.captureVideo(value);}};});await page.route('https://wikipedia-media.local/',route=>route.fulfill({body:html,contentType:'text/html'}));
+  await page.goto('https://wikipedia-media.local/',{waitUntil:'domcontentloaded'});let deadline=Date.now()+90000;while(Date.now()<deadline){const ready=await page.evaluate(()=>{const v=document.getElementById('video');return v.currentTime>=3&&v.videoWidth>0;});if(ready)break;await page.waitForTimeout(500);}
+  report.playing=await page.evaluate(()=>{const v=document.getElementById('video');return {time:v.currentTime,width:v.videoWidth,height:v.videoHeight,paused:v.paused,frames:v.getVideoPlaybackQuality().totalVideoFrames};});assert(report.playing.frames>0&&report.playing.time>=3);await page.screenshot({path:path.join(out,'playing.png')});
+  await page.evaluate(()=>document.getElementById('video').pause());const before=await page.evaluate(()=>document.getElementById('video').currentTime);await page.waitForTimeout(1500);assert.equal(await page.evaluate(()=>document.getElementById('video').currentTime),before);report.paused=true;
+  const seekBefore=await page.evaluate(()=>document.getElementById('video').currentTime);await page.evaluate(player.videoSeekScript(10));deadline=Date.now()+30000;while(Date.now()<deadline){const t=await page.evaluate(()=>document.getElementById('video').currentTime);if(t>=seekBefore+9)break;await page.waitForTimeout(200);}
+  const seekAfter=await page.evaluate(()=>document.getElementById('video').currentTime);assert(seekAfter>=seekBefore+9 && seekAfter<=seekBefore+12);report.relativeSeek={before:seekBefore,after:seekAfter};assert(report.events.some(e=>e.type==='seeked'));report.seekedEvent=true;
+  await page.evaluate(()=>{const v=document.getElementById('video');v.currentTime=15;return v.play();});deadline=Date.now()+60000;while(Date.now()<deadline && await page.evaluate(()=>document.getElementById('video').currentTime)<=17)await page.waitForTimeout(500);assert(await page.evaluate(()=>document.getElementById('video').currentTime)>17);report.seekAndResume=true;
+  assert.match(player.videoToggleFullscreenScript(),/requestFullscreen/);report.fullscreenScriptPresent=true;report.passed=true;
+ }catch(error){report.error=String(error);throw error;}finally{if(browser)await browser.close();const source=fs.readFileSync(__filename);fs.writeFileSync(path.join(out,'test-source.cjs'),source);report.testSourceSha256=crypto.createHash('sha256').update(source).digest('hex');fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

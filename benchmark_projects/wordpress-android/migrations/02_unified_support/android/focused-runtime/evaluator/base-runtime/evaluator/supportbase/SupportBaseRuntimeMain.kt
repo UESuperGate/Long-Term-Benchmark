@@ -1,6 +1,10 @@
 package evaluator.support
 
 import android.app.Instrumentation
+import android.view.ViewGroup
+import android.view.MotionEvent
+import android.view.InputDevice
+import android.os.SystemClock
 import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -26,6 +30,21 @@ fun runCase(key: String, instrumentation: Instrumentation): String {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val owner = instrumentation.startActivitySync(intent) as SupportBaseOwnerActivity
     instrumentation.waitForIdleSync()
+    Thread.sleep(200)
+    var x = 0f; var y = 0f
+    instrumentation.runOnMainSync {
+        val target = (owner.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as ViewGroup).getChildAt(0)
+        check(target.isShown && target.isEnabled)
+        val xy = IntArray(2); target.getLocationOnScreen(xy)
+        x = xy[0] + target.width / 2f; y = xy[1] + target.height / 2f
+    }
+    val now = SystemClock.uptimeMillis()
+    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+        val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, x, y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        check(instrumentation.uiAutomation.injectInputEvent(event, true)); event.recycle()
+    }
+    instrumentation.waitForIdleSync(); check(owner.commonEntryClicked)
     val visibility = owner.viewModel.optionsVisibility.value
     val observed = JsonObject(mapOf(
         "surface" to JsonPrimitive(owner.surface),
@@ -40,6 +59,8 @@ fun runCase(key: String, instrumentation: Instrumentation): String {
     SupportBaseOwnerDependencies.factory = null
     return JsonObject(mapOf(
         "key" to JsonPrimitive(key),
+        "uiInteractionMode" to JsonPrimitive("real_ui"),
+        "uiInteractions" to JsonArray(listOf(JsonObject(mapOf("targetId" to JsonPrimitive("open-support"), "found" to JsonPrimitive(true), "performed" to JsonPrimitive(owner.commonEntryClicked))))),
         "before" to JsonObject(mapOf("initialized" to JsonPrimitive(false))),
         "after" to JsonObject(mapOf("initialized" to JsonPrimitive(true))),
         "observed" to observed,

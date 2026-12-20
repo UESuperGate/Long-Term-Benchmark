@@ -18,7 +18,16 @@ class ItemChooseSiteBinding private constructor(val root: LinearLayout) {
     val textDomain = TextView(root.context)
     val pin = ImageButton(root.context)
     val layoutContainer = LinearLayout(root.context)
-    init { layoutContainer.addView(avatar); layoutContainer.addView(textTitle); layoutContainer.addView(textDomain); layoutContainer.addView(pin); root.addView(header); root.addView(layoutContainer) }
+    init {
+        root.orientation = LinearLayout.VERTICAL
+        layoutContainer.orientation = LinearLayout.HORIZONTAL
+        layoutContainer.minimumHeight = 64
+        layoutContainer.addView(avatar, LinearLayout.LayoutParams(40, 40))
+        layoutContainer.addView(textTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        layoutContainer.addView(textDomain, LinearLayout.LayoutParams(0, -2, 1f))
+        layoutContainer.addView(pin, LinearLayout.LayoutParams(64, 64))
+        root.addView(header); root.addView(layoutContainer, LinearLayout.LayoutParams(-1, -2))
+    }
     companion object {
         fun inflate(inflater: LayoutInflater, parent: ViewGroup, attach: Boolean): ItemChooseSiteBinding =
             ItemChooseSiteBinding(LinearLayout(parent.context)).also { if (attach) parent.addView(it.root) }

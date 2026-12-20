@@ -50,7 +50,12 @@ export async function runSemanticCase(key: string, recreator?: PageRecreator): P
     await recreator.recreate();
     observedOwner = await LegacySupportPageRuntime.waitForOwnerAfter(owner.ownerId);
   }
-  observedOwner.openSupport();
+  const revision = observedOwner.revision;
+  console.info('LTB_UI_REQUEST:' + JSON.stringify({ sequence: 1, control: 'open-support', kind: 'click', text: '' }));
+  for (let attempt = 0; observedOwner.revision === revision && attempt < 400; attempt++) {
+    await new Promise<void>((resolve) => { setTimeout(() => resolve(), 25); });
+  }
+  if (observedOwner.revision === revision) throw new Error('Legacy support common entry not clicked');
   const after: LegacySnapshot = { surface: observedOwner.store().surface, entries: observedOwner.store().entries.slice() };
   const observed: LegacyObserved = { surface: observedOwner.store().surface,
     availableActions: observedOwner.store().entries.slice(), targetFeatureReached: false };

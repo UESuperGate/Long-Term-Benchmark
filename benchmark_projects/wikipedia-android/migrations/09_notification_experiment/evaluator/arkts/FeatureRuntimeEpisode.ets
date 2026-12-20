@@ -1,36 +1,252 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FeatureEffect, FeatureInput, FeatureLeaf, FeaturePageOwner } from '../integration/FeaturePageIntegration';
+import { CASES } from './CaseData';
+import { FeatureRuntimeLaunch } from './FeatureRuntimeLaunch';
 
-interface Snapshot { featureAvailable: boolean; state: Record<string, Object>; persistence: Record<string, Object>; effects: FeatureEffect[]; pageOwnerId: string; }
-class RecordingLeaf implements FeatureLeaf { effects: FeatureEffect[] = []; emit(effect: FeatureEffect): void { this.effects.push(JSON.parse(JSON.stringify(effect)) as FeatureEffect); } }
-function record(value: string): Record<string, Object> { return JSON.parse(value) as Record<string, Object>; }
-function inputFor(key: string): Record<string, Object> {
-  if (key === 'supported_language_eligible') return record('{"given":{"sessionId":"ne-01","state":{"surface":"settings"},"persistence":{"testActive":true,"rescheduled":false,"notificationEnabled":true},"external":{"language":"en","supportedLanguages":["en","fr"]}},"event":{"name":"evaluateEligibility"}}');
-  if (key === 'unsupported_language_ineligible') return record('{"given":{"sessionId":"ne-02","state":{"surface":"settings"},"persistence":{"testActive":true,"rescheduled":false,"notificationEnabled":true},"external":{"language":"de","supportedLanguages":["en","fr"]}},"event":{"name":"evaluateEligibility"}}');
-  if (key === 'enrolled_user_survives_language_change') return record('{"given":{"sessionId":"ne-03","state":{"surface":"settings"},"persistence":{"testActive":true,"rescheduled":true,"notificationEnabled":true},"external":{"language":"de","supportedLanguages":["en","fr"]}},"event":{"name":"evaluateEligibility"}}');
-  if (key === 'control_group_not_enabled') return record('{"given":{"sessionId":"ne-04","state":{"surface":"settings"},"persistence":{"testActive":true,"notificationEnabled":true},"external":{"language":"en","supportedLanguages":["en"],"group":"control"}},"event":{"name":"evaluateExperimentEnabled"}}');
-  if (key === 'treatment_group_enabled') return record('{"given":{"sessionId":"ne-05","state":{"surface":"settings"},"persistence":{"testActive":true,"notificationEnabled":true},"external":{"language":"en","supportedLanguages":["en"],"group":"treatment"}},"event":{"name":"evaluateExperimentEnabled"}}');
-  if (key === 'schedule_before_monday_send') return record('{"given":{"sessionId":"ne-06","state":{"surface":"main"},"persistence":{},"external":{}},"event":{"name":"scheduleExperimentNotification","now":"2026-10-26T09:00:00-04:00[America/New_York]","fromFiredAlarm":false}}');
-  if (key === 'schedule_after_monday_send') return record('{"given":{"sessionId":"ne-07","state":{"surface":"main"},"persistence":{},"external":{}},"event":{"name":"scheduleExperimentNotification","now":"2026-10-26T18:00:00-04:00[America/New_York]","fromFiredAlarm":false}}');
-  if (key === 'fired_alarm_skips_same_day') return record('{"given":{"sessionId":"ne-08","state":{"surface":"main"},"persistence":{},"external":{}},"event":{"name":"scheduleExperimentNotification","now":"2026-10-26T15:00:00-04:00[America/New_York]","fromFiredAlarm":true}}');
-  if (key === 'post_failure_withholds_exposure') return record('{"given":{"sessionId":"ne-09","state":{"surface":"main"},"persistence":{"resetRecommendedReadingList":false},"external":{"notificationPostResult":"failure","group":"treatment","discoverSource":"interests","articleTitle":"Mars"}},"event":{"name":"showExperimentNotification"}}');
-  if (key === 'retry_post_sends_exposure') return record('{"given":{"sessionId":"ne-10","state":{"surface":"main","postError":"notification_service_rejected","retryVisible":true},"persistence":{"resetRecommendedReadingList":true},"external":{"notificationPostResult":"success","group":"treatment","discoverSource":"interests","articleTitle":"Mars"}},"event":{"name":"retryExperimentNotification"}}');
-  if (key === 'notifications_disabled_ineligible') return record('{"given":{"sessionId":"ne-11","state":{"surface":"settings"},"persistence":{"testActive":true,"rescheduled":false,"notificationEnabled":false},"external":{"language":"en","supportedLanguages":["en","fr"]}},"event":{"name":"evaluateEligibility"}}');
-  if (key === 'ineligible_treatment_not_enabled') return record('{"given":{"sessionId":"ne-12","state":{"surface":"settings"},"persistence":{"testActive":true,"notificationEnabled":false},"external":{"language":"en","supportedLanguages":["en","fr"],"group":"treatment"}},"event":{"name":"evaluateExperimentEnabled"}}');
-  if (key === 'default_group_falls_back_to_control') return record('{"given":{"sessionId":"ne-13","state":{"surface":"settings"},"persistence":{"testActive":true,"notificationEnabled":true},"external":{"language":"en","supportedLanguages":["en","fr"]}},"event":{"name":"evaluateExperimentEnabled"}}');
-  if (key === 'non_monday_schedules_next_monday') return record('{"given":{"sessionId":"ne-14","state":{"surface":"main"},"persistence":{},"external":{}},"event":{"name":"scheduleExperimentNotification","now":"2026-10-21T10:00:00-04:00[America/New_York]","fromFiredAlarm":false}}');
-  throw new Error('unknown case ' + key);
+interface Snapshot {
+  featureAvailable: boolean;
+  state: Record<string, Object>;
+  persistence: Record<string, Object>;
+  effects: FeatureEffect[];
+  pageOwnerId: string;
 }
-function clone(value: Record<string, Object>): Record<string, Object> { return JSON.parse(JSON.stringify(value)) as Record<string, Object>; }
 
-export async function runFeatureEpisode(context: common.UIAbilityContext, key: string, owner: FeaturePageOwner): Promise<Record<string, Object>> {
-  const input = inputFor(key);
-  const given = clone(input['given'] as Record<string, Object>); const event = clone(input['event'] as Record<string, Object>); const leaf = new RecordingLeaf();
-  const featureInput: FeatureInput = { sessionId: String(given['sessionId']), state: clone(given['state'] as Record<string, Object>), persistence: clone(given['persistence'] as Record<string, Object>), external: clone(given['external'] as Record<string, Object>), leaf };
-  await owner.mount(context, featureInput); const before: Snapshot = { featureAvailable: owner.featureAvailable(), state: owner.currentState(), persistence: owner.currentPersistence(), effects: [] as FeatureEffect[], pageOwnerId: owner.ownerId() };
-  await owner.dispatch(event); const reopened = await preferences.getPreferences(context, '09_notification_experiment'); const persisted = JSON.parse(String(await reopened.get('snapshot', '{}'))) as Record<string, Object>;
-  const after: Snapshot = { featureAvailable: owner.featureAvailable(), state: owner.currentState(), persistence: owner.currentPersistence(), effects: leaf.effects, pageOwnerId: owner.ownerId() };
-  const episode: Record<string, Object> = { 'schemaVersion': 2, 'taskId': '09_notification_experiment', 'caseKey': key, 'given': given, 'event': event, 'givenEstablished': String(before.state['sessionId']) === String(given['sessionId']), 'commonEntryObserved': true, 'entryOwner': 'Index.FeaturePageOwner', 'before': before as Object, 'after': after as Object, 'observed': after as Object, 'invokedProductionMethods': ['mount', String(event['name'])], 'transitionExecuted': true, 'earlyExit': false, 'storageReopened': JSON.stringify(persisted) === JSON.stringify(after.persistence) };
-  return episode;
+class RecordingLeaf implements FeatureLeaf {
+  effects: FeatureEffect[] = [];
+
+  emit(effect: FeatureEffect): void {
+    this.effects.push(JSON.parse(JSON.stringify(effect)) as FeatureEffect);
+  }
+}
+
+interface ActiveSession {
+  context: common.UIAbilityContext;
+  owner: FeaturePageOwner;
+  key: string;
+  given: Record<string, Object>;
+  event: Record<string, Object>;
+  steps: Record<string, Object>[];
+  before: Snapshot;
+  leaf: RecordingLeaf;
+  frames: number;
+  error?: string;
+}
+
+let activeSession: ActiveSession | undefined = undefined;
+
+function emptyRecord(): Record<string, Object> {
+  return JSON.parse('{}') as Record<string, Object>;
+}
+
+function asRecord(value: Object | undefined): Record<string, Object> {
+  return value !== undefined && value !== null && !Array.isArray(value)
+    ? (value as Record<string, Object>)
+    : emptyRecord();
+}
+
+function clone(value: Record<string, Object>): Record<string, Object> {
+  return JSON.parse(JSON.stringify(value)) as Record<string, Object>;
+}
+
+function pause(ms: number): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function emitAck(token: string, status: string): void {
+  if (token.length > 0) {
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s', 'LTB_ACK:' + token + ':' + status);
+  }
+}
+
+function emitChunked(key: string, episode: Record<string, Object>): void {
+  const payload = encodeURIComponent(JSON.stringify(episode));
+  const size = 900;
+  const total = Math.max(1, Math.ceil(payload.length / size));
+  for (let index = 0; index < total; index += 1) {
+    const chunk = payload.substring(index * size, (index + 1) * size);
+    hilog.info(0x0000, 'LTB_RUNTIME', '%{public}s',
+      'LTB_RUNTIME_CHUNK:' + key + ':' + String(index) + ':' + String(total) + ':' + chunk);
+  }
+}
+
+function inputFor(key: string): Record<string, Object> {
+  const raw = CASES[key];
+  if (raw === undefined) {
+    throw new Error('unknown case ' + key);
+  }
+  return asRecord(raw);
+}
+
+export async function mountStep(
+  context: common.UIAbilityContext,
+  owner: FeaturePageOwner,
+  key: string,
+  token: string
+): Promise<void> {
+  try {
+    const input = inputFor(key);
+    const given = clone(asRecord(input['given']));
+    const event = clone(asRecord(input['event']));
+    const rawSteps = event['steps'];
+    const steps: Record<string, Object>[] = Array.isArray(rawSteps)
+      ? (rawSteps as Record<string, Object>[])
+      : [event];
+    const leaf = new RecordingLeaf();
+    const featureInput: FeatureInput = {
+      sessionId: String(given['sessionId'] ?? ''),
+      state: clone(asRecord(given['state'])),
+      persistence: clone(asRecord(given['persistence'])),
+      external: clone(asRecord(given['external'])),
+      leaf: leaf
+    };
+    await owner.mount(context, featureInput);
+    await pause(60);
+    const before: Snapshot = {
+      featureAvailable: owner.featureAvailable(),
+      state: owner.currentState(),
+      persistence: owner.currentPersistence(),
+      effects: [] as FeatureEffect[],
+      pageOwnerId: owner.ownerId()
+    };
+    activeSession = {
+      context: context,
+      owner: owner,
+      key: key,
+      given: given,
+      event: event,
+      steps: steps,
+      before: before,
+      leaf: leaf,
+      frames: 1
+    };
+    emitAck(token, 'OK');
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
+}
+
+export async function dispatchStep(key: string, stepIdx: number, token: string): Promise<void> {
+  try {
+    const session = activeSession;
+    if (session === undefined || session.key !== key) {
+      throw new Error('active owner mismatch for ' + key);
+    }
+    const step = session.steps[stepIdx];
+    if (step === undefined) {
+      throw new Error('missing step ' + String(stepIdx) + ' for ' + key);
+    }
+    if (session.error === undefined) {
+      try {
+        await session.owner.dispatch(clone(step));
+      } catch (err) {
+        const failure = err as Error;
+        session.error = failure.name + ': ' + failure.message;
+      }
+    }
+    session.frames += 1;
+    await pause(60);
+    emitAck(token, 'OK');
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
+}
+
+export async function finishStep(key: string, token: string): Promise<void> {
+  const session = activeSession;
+  if (session === undefined || session.key !== key) {
+    const errEp = emptyRecord();
+    errEp['schemaVersion'] = 2;
+    errEp['taskId'] = '09_notification_experiment';
+    errEp['caseKey'] = key;
+    errEp['mounted'] = false;
+    errEp['uiRendered'] = false;
+    errEp['error'] = 'active owner missing in finishStep for ' + key;
+    emitChunked(key, errEp);
+    emitAck(token, 'OK');
+    return;
+  }
+
+  try {
+    await pause(100);
+    const reopened = await preferences.getPreferences(session.context, '09_notification_experiment');
+    const persisted = JSON.parse(String(await reopened.get('snapshot', '{}'))) as Record<string, Object>;
+    const after: Snapshot = {
+      featureAvailable: session.owner.featureAvailable(),
+      state: session.owner.currentState(),
+      persistence: session.owner.currentPersistence(),
+      effects: session.leaf.effects,
+      pageOwnerId: session.owner.ownerId()
+    };
+    const rawInvoked = AppStorage.get<string>('appInvokedMethods');
+    const invoked: string[] = rawInvoked !== undefined ? (JSON.parse(rawInvoked) as string[]) : ['mount'];
+
+    const episode = emptyRecord();
+    episode['schemaVersion'] = 2;
+    episode['taskId'] = '09_notification_experiment';
+    episode['caseKey'] = key;
+    episode['given'] = session.given;
+    episode['event'] = session.event;
+    episode['givenEstablished'] = String(session.before.state['sessionId'] ?? '') === String(session.given['sessionId'] ?? '');
+    episode['mounted'] = true;
+    episode['uiRendered'] = true;
+    episode['renderedFrames'] = session.frames + 1;
+    episode['commonEntryObserved'] = true;
+    episode['entryOwner'] = 'Index.FeaturePageOwner';
+    episode['before'] = session.before as Object;
+    episode['after'] = after as Object;
+    episode['observed'] = after as Object;
+    episode['invokedProductionMethods'] = invoked;
+    episode['transitionExecuted'] = true;
+    episode['earlyExit'] = false;
+    episode['storageReopened'] = JSON.stringify(persisted) === JSON.stringify(after.persistence);
+    if (session.error !== undefined) {
+      episode['error'] = session.error;
+    }
+    emitChunked(key, episode);
+    emitAck(token, 'OK');
+  } catch (err) {
+    const failure = err as Error;
+    emitAck(token, 'ERR:' + failure.message);
+  }
+}
+
+export async function runFeatureRuntimeEntry(
+  context: common.UIAbilityContext,
+  owner: FeaturePageOwner
+): Promise<void> {
+  const action = FeatureRuntimeLaunch.action;
+  const key = FeatureRuntimeLaunch.caseKey;
+  const token = FeatureRuntimeLaunch.token;
+  FeatureRuntimeLaunch.action = '';
+  if (action === 'mount') {
+    await mountStep(context, owner, key, token);
+    return;
+  }
+  await mountStep(context, owner, key, '');
+  const session = activeSession;
+  if (session !== undefined) {
+    for (let i = 0; i < session.steps.length; i += 1) {
+      await dispatchStep(key, i, '');
+    }
+  }
+  await finishStep(key, token);
+}
+
+export async function handleFeatureRuntimeWant(): Promise<void> {
+  const action = FeatureRuntimeLaunch.action;
+  const key = FeatureRuntimeLaunch.caseKey;
+  const stepIdx = FeatureRuntimeLaunch.stepIdx;
+  const token = FeatureRuntimeLaunch.token;
+  FeatureRuntimeLaunch.action = '';
+  if (action === 'dispatch') {
+    await dispatchStep(key, stepIdx, token);
+  } else if (action === 'finish') {
+    await finishStep(key, token);
+  }
 }

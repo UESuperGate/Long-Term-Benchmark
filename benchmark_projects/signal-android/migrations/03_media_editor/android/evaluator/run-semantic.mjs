@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -11,7 +12,7 @@ const observationsPath = path.resolve(value('--observations'));
 const nativeDevice = optional('--native-device');
 const apk = optional('--apk');
 const probeCandidate = optional('--probe-candidate');
-const migration = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
+const migration = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const contract = JSON.parse(fs.readFileSync(path.join(migration, 'canonical', 'transitions.json'), 'utf8'));
 const manifestPath = optional('--source-manifest') ? path.resolve(optional('--source-manifest')) : path.join(project, 'IMMUTABLE_SOURCES.json');
 const sourceManifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf8')) : null;
@@ -33,7 +34,7 @@ const collectSources = directory => {
       if (entry.isDirectory()) visit(target);
       else if (/\.(?:kt|java)$/.test(entry.name)) {
         const bytes = fs.readFileSync(target);
-        const relative = path.relative(path.join(project, 'immutable-src'), target);
+        const relative = path.relative(path.join(project, 'immutable-src'), target).split(path.sep).join('/');
         const origin = sourceManifest?.files.find(item => item.path === relative);
         files.push({ path: relative, gitBlob: origin?.gitBlob ?? null, sha256: crypto.createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length });
       }

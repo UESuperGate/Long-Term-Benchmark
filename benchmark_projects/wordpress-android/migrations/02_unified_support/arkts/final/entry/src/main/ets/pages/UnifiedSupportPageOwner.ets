@@ -19,6 +19,8 @@ export interface RenderedAffordance {
 }
 
 export class UnifiedSupportPageOwner {
+  revision: number = 0;
+  private sending: Promise<boolean> = Promise.resolve(false);
   readonly ownerId: string;
   readonly controllerId: string;
   readonly controller: UnifiedSupportController;
@@ -33,27 +35,30 @@ export class UnifiedSupportPageOwner {
   aboutToAppear(): void { this.lifecycle = this.controller.open(); }
   async waitUntilReady(): Promise<void> { await this.lifecycle; }
   store(): UnifiedSupportStore { return this.controller.store; }
-  retryConversations(): Promise<boolean> { return this.controller.retry(); }
-  openConversation(id: number): Promise<boolean> { return this.controller.openConversation(id); }
-  createBotConversation(): void { this.controller.createNewBotConversation(); }
-  updateDraft(message: string): void { this.controller.updateDraft(message); }
-  updateAttachments(values: string[]): void { this.controller.updateAttachments(values); }
-  setIncludeAppLogs(value: boolean): void { this.controller.setIncludeAppLogs(value); }
-  setReplySheetVisible(value: boolean): void { this.controller.setReplySheetVisible(value); }
-  sendReply(message: string): Promise<boolean> { return this.controller.sendReply(message); }
-
-  renderedAffordances(): RenderedAffordance[] {
-    return this.controller.store.conversations.map((conversation: SupportConversation) => {
-      const state: DetailAffordance = this.controller.detailState(conversation);
-      const rendered: RenderedAffordance = {
-        id: conversation.id,
-        composer: state.composer,
-        typingIndicatorSupported: state.typingIndicatorSupported,
-        closedBanner: state.closedBanner
-      };
-      return rendered;
-    });
+  async retryConversations(): Promise<boolean> { const result = await this.controller.retry(); this.revision++; return result; }
+  async openConversation(id: number): Promise<boolean> { const result = await this.controller.openConversation(id); this.revision++; return result; }
+  createBotConversation(): void { this.controller.createNewBotConversation(); this.revision++; }
+  updateDraft(message: string): void { this.controller.updateDraft(message); this.revision++; }
+  updateAttachments(values: string[]): void { this.controller.updateAttachments(values); this.revision++; }
+  setIncludeAppLogs(value: boolean): void { this.controller.setIncludeAppLogs(value); this.revision++; }
+  setReplySheetVisible(value: boolean): void { this.controller.setReplySheetVisible(value); this.revision++; }
+  sendReply(message: string): Promise<boolean> {
+    this.sending = this.controller.sendReply(message); this.revision++; return this.sending;
   }
+  waitForSend(): Promise<boolean> { return this.sending; }
+  back(): void { this.controller.store.selected = undefined; this.revision++; }
+
+  private renderedDetails: RenderedAffordance[] = [];
+  recordRenderedDetail(composer: string, typing: boolean, closed: boolean): void {
+    const selected = this.store().selected;
+    if (selected === undefined) return;
+    const rendered: RenderedAffordance = { id: selected.id, composer: composer, typingIndicatorSupported: typing, closedBanner: closed };
+    const index = this.renderedDetails.findIndex((row: RenderedAffordance) => row.id === selected.id);
+    if (index >= 0) this.renderedDetails[index] = rendered;
+    else this.renderedDetails.push(rendered);
+  }
+  renderedAffordances(): RenderedAffordance[] { return this.renderedDetails.slice(); }
+
 }
 
 export class UnifiedSupportPageRuntime {

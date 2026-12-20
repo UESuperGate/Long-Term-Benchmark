@@ -3,13 +3,18 @@ from __future__ import annotations
 
 import argparse
 import base64
-import fcntl
 import hashlib
 import json
 import os
 import re
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[7] / "scripts"))
+import ltb_filelock as fcntl
+from ltb_filelock import lock_path
+from ltb_paths import adb_bin
+from ltb_checkpoints import score_checkpoints
 
 
 BODY_SOURCES = {
@@ -61,12 +66,12 @@ def verify_sources(project: Path) -> tuple[dict[str, dict], list[str], list[str]
 
 
 def command(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True, **kwargs)
+    return subprocess.run(argv, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=120, **kwargs)
 
 
 def with_android_device_lock(function):
     def locked() -> int:
-        device_lock = Path("/tmp/long-term-benchmark-android-device.lock").open("a+")
+        device_lock = lock_path("long-term-benchmark-android-device.lock").open("a+")
         fcntl.flock(device_lock.fileno(), fcntl.LOCK_EX)
         try:
             return function()
@@ -123,7 +128,7 @@ def main() -> int:
     project = args.project.resolve()
     contract = load(args.contract.resolve())
     sources, integrity_errors, source_paths = verify_sources(project)
-    adb = Path(os.environ.get("ANDROID_HOME", str(Path.home() / "Library/Android/sdk"))) / "platform-tools/adb"
+    adb = adb_bin()
     if args.role == "agent":
         app_id, test_id = agent_identity(project)
     else:
@@ -141,6 +146,8 @@ def main() -> int:
             if installed.returncode != 0 or "Success" not in installed.stdout:
                 install_errors.append(installed.stderr.strip() or installed.stdout.strip())
 
+    raw_dir = args.output.with_suffix(".raw")
+    raw_dir.mkdir(parents=True, exist_ok=True)
     rows = []
     candidate_sources = agent_production_sources(project) if args.role == "agent" else []
     for case in contract["cases"]:
@@ -151,6 +158,7 @@ def main() -> int:
             str(adb), "-s", args.serial, "shell", "am", "instrument", "-w", "-r",
             "-e", "case", case["key"], component,
         ])
+        (raw_dir / (case["key"] + ".txt")).write_text(run.stdout + run.stderr, encoding="utf-8")
         matches = re.findall(r"runtime_state_transition_b64=([^\r\n]+)", run.stdout)
         if run.returncode != 0 or not matches:
             rows.append(unavailable(case, run.stderr.strip() or run.stdout.strip() or "instrumentation emitted no runtime report"))
@@ -160,12 +168,20 @@ def main() -> int:
         except (ValueError, json.JSONDecodeError) as error:
             rows.append(unavailable(case, f"invalid instrumentation payload: {error}"))
             continue
+        (raw_dir / (case["key"] + ".json")).write_text(json.dumps(actual, indent=2), encoding="utf-8")
         effects = actual.get("observed", {}).get("effects", []) if isinstance(actual.get("observed"), dict) else []
         checks = actual.get("invariantChecks", [])
         complete = [row.get("invariant") for row in checks] == case["invariants"] and all(
             row.get("passed") is True for row in checks
         )
         status = "pass" if actual.get("observed") == case["expected"] and complete else "fail"
+        ui = actual.get("uiInteractions", [])
+        if args.role == "final" and case["key"] != "published_hierarchy":
+            if actual.get("uiInteractionMode") != "real_ui" or not ui or not all(r.get("performed") is True for r in ui):
+                status = "fail"
+        if args.role == "base" and (not ui or not all(r.get("performed") is True for r in ui)):
+            rows.append(unavailable(case, "legacy common entry missing real input proof"))
+            continue
         production_bodies = actual.get("productionBodies", [])
         if args.role == "agent":
             production_sources = (
@@ -181,6 +197,7 @@ def main() -> int:
         rows.append({
             "caseId": case["caseId"], "key": case["key"], "traceDigest": case["traceDigest"],
             "status": status,
+            "uiInteractionMode": actual.get("uiInteractionMode"), "uiInteractions": ui,
             "productionSources": production_sources,
             "productionBodies": production_bodies,
             "checkpoints": [
@@ -229,6 +246,9 @@ def main() -> int:
             "roleMarkerUsedForVerdict": False,
         },
     }
+    cp_summary, cp_rows = score_checkpoints(contract["checkpoints"], rows)
+    report["semantic"]["checkpointSummary"] = cp_summary
+    report["semantic"]["checkpointResults"] = cp_rows
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report["semantic"]["summary"]))

@@ -1,0 +1,112 @@
+import { common } from '@kit.AbilityKit';
+import fs from '@ohos.file.fs';
+import native from 'libsignalprobe.so';
+
+// Isolated native test assembly. Uses public upstream fixture keys only.
+const MODERN: boolean = __MODERN__;
+interface ProbeBackupKeys { backupId: Uint8Array; aesKey: Uint8Array; hmacKey: Uint8Array; }
+function hex(text: string): Uint8Array {
+  const bytes = new Uint8Array(text.length / 2);
+  for (let i = 0; i < bytes.length; ++i) bytes[i] = Number.parseInt(text.substring(i * 2, i * 2 + 2), 16);
+  return bytes;
+}
+function equal(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((value: number, index: number) => value === right[index]);
+}
+
+@Entry
+@Component
+struct Index {
+  @State output: string = 'RUNNING';
+  private checks: Record<string, boolean> = {};
+  private check(value: boolean, name: string): void {
+    this.checks[name] = value;
+    if (!value) throw new Error(name);
+  }
+  aboutToAppear(): void {
+    this.run().catch((error: Error) => { this.output = JSON.stringify({ passed: false, checks: this.checks, error: error.message }); });
+  }
+  private async run(): Promise<void> {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const key = hex('ea26a2ddb5dba5ef9e34e1b8dea1f5ae7f255306a6d2d883e542306eaa9fe985');
+    const aci = hex('659aa5f4a28dfcc11ea1b997537a3d95');
+    const token = hex('69207061737320746865206b6e69666520746f207468652061786f6c6f746c21');
+    const paths: string[] = [];
+    let ticks = 0;
+    const timer = setInterval(() => { ++ticks; }, 1);
+    try {
+      const keys: ProbeBackupKeys = MODERN ? native.deriveMessageBackupKeys(key, aci, null) : native.deriveMessageBackupKeys(key, aci);
+      try {
+        this.check(equal(keys.backupId, hex('8a624fbc45379043f39f1391cddc5fe8')), 'backupIdVector');
+        this.check(equal(keys.aesKey, hex('e143f4ad5668d8bfed2f88562f0693f53bda2c0e55c9d71730f30e24695fd6df')), 'legacyAesVector');
+        this.check(equal(keys.hmacKey, hex('f425e22a607c529717e1e1b29f9fe139f9d1c7e7d01e371c7753c544a3026649')), 'legacyHmacVector');
+      } finally { keys.backupId.fill(0); keys.aesKey.fill(0); keys.hmacKey.fill(0); }
+      const valid = await context.resourceManager.getRawFileContent('valid.bin');
+      const corrupted = Uint8Array.from(valid); corrupted[corrupted.length - 1] ^= 1;
+      const invalidProto = await context.resourceManager.getRawFileContent('invalid-proto.bin');
+      const write = (name: string, bytes: Uint8Array): string => {
+        const path = context.cacheDir + '/' + name;
+        const file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+        paths.push(path);
+        try {
+          let offset = 0;
+          while (offset < bytes.length) {
+            const chunk = bytes.slice(offset, Math.min(offset + 1024 * 1024, bytes.length));
+            const count = fs.writeSync(file.fd, chunk.buffer);
+            if (count <= 0) throw new Error('Cannot write encrypted fixture');
+            offset += count;
+          }
+        } finally { fs.closeSync(file); }
+        return path;
+      };
+      const good = write('valid.bin', valid), bad = write('bad-mac.bin', corrupted);
+      const proto = write('invalid-proto.bin', invalidProto);
+      const validate = async (path: string, backupKey: Uint8Array, account: Uint8Array): Promise<boolean> => {
+        const file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+        try {
+          return MODERN ? await native.validateMessageBackup(file.fd, backupKey, account, 1, null) :
+            await native.validateMessageBackup(file.fd, backupKey, account, 1);
+        } finally { fs.closeSync(file); }
+      };
+      this.check(await validate(good, key, aci), 'authenticatedCanonicalBackup');
+      this.check(!(await validate(bad, key, aci)), 'corruptMacRejected');
+      this.check(!(await validate(proto, key, aci)), 'authenticatedInvalidProtoRejected');
+      const wrongKey = Uint8Array.from(key); wrongKey[0] ^= 1;
+      const wrongAccount = Uint8Array.from(aci); wrongAccount[0] ^= 1;
+      this.check(!(await validate(good, wrongKey, aci)), 'wrongKeyRejected');
+      this.check(!(await validate(good, key, wrongAccount)), 'wrongAccountRejected');
+      wrongKey.fill(0); wrongAccount.fill(0);
+      const file = fs.openSync(good, fs.OpenMode.READ_ONLY);
+      try {
+        fs.lseek(file.fd, 17);
+        this.check(MODERN ? await native.validateMessageBackup(file.fd, key, aci, 1, null) :
+          await native.validateMessageBackup(file.fd, key, aci, 1), 'validationStartsFromOwnOffset');
+        const next = new ArrayBuffer(1);
+        this.check(fs.readSync(file.fd, next) === 1 && new Uint8Array(next)[0] === valid[17], 'callerOffsetUnchanged');
+      } finally { fs.closeSync(file); }
+      const borrowed = fs.openSync(good, fs.OpenMode.READ_ONLY);
+      const pending: Promise<boolean> = MODERN ? native.validateMessageBackup(borrowed.fd, key, aci, 1, null) :
+        native.validateMessageBackup(borrowed.fd, key, aci, 1);
+      fs.closeSync(borrowed);
+      const reused = fs.openSync(bad, fs.OpenMode.READ_ONLY);
+      try { this.check(await pending, 'workerOwnsDuplicateAfterCallerCloseAndReuse'); }
+      finally { fs.closeSync(reused); }
+      if (MODERN) {
+        const modern = await context.resourceManager.getRawFileContent('token.bin');
+        const path = write('token.bin', modern);
+        const input = fs.openSync(path, fs.OpenMode.READ_ONLY);
+        try {
+          this.check(await native.validateMessageBackup(input.fd, key, aci, 1, token), 'forwardSecrecyTokenEncryptedPayload');
+          token[0] ^= 1;
+          this.check(!(await native.validateMessageBackup(input.fd, key, aci, 1, token)), 'wrongForwardSecrecyTokenRejected');
+        } finally { fs.closeSync(input); }
+      }
+      this.check(ticks > 0, 'eventLoopContinuedDuringNativeWork');
+      this.output = JSON.stringify({ passed: true, checks: this.checks, timerTicks: ticks });
+    } finally {
+      clearInterval(timer); key.fill(0); aci.fill(0); token.fill(0);
+      for (const path of paths) { if (fs.accessSync(path)) fs.unlinkSync(path); }
+    }
+  }
+  build() { Column() { Text(this.output).id('backup-validation-result') }.width('100%').height('100%') }
+}

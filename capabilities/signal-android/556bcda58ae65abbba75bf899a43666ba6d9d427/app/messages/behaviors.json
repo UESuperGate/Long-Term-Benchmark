@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "SPEC-01-behaviors",
+  "projectId": "signal-android",
+  "androidCommit": "556bcda58ae65abbba75bf899a43666ba6d9d427",
+  "androidVariant": "requires_explicit_variant_lock_before_build",
+  "unitId": "app/messages",
+  "behaviorCount": 4,
+  "behaviors": [
+    {
+      "id": "app.messages.send",
+      "unitId": "app/messages",
+      "entryId": "messages.send",
+      "preconditions": [
+        "controlled Signal backend",
+        "test accounts"
+      ],
+      "actions": [
+        "exercise primary production path"
+      ],
+      "androidExpected": "Upstream Signal Android messages behavior.",
+      "observableResults": [
+        "path completes against controlled service"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "backend absent",
+        "Device recovery under mock service failure requires separate evidence."
+      ],
+      "harmonyProductionCode": [],
+      "harmonyMapping": "not_mapped"
+    },
+    {
+      "id": "app.messages.receive",
+      "unitId": "app/messages",
+      "entryId": "messages.receive",
+      "preconditions": [
+        "prior step succeeded"
+      ],
+      "actions": [
+        "complete secondary / verify path"
+      ],
+      "androidExpected": "Upstream Signal Android messages secondary path.",
+      "observableResults": [
+        "verified or synced state"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "backend absent",
+        "Device recovery under mock service failure requires separate evidence."
+      ],
+      "harmonyProductionCode": [],
+      "harmonyMapping": "not_mapped"
+    },
+    {
+      "id": "app.messages.direct-text.harmony-to-android",
+      "unitId": "app/messages",
+      "entryId": "messages.receive",
+      "preconditions": [
+        "Two independently registered test accounts on the controlled service"
+      ],
+      "actions": [
+        "Claim Android public prekeys from Harmony",
+        "Send encrypted text",
+        "Open the Android message request"
+      ],
+      "androidExpected": "Pinned Android consumes the native encrypted Signal envelope and displays matching plaintext.",
+      "observableResults": [
+        "The service receives prekey ciphertext addressed to the Android account",
+        "Android acknowledges the envelope and displays the exact sender text"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [],
+      "harmonyProductionCode": [
+        "clients/signal-android/harmony/entry/src/main/ets/platform/OutgoingSessions.ets"
+      ],
+      "harmonyMapping": "partial"
+    },
+    {
+      "id": "app.messages.direct-text.android-reply",
+      "unitId": "app/messages",
+      "entryId": "messages.receive",
+      "preconditions": [
+        "Two native clients registered on the controlled service",
+        "Harmony sent encrypted direct text to Android"
+      ],
+      "actions": [
+        "Accept the original Android message request and send a native reply",
+        "Restart Harmony and receive the reply",
+        "Restart Harmony again and reopen the local inbox"
+      ],
+      "androidExpected": "The pinned Android client replies on the existing session after accepting the request.",
+      "observableResults": [
+        "Harmony displays and acknowledges the exact Android reply",
+        "The reply remains visible after a second cold start without fetching the inbox again",
+        "The existing session uses no additional Harmony one-time prekeys"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [],
+      "harmonyProductionCode": [
+        "clients/signal-android/harmony/entry/src/main/ets/platform/IncomingMessages.ets",
+        "clients/signal-android/harmony/entry/src/main/ets/platform/SignalSessionStore.ets"
+      ],
+      "harmonyMapping": "partial"
+    }
+  ]
+}

@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "org.wordpress.evaluator.sitepicker.base"
     compileSdk = 37
+    compileSdkMinor = 0
     defaultConfig {
         applicationId = "org.wordpress.evaluator.sitepicker.base"
         minSdk = 23

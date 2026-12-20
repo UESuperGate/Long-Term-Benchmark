@@ -7,6 +7,7 @@ plugins {
 android {
     namespace = "org.wordpress.android"
     compileSdk = 37
+    compileSdkMinor = 0
     defaultConfig {
         applicationId = "org.wordpress.evaluator.support.v269"
         minSdk = 23

@@ -1,0 +1,48 @@
+// Bind the frozen Android app to the isolated registration service without editing its checkout.
+gradle.beforeProject { project ->
+    if (project.path != ':Signal-Android') {
+        return
+    }
+    project.plugins.withId('com.android.application') {
+        def origin = project.providers.gradleProperty('ltbSignalControlledOrigin').get()
+        def uri = new URI(origin)
+        if (uri.scheme != 'https' || uri.host != '127.0.0.1' || uri.port < 1 || uri.port > 65535 ||
+            uri.userInfo || uri.rawPath || uri.rawQuery || uri.rawFragment) {
+            throw new GradleException('The Signal Android fixture requires a local HTTPS service origin.')
+        }
+        def buildTimestamp = project.providers.gradleProperty('ltbSignalFixtureBuildTimestamp').get().toLong()
+        def fixtureAge = System.currentTimeMillis() - buildTimestamp
+        if (fixtureAge < 0 || fixtureAge > java.time.Duration.ofDays(1).toMillis()) {
+            throw new GradleException('Use the current build time for the local Signal fixture.')
+        }
+        def fixture = project.file(project.providers.gradleProperty('ltbSignalControlledResources').get()).canonicalFile
+        def trustStore = new File(fixture, 'raw/whisper.store')
+        if (!trustStore.isFile()) {
+            throw new GradleException('The isolated Signal Android fixture trust store is missing.')
+        }
+        def output = project.file(project.providers.gradleProperty('ltbSignalControlledBuildDirectory').get()).canonicalFile
+        if (output.toPath().startsWith(project.rootProject.projectDir.canonicalFile.toPath())) {
+            throw new GradleException('Keep the controlled app output outside the frozen Android checkout.')
+        }
+        project.layout.buildDirectory.set(output)
+
+        def components = project.extensions.getByName('androidComponents')
+        components.finalizeDsl { android ->
+            android.sourceSets.maybeCreate('playProdDebug').res.srcDir(fixture)
+        }
+        def configuration = project.plugins.getPlugin('com.android.application').class.classLoader
+            .loadClass('com.android.build.api.variant.BuildConfigField')
+        def initializer = configuration.constructors.find { it.parameterCount == 3 }
+        components.onVariants(components.selector().withName('playProdDebug')) { variant ->
+            variant.buildConfigFields.put('BUILD_TIMESTAMP', initializer.newInstance(
+                'long', buildTimestamp.toString() + 'L', 'Build time of the loopback-only Signal fixture'))
+            def localEndpoints = [
+                'SIGNAL_URL', 'STORAGE_URL', 'SIGNAL_CDN_URL', 'SIGNAL_CDN2_URL', 'SIGNAL_CDN3_URL',
+                'SIGNAL_CDSI_URL', 'SIGNAL_SVR2_URL', 'SIGNAL_SFU_URL'
+            ]
+            localEndpoints.each { name ->
+                variant.buildConfigFields.put(name, initializer.newInstance('String', '"' + origin + '"', 'Isolated Signal registration service'))
+            }
+        }
+    }
+}

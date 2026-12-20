@@ -24,6 +24,7 @@ class ViewModelProvider {
 
 class SavedStateHandle(initial: Map<String, Any?> = emptyMap()) {
   private val values = initial.toMutableMap()
+  fun snapshot(): Map<String, Any?> = values.mapValues { (_, value) -> if (value is MutableStateFlow<*>) value.value else value }
   @Suppress("UNCHECKED_CAST") operator fun <T> get(key: String): T? = values[key] as? T
   operator fun <T> set(key: String, value: T) { values[key] = value }
   fun contains(key: String): Boolean = values.containsKey(key)

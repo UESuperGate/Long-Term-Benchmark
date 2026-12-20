@@ -6,9 +6,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$hdc = "C:\Users\xiexi\AppData\Local\OpenHarmony\Sdk\23\toolchains\hdc.exe"
-$emulator = "C:\Program Files\Huawei\DevEco Studio\tools\emulator\Emulator.exe"
-$layout = "C:\Users\xiexi\AppData\Local\Huawei\Emulator\deployed\$Device\uiLayout\analysis.md"
+$hdc = if ($env:HDC_BIN) { $env:HDC_BIN } else { "D:\Envs\Huawei\Sdk\default\openharmony\toolchains\hdc.exe" }
+$emulator = if (Test-Path "D:\Envs\Huawei\EmulatorRuntime\Emulator.exe") { "D:\Envs\Huawei\EmulatorRuntime\Emulator.exe" } else { "C:\Program Files\Huawei\DevEco Studio\tools\emulator\Emulator.exe" }
+$layoutCandidates = @(
+  "D:\Envs\Huawei\Emulator\deployed\$Device\uiLayout\analysis.md",
+  "D:\longterm_benchmark\harmony_devices\$Device\uiLayout\analysis.md",
+  "C:\Users\user\AppData\Local\Huawei\Emulator\deployed\$Device\uiLayout\analysis.md"
+)
+$layout = $layoutCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if (-not $layout) { $layout = $layoutCandidates[0] }
 
 function Read-BundleName {
   param([string]$ProjectDir)

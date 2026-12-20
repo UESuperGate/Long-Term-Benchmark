@@ -8,14 +8,22 @@ import {
   PagesStore
 } from '../features/PagesController';
 
+export interface SearchClock { settle(milliseconds: number): Promise<void>; }
+export class RealSearchClock implements SearchClock {
+  settle(milliseconds: number): Promise<void> { return new Promise<void>((resolve) => setTimeout(resolve, milliseconds)); }
+}
 export class PagesPageOwner {
+  public revision: number = 0;
+  private searchGeneration: number = 0;
+  private clock: SearchClock;
   readonly ownerId: string;
   readonly controllerId: string;
   readonly controller: PagesController;
   private lifecycle: Promise<void> = Promise.resolve();
 
   constructor(ownerId: string, controllerId: string, service: PagesServiceLeaf,
-    persistentInput: PagesPersistentInputLeaf) {
+    persistentInput: PagesPersistentInputLeaf, clock: SearchClock = new RealSearchClock()) {
+    this.clock = clock;
     this.ownerId = ownerId;
     this.controllerId = controllerId;
     this.controller = new PagesController(service, persistentInput);
@@ -24,18 +32,26 @@ export class PagesPageOwner {
   aboutToAppear(): void { this.lifecycle = this.controller.open(); }
   waitUntilReady(): Promise<void> { return this.lifecycle; }
   store(): PagesStore { return this.controller.store; }
-  refresh(): Promise<boolean> { return this.controller.refresh(); }
-  retryRefresh(): Promise<boolean> { return this.controller.retryRefresh(); }
-  openSearch(): void { this.controller.openSearch(); }
-  updateSearch(query: string, settledForMs: number): Promise<boolean> {
-    return this.controller.updateSearch(query, settledForMs);
+  async refresh(): Promise<boolean> { const value = await this.controller.refresh(); this.revision++; return value; }
+  async retryRefresh(): Promise<boolean> { const value = await this.controller.retryRefresh(); this.revision++; return value; }
+  openSearch(): void { this.controller.openSearch(); this.revision++; }
+  async updateSearch(query: string, _settledForMs: number = 0): Promise<boolean> {
+    const generation = ++this.searchGeneration;
+    await this.controller.updateSearch(query, 0);
+    this.revision++;
+    if (query.length < 3) return false;
+    await this.clock.settle(250);
+    if (generation !== this.searchGeneration || !this.store().searchActive) return false;
+    const result = await this.controller.updateSearch(query, 250);
+    this.revision++;
+    return result;
   }
-  closeSearch(): Promise<void> { return this.controller.closeSearch(); }
-  selectAuthor(selection: string): Promise<void> { return this.controller.selectAuthor(selection); }
-  openMenu(pageId: number): void { this.controller.openMenu(pageId); }
-  chooseTrash(pageId: number): void { this.controller.chooseTrash(pageId); }
-  confirmTrash(): Promise<boolean> { return this.controller.confirmTrash(); }
-  retryTrash(): Promise<boolean> { return this.controller.retryTrash(); }
+  async closeSearch(): Promise<void> { this.searchGeneration++; await this.controller.closeSearch(); this.revision++; }
+  async selectAuthor(selection: string): Promise<void> { await this.controller.selectAuthor(selection); this.revision++; }
+  openMenu(pageId: number): void { this.controller.openMenu(pageId); this.revision++; }
+  chooseTrash(pageId: number): void { this.controller.chooseTrash(pageId); this.revision++; }
+  async confirmTrash(): Promise<boolean> { const value = await this.controller.confirmTrash(); this.revision++; return value; }
+  async retryTrash(): Promise<boolean> { const value = await this.controller.retryTrash(); this.revision++; return value; }
   page(pageId: number): PageRecord | undefined {
     const row = this.controller.store.rows.find(candidate => candidate.page.id === pageId);
     return row === undefined ? undefined : row.page;
@@ -43,12 +59,14 @@ export class PagesPageOwner {
 }
 
 export class PagesPageRuntime {
+  private static clock: SearchClock = new RealSearchClock();
   private static service: PagesServiceLeaf = new DemoPagesService();
   private static persistentInput: PagesPersistentInputLeaf = new DemoPagesPersistentInput();
   private static current?: PagesPageOwner;
   private static generation: number = 0;
 
-  static configure(service: PagesServiceLeaf, persistentInput: PagesPersistentInputLeaf): void {
+  static configure(service: PagesServiceLeaf, persistentInput: PagesPersistentInputLeaf, clock: SearchClock = new RealSearchClock()): void {
+    PagesPageRuntime.clock = clock;
     PagesPageRuntime.service = service;
     PagesPageRuntime.persistentInput = persistentInput;
     PagesPageRuntime.current = undefined;
@@ -59,7 +77,7 @@ export class PagesPageRuntime {
     PagesPageRuntime.generation += 1;
     const suffix = PagesPageRuntime.generation.toString();
     const owner = new PagesPageOwner(`pages-owner-${suffix}`, `pages-controller-${suffix}`,
-      PagesPageRuntime.service, PagesPageRuntime.persistentInput);
+      PagesPageRuntime.service, PagesPageRuntime.persistentInput, PagesPageRuntime.clock);
     PagesPageRuntime.current = owner;
     return owner;
   }

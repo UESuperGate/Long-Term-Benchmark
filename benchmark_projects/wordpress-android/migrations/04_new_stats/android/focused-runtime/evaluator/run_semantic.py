@@ -3,13 +3,18 @@ from __future__ import annotations
 
 import argparse
 import base64
-import fcntl
 import hashlib
 import json
 import os
 import re
 import subprocess
 from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[7] / 'scripts'))
+import ltb_filelock as fcntl
+from ltb_filelock import lock_path
+from ltb_paths import adb_bin
+from ltb_checkpoints import score_checkpoints
 
 
 def load(path: Path) -> dict:
@@ -17,7 +22,7 @@ def load(path: Path) -> dict:
 
 
 def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, text=True, capture_output=True)
+    return subprocess.run(argv, text=True, encoding="utf-8", errors="replace", capture_output=True, timeout=120)
 
 
 def digest(path: Path) -> str:
@@ -117,7 +122,7 @@ def main() -> int:
     output = args.output.resolve()
     evaluator = Path(__file__).resolve().parent
     contract = load(contract_path)
-    lock = Path("/tmp/long-term-benchmark-android-device.lock").open("a+")
+    lock = lock_path("long-term-benchmark-android-device.lock").open("a+")
     fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
     try:
         sources, integrity = verify_manifest(project, evaluator)
@@ -131,18 +136,19 @@ def main() -> int:
         app_apks = sorted((project / "build/outputs/apk/debug").glob("*-debug.apk"))
         test_apks = sorted((project / "build/outputs/apk/androidTest/debug").glob("*-debug-androidTest.apk"))
         sdk = Path(os.environ.get("ANDROID_HOME", str(Path.home() / "Library/Android/sdk")))
-        adb = str(sdk / "platform-tools/adb")
+        adb = str(adb_bin())
         device = run([adb, "-s", args.serial, "shell", "getprop", "ro.build.version.sdk"])
         ready = device.returncode == 0 and device.stdout.strip() == "37"
         install_errors: list[str] = []
         prerequisites = ready and bool(app_apks) and bool(test_apks) and not integrity and not binding_errors
         if prerequisites:
             for apk in (app_apks[-1], test_apks[-1]):
-                installed = run([adb, "-s", args.serial, "install", "-r", "-t", str(apk)])
+                installed = run([adb, "-s", args.serial, "install", "--no-streaming", "-r", "-t", str(apk)])
                 if installed.returncode or "Success" not in installed.stdout:
                     install_errors.append(installed.stderr.strip() or installed.stdout.strip())
 
         rows = []
+        raw_episodes = []
         component = (
             f"{test_id}/evaluator.newstats.instrumentation.SemanticInstrumentation"
             if test_id else ""
@@ -167,6 +173,11 @@ def main() -> int:
                 rows.append(not_scored(case, f"invalid runtime payload: {error}"))
                 continue
 
+            raw_episodes.append({'caseId': case['caseId'], 'episode': actual, 'instrumentation': result.stdout})
+            ui_rows = actual.get('uiInteractions', [])
+            if actual.get('uiInteractionMode') != 'real_ui' or not ui_rows or not all(r.get('found') and r.get('performed') for r in ui_rows):
+                rows.append(not_scored(case, 'Missing genuine visible OS input evidence'))
+                continue
             checks = actual.get("invariantChecks", [])
             invariant_names = [check.get("invariant") for check in checks]
             prefix = actual.get("actionPrefix", {})
@@ -188,6 +199,8 @@ def main() -> int:
                 "key": case["key"],
                 "traceDigest": case["traceDigest"],
                 "status": status,
+                "checkpointId": case.get("checkpointId"),
+                "uiInteractions": ui_rows,
                 "productionSources": sources,
                 "productionBodies": actual.get("productionBodies", []),
                 "checkpoints": [
@@ -245,6 +258,10 @@ def main() -> int:
             },
         }
         output.parent.mkdir(parents=True, exist_ok=True)
+        raw = output.with_suffix('.raw.json')
+        raw.write_text(json.dumps({'episodes': raw_episodes}, indent=2), encoding='utf-8')
+        report['diagnostics']['rawEvidence'] = {'path': raw.name, 'sha256': digest(raw)}
+        report['semantic']['checkpointSummary'], report['semantic']['taskCheckpoints'] = score_checkpoints(contract['checkpoints'], rows)
         output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(json.dumps(summary))
         valid = summary["notScored"] == 0 and (

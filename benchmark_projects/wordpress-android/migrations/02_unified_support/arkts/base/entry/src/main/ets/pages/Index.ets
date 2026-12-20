@@ -8,6 +8,7 @@ struct Index {
 
   build() {
     Column({ space: 12 }) {
+      Button('Open support').id('open-support').onClick(() => { this.owner.openSupport(); })
       Text('Help & Support').fontSize(24).fontWeight(FontWeight.Bold).margin({ bottom: 12 })
       ForEach(this.owner.store().entries, (entry: string) => {
         Button(entry).width('100%')

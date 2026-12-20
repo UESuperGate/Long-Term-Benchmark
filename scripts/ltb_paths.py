@@ -27,8 +27,10 @@ def android_sdk() -> Path:
     found = _existing(
         os.environ.get("ANDROID_HOME"),
         os.environ.get("ANDROID_SDK_ROOT"),
+        Path("D:/Envs/Android/Sdk"),
         Path.home() / "Library/Android/sdk",
         Path.home() / "Android/Sdk",
+        Path.home() / "AppData/Local/Android/Sdk",
     )
     if found is None:
         raise RuntimeError(
@@ -37,16 +39,49 @@ def android_sdk() -> Path:
     return found
 
 
-def openharmony_sdk() -> Path:
-    found = _existing(
+def harmony_sdk() -> Path:
+    for raw in (
+        os.environ.get("LTB_HARMONY_SDK_HOME"),
         os.environ.get("DEVECO_SDK_HOME"),
-        os.environ.get("OHOS_BASE_SDK_HOME"),
-        Path.home() / "Library/OpenHarmony/Sdk",
-        Path.home() / "OpenHarmony/Sdk",
+        Path("D:/Envs/Huawei/Sdk"),
+        Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Huawei/DevEco Studio/sdk",
+    ):
+        if not raw:
+            continue
+        path = Path(str(raw)).expanduser()
+        if (path / "default/sdk-pkg.json").is_file():
+            return path
+    raise RuntimeError(
+        "HarmonyOS SDK not found. Set LTB_HARMONY_SDK_HOME (or DEVECO_SDK_HOME) to a SDK root containing default/sdk-pkg.json."
+    )
+
+
+def ohos_native_sdk() -> Path:
+    found = _existing(
+        os.environ.get("OHOS_NATIVE_SDK"),
+        harmony_sdk() / "default/openharmony/native",
+        Path("D:/Envs/Huawei/Sdk/default/openharmony/native"),
+        Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Huawei/DevEco Studio/sdk/default/openharmony/native",
     )
     if found is None:
         raise RuntimeError(
-            "OpenHarmony/DevEco SDK not found. Set DEVECO_SDK_HOME or OHOS_BASE_SDK_HOME."
+            "OHOS native SDK not found. Set OHOS_NATIVE_SDK or LTB_HARMONY_SDK_HOME."
+        )
+    return found
+
+
+def openharmony_sdk() -> Path:
+    found = _existing(
+        os.environ.get("OHOS_BASE_SDK_HOME"),
+        Path("D:/Envs/OpenHarmony/Sdk"),
+        os.environ.get("DEVECO_SDK_HOME"),
+        Path.home() / "Library/OpenHarmony/Sdk",
+        Path.home() / "OpenHarmony/Sdk",
+        Path.home() / "AppData/Local/OpenHarmony/Sdk",
+    )
+    if found is None:
+        raise RuntimeError(
+            "OpenHarmony/DevEco SDK not found. Set OHOS_BASE_SDK_HOME or DEVECO_SDK_HOME."
         )
     return found
 
@@ -54,10 +89,12 @@ def openharmony_sdk() -> Path:
 def java_home() -> Path:
     found = _existing(
         os.environ.get("JAVA_HOME"),
+        Path("D:/longterm_benchmark/.tools/temurin17/jdk-17.0.21.1+2"),
         "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home",
         "/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home",
         "/Applications/DevEco-Studio.app/Contents/jbr/Contents/Home",
         "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home",
+        Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Huawei/DevEco Studio/jbr",
     )
     if found is None:
         raise RuntimeError("JAVA_HOME not found. Install JDK 17 and export JAVA_HOME.")
@@ -69,6 +106,7 @@ def hvigorw() -> Path:
         os.environ.get("HVIGORW"),
         shutil.which("hvigorw"),
         "/Applications/DevEco-Studio.app/Contents/tools/hvigor/bin/hvigorw",
+        Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Huawei/DevEco Studio/tools/hvigor/bin/hvigorw.bat",
     )
     if found is None:
         raise RuntimeError(
@@ -82,6 +120,7 @@ def ohpm_bin_dir() -> Path | None:
         os.environ.get("OHPM_BIN"),
         shutil.which("ohpm"),
         "/Applications/DevEco-Studio.app/Contents/tools/ohpm/bin/ohpm",
+        Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Huawei/DevEco Studio/tools/ohpm/bin/ohpm.bat",
     )
     return binary.parent if binary is not None else None
 
@@ -91,11 +130,21 @@ def hdc_bin() -> Path:
         os.environ.get("HDC_BIN"),
         os.environ.get("HDC"),
         shutil.which("hdc"),
-        Path.home() / "Library/OpenHarmony/Sdk/23/toolchains/hdc",
-        openharmony_sdk() / "23/toolchains/hdc",
     )
     if found is None:
-        raise RuntimeError("hdc not found. Set HDC_BIN or install OpenHarmony SDK 23 toolchains.")
+        exe = "hdc.exe" if os.name == "nt" else "hdc"
+        candidates: list[Path] = []
+        try:
+            candidates.append(harmony_sdk() / "default/openharmony/toolchains" / exe)
+        except RuntimeError:
+            pass
+        try:
+            candidates.append(openharmony_sdk() / "23/toolchains" / exe)
+        except RuntimeError:
+            pass
+        found = _existing(*candidates)
+    if found is None:
+        raise RuntimeError("hdc not found. Set HDC_BIN or install OpenHarmony/HarmonyOS SDK toolchains.")
     return found
 
 
@@ -103,8 +152,9 @@ def adb_bin() -> Path:
     found = _existing(
         os.environ.get("ADB"),
         shutil.which("adb"),
-        android_sdk() / "platform-tools/adb",
     )
+    if found is None:
+        found = _existing(android_sdk() / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb"))
     if found is None:
         raise RuntimeError("adb not found. Set ADB or install Android platform-tools.")
     return found

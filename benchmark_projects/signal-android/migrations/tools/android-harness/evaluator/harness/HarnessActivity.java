@@ -15,6 +15,13 @@ public final class HarnessActivity extends Activity {
   @Override
   protected void onCreate(Bundle state) {
     super.onCreate(state);
+    if (getActionBar() != null) getActionBar().hide();
+    // Optional bridge is compiled only for native UI adapters.
+    try {
+      Class.forName("evaluator.harness.NativeUi").getMethod("install", Activity.class).invoke(null, this);
+      if (state != null && Boolean.TRUE.equals(Class.forName("evaluator.harness.NativeUi").getMethod("restoreAfterRecreation").invoke(null))) return;
+    } catch (ClassNotFoundException ignored) {
+    } catch (Exception error) { throw new IllegalStateException(error); }
     String probeClass = getIntent().getStringExtra("probeClass");
     new Thread(() -> runProbe(probeClass), "benchmark-observer").start();
   }
@@ -54,6 +61,7 @@ public final class HarnessActivity extends Activity {
       }
       Log.e(TAG, "FAILED " + probeClass, error);
     } finally {
+      try { Class.forName("evaluator.harness.NativeUi").getMethod("finishCurrent").invoke(null); } catch (Exception ignored) {}
       finish();
     }
   }

@@ -5,7 +5,15 @@ enum class DialogResult { POSITIVE, NEGATIVE, DISMISSED }
 class DialogController<T> {
   var nextResult: DialogResult = DialogResult.NEGATIVE
   var showCount: Int = 0
-  suspend fun show(value: T): DialogResult { showCount += 1; return nextResult }
+  var onShow: (() -> Unit)? = null
+  private var pending: kotlinx.coroutines.CompletableDeferred<DialogResult>? = null
+  suspend fun show(value: T): DialogResult {
+    showCount += 1
+    val answer = kotlinx.coroutines.CompletableDeferred<DialogResult>(); pending = answer
+    checkNotNull(onShow) { "Dialog has no mounted UI owner" }.invoke()
+    return answer.await()
+  }
+  fun respond(value: DialogResult) { pending?.complete(value); pending = null }
 }
 
 class PermissionController(val permission: String, val permanentDenialMessage: Int) {

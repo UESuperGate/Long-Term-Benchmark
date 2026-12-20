@@ -1,0 +1,1 @@
+package dalvik.system; public final class VMRuntime { private static final VMRuntime instance=new VMRuntime();public static VMRuntime getRuntime(){return instance;} public int getTargetSdkVersion(){return 33;} }

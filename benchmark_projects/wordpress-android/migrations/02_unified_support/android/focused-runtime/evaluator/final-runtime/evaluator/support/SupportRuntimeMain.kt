@@ -1,6 +1,12 @@
 package evaluator.support
 
 import android.app.Instrumentation
+import android.graphics.Rect
+import android.view.MotionEvent
+import android.view.KeyEvent
+import android.view.WindowInsets
+import android.view.InputDevice
+import android.os.SystemClock
 import android.content.Intent
 import android.net.Uri
 import android.view.accessibility.AccessibilityNodeInfo
@@ -70,6 +76,8 @@ private class Fixture {
     )
 }
 
+private val uiTrace = mutableListOf<Map<String, Any?>>()
+
 private class OwnerSession(
     private val instrumentation: Instrumentation,
     fixtureFactory: () -> Fixture = ::Fixture,
@@ -92,15 +100,85 @@ private class OwnerSession(
         instrumentation.waitForIdleSync()
     }
 
-    fun event(block: SupportRuntimeOwnerActivity.() -> Unit) {
-        instrumentation.runOnMainSync { owner.block() }
+    private fun node(label: String, editable: Boolean = false): AccessibilityNodeInfo? {
+        fun find(root: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (root == null) return null
+            if (root.isVisibleToUser && (if (editable) root.isEditable else root.text?.toString() == label || root.contentDescription?.toString() == label)) return root
+            repeat(root.childCount) { find(root.getChild(it))?.let { found -> return found } }
+            return null
+        }
+        return find(instrumentation.uiAutomation.rootInActiveWindow)
+    }
+
+    private var lastSendBounds: Rect? = null
+    fun click(label: String, allowDisabled: Boolean = false) {
+        if (label == "Send" && allowDisabled) {
+            tap(label, requireNotNull(lastSendBounds), false); return
+        }
+        instrumentation.waitForIdleSync(); Thread.sleep(200)
+        var target: AccessibilityNodeInfo? = null
+        repeat(40) { if (target == null) { target = node(label); if (target == null) Thread.sleep(100) } }
+        val found = requireNotNull(target) { "Visible control missing: $label" }
+        check(allowDisabled || found.isEnabled) { "Control disabled: $label" }
+        val bounds = Rect(); found.getBoundsInScreen(bounds)
+        if (label == "Send") lastSendBounds = Rect(bounds)
+        tap(label, bounds, found.isEnabled)
+    }
+
+    private fun tap(label: String, bounds: Rect, enabled: Boolean) {
+        check(!bounds.isEmpty)
+        val now = SystemClock.uptimeMillis()
+        for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, bounds.exactCenterX(), bounds.exactCenterY(), 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            check(instrumentation.uiAutomation.injectInputEvent(event, true)); event.recycle()
+        }
+        uiTrace += mapOf("targetId" to label, "found" to true, "performed" to true, "enabled" to enabled, "bounds" to bounds.toShortString())
         instrumentation.waitForIdleSync()
+    }
+
+    fun composer() {
+        if (node("", editable = true) == null) click("Reply")
+    }
+
+    fun type(text: String) {
+        composer(); instrumentation.waitForIdleSync(); Thread.sleep(200)
+        val target = requireNotNull(node("", editable = true)) { "Visible message input missing" }
+        check(target.isEnabled) { "Message input is disabled while sending" }
+        val bounds = Rect(); target.getBoundsInScreen(bounds); tap("Message", bounds, true)
+        val now = SystemClock.uptimeMillis()
+        instrumentation.sendKeySync(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, KeyEvent.META_CTRL_ON))
+        instrumentation.sendKeySync(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A, 0, KeyEvent.META_CTRL_ON))
+        if (text.isEmpty()) instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DEL) else instrumentation.sendStringSync(text)
+        instrumentation.waitForIdleSync()
+        if (owner.window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        uiTrace += mapOf("targetId" to "Message", "found" to true, "performed" to true, "mode" to "android_keyboard", "text" to text)
+    }
+
+    fun attach(uri: Uri) {
+        composer()
+        SupportRuntimeOwnerDependencies.pickAttachments = { listOf(uri) }
+        click("Add screenshots")
+    }
+
+    fun open(id: Long) {
+        if (owner.viewModel.selectedConversation.value != null) {
+            if (owner.viewModel.replyFormState.value.isBottomSheetVisible) {
+                click("Cancel")
+                repeat(50) { if (owner.viewModel.replyFormState.value.isBottomSheetVisible) Thread.sleep(100) }
+                check(!owner.viewModel.replyFormState.value.isBottomSheetVisible) { "Reply sheet dismissal callback missing" }
+            }
+            click("Back")
+        }
+        click("Conversation $id")
     }
 
     override fun close() {
         instrumentation.runOnMainSync { owner.finish() }
         instrumentation.waitForIdleSync()
         SupportRuntimeOwnerDependencies.factory = null
+        SupportRuntimeOwnerDependencies.pickAttachments = null
     }
 }
 
@@ -174,7 +252,7 @@ private suspend fun awaitList(owner: SupportRuntimeOwnerActivity) {
 
 private suspend fun openConversation(session: OwnerSession, id: Long, ids: List<Long>) {
     awaitList(session.owner)
-    session.event { openConversation(id) }
+    session.open(id)
     waitFor("conversation $id detail") {
         !session.owner.viewModel.isLoadingConversation.value &&
             session.owner.viewModel.selectedConversation.value?.messages?.map { it.id } == ids
@@ -235,7 +313,7 @@ private suspend fun listRetry(instrumentation: Instrumentation): Outcome {
     return OwnerSession(instrumentation).use { session ->
         awaitList(session.owner)
         val before = mapOf("state" to "error", "requestCount" to EvaluatorLeaf.requestCount)
-        session.event { retryConversations() }
+        session.click("Retry")
         waitFor { session.owner.viewModel.conversationsState.value == ConversationsSupportViewModel.ConversationsState.Loaded }
         val vm = session.owner.viewModel
         val observed = mapOf(
@@ -256,11 +334,11 @@ private suspend fun newBotSuccess(instrumentation: Instrumentation): Outcome {
     EvaluatorLeaf.botResult = BotConversation(44u, now(), listOf(BotMessage(101u, "Here is how.", "bot", now())))
     return OwnerSession(instrumentation).use { session ->
         awaitList(session.owner)
-        session.event { createBotConversation() }
+        session.click("New bot")
         waitFor { session.owner.viewModel.selectedConversation.value?.id == 0L }
-        session.event { updateReplyMessage("How do I publish?") }
+        session.type("How do I publish?")
         val before = mapOf("selectedConversationId" to 0L, "listSize" to session.owner.viewModel.conversations.value.size)
-        session.event { sendReply("How do I publish?") }
+        session.click("Send")
         waitFor { !session.owner.viewModel.isSendingReply.value && session.owner.viewModel.selectedConversation.value?.id == 44L }
         val vm = session.owner.viewModel
         val selected = requireNotNull(vm.selectedConversation.value)
@@ -302,10 +380,10 @@ private suspend fun replySuccess(instrumentation: Instrumentation): Outcome {
         EvaluatorLeaf.uriSizes[uri.toString()] = 3L
         EvaluatorLeaf.logFiles = listOf(File(EvaluatorLeaf.cacheDir, "app.log").apply { writeText("log") })
         EvaluatorLeaf.logIds += "log-uuid"
-        session.event { addReplyAttachments(listOf(uri)); updateReplyMessage("Please help"); updateReplyIncludeAppLogs(true) }
+        session.type("Please help"); session.attach(uri); session.click("Include app logs")
         waitFor { draft(session.owner.viewModel).attachmentState.acceptedUris == listOf(uri) }
         val before = mapOf("draft" to "Please help", "attachments" to listOf("image-a"), "includeAppLogs" to true)
-        session.event { sendReply("Please help", includeAppLogs = true) }
+        session.click("Send")
         waitFor { !session.owner.viewModel.isSendingReply.value && session.owner.viewModel.selectedConversation.value?.messages?.size == 3 }
         waitFor("attachment deletion leaf event") { leafEvents().any { it["name"] == "removeTempAttachments" } }
         val vm = session.owner.viewModel
@@ -338,10 +416,10 @@ private suspend fun offlineReply(instrumentation: Instrumentation): Outcome {
         openConversation(session, 6, listOf(20))
         EvaluatorLeaf.events.clear()
         EvaluatorLeaf.requestCount = 0
-        session.event { updateReplyMessage("Still there?") }
+        session.type("Still there?")
         EvaluatorLeaf.networkAvailable = false
         val before = mapOf("messageIds" to messageIds(session.owner.viewModel.selectedConversation.value), "draft" to "Still there?")
-        session.event { sendReply("Still there?") }
+        session.click("Send")
         waitFor { errorName(session.owner.viewModel) == "offline" && !session.owner.viewModel.isSendingReply.value }
         val vm = session.owner.viewModel
         val observed = mapOf(
@@ -371,13 +449,13 @@ private suspend fun replyFailure(instrumentation: Instrumentation): Outcome {
         EvaluatorLeaf.uriContents[uri.toString()] = byteArrayOf(4)
         EvaluatorLeaf.uriMimeTypes[uri.toString()] = "image/jpeg"
         EvaluatorLeaf.uriSizes[uri.toString()] = 1L
-        session.event { addReplyAttachments(listOf(uri)); updateReplyMessage("Retry me") }
+        session.type("Retry me"); session.attach(uri)
         waitFor { draft(session.owner.viewModel).attachmentState.acceptedUris == listOf(uri) }
         EvaluatorLeaf.failuresRemaining = 1
         EvaluatorLeaf.requestEntered = CompletableDeferred()
         EvaluatorLeaf.requestRelease = CompletableDeferred()
         val before = mapOf("messageIds" to listOf(30L), "draft" to "Retry me", "attachments" to listOf("image-b"))
-        session.event { sendReply("Retry me") }
+        session.click("Send")
         EvaluatorLeaf.requestEntered.await()
         waitFor { session.owner.viewModel.isSendingReply.value && messageIds(session.owner.viewModel.selectedConversation.value).size == 2 }
         val pending = mapOf("draft" to draft(session.owner.viewModel).message, "messageIds" to messageIds(session.owner.viewModel.selectedConversation.value))
@@ -412,7 +490,7 @@ private suspend fun concurrentGuard(instrumentation: Instrumentation): Outcome {
         EvaluatorLeaf.requestEntered = CompletableDeferred()
         EvaluatorLeaf.requestRelease = CompletableDeferred()
         val before = mapOf("sending" to false, "requestCount" to 0)
-        session.event { sendReply("first"); sendReply("second") }
+        session.type("first"); session.click("Send"); session.type("second"); session.click("Send", allowDisabled = true)
         EvaluatorLeaf.requestEntered.await()
         delay(50)
         val observed = mapOf(
@@ -438,12 +516,9 @@ private suspend fun draftLifecycle(instrumentation: Instrumentation): Outcome {
         openConversation(session, 9, emptyList())
         val uri = Uri.parse("content://org.wordpress.evaluator.support.files/a")
         EvaluatorLeaf.uriSizes[uri.toString()] = 1L
-        session.event {
-            updateReplyMessage("draft-a")
-            addReplyAttachments(listOf(uri))
-            updateReplyIncludeAppLogs(true)
-            updateReplySheetVisibility(true)
-        }
+        session.type("draft-a")
+        session.attach(uri)
+        session.click("Include app logs")
         waitFor { draft(session.owner.viewModel).attachmentState.acceptedUris == listOf(uri) }
         val oldOwner = session.owner
         val oldGeneration = SupportRuntimeOwnerActivity.generation
@@ -460,7 +535,7 @@ private suspend fun draftLifecycle(instrumentation: Instrumentation): Outcome {
             "includeAppLogs" to draft(recreated.viewModel).includeAppLogs,
             "sheetVisible" to draft(recreated.viewModel).isBottomSheetVisible,
         )
-        session.event { openConversation(10) }
+        session.open(10)
         waitFor { !session.owner.viewModel.isLoadingConversation.value && session.owner.viewModel.selectedConversation.value?.id == 10L }
         val vm = session.owner.viewModel
         val afterSwitch = mapOf(
@@ -510,7 +585,7 @@ private suspend fun detailAffordances(instrumentation: Instrumentation): Outcome
         openConversation(session, 11, emptyList())
         EvaluatorLeaf.requestEntered = CompletableDeferred()
         EvaluatorLeaf.requestRelease = CompletableDeferred()
-        session.event { renderSelectedDetail(); updateReplyMessage("probe"); sendReply("probe") }
+        session.type("probe"); session.click("Send")
         EvaluatorLeaf.requestEntered.await()
         waitFor("bot production semantics") {
             accessibilityStrings(instrumentation.uiAutomation.rootInActiveWindow).contains("Bot is typing")
@@ -524,9 +599,9 @@ private suspend fun detailAffordances(instrumentation: Instrumentation): Outcome
         EvaluatorLeaf.requestRelease!!.complete(Unit)
         waitFor { !session.owner.viewModel.isSendingReply.value }
 
-        session.event { openConversation(12) }
+        session.open(12)
         waitFor { !session.owner.viewModel.isLoadingConversation.value && session.owner.viewModel.selectedConversation.value?.id == 12L }
-        session.event { renderSelectedDetail() }
+        instrumentation.waitForIdleSync()
         waitFor("ticket reply semantics") { accessibilityStrings(instrumentation.uiAutomation.rootInActiveWindow).contains("Reply") }
         val ticketSemantics = accessibilityStrings(instrumentation.uiAutomation.rootInActiveWindow)
         affordances += mapOf(
@@ -535,9 +610,9 @@ private suspend fun detailAffordances(instrumentation: Instrumentation): Outcome
             "closedBanner" to ticketSemantics.contains("This conversation is closed"),
         )
 
-        session.event { openConversation(13) }
+        session.open(13)
         waitFor { !session.owner.viewModel.isLoadingConversation.value && session.owner.viewModel.selectedConversation.value?.id == 13L }
-        session.event { renderSelectedDetail() }
+        instrumentation.waitForIdleSync()
         waitFor("closed semantics") { accessibilityStrings(instrumentation.uiAutomation.rootInActiveWindow).contains("This conversation is closed") }
         val closedSemantics = accessibilityStrings(instrumentation.uiAutomation.rootInActiveWindow)
         affordances += mapOf(
@@ -587,12 +662,12 @@ private suspend fun botReplyFailureRollback(instrumentation: Instrumentation): O
     EvaluatorLeaf.botResult = BotConversation(44u, now(), emptyList())
     return OwnerSession(instrumentation).use { session ->
         awaitList(session.owner)
-        session.event { createBotConversation() }
+        session.click("New bot")
         waitFor { session.owner.viewModel.selectedConversation.value?.id == 0L }
         EvaluatorLeaf.failuresRemaining = 1
-        session.event { updateReplyMessage("How do I upgrade?") }
+        session.type("How do I upgrade?")
         val before = mapOf("selectedConversationId" to 0L, "listSize" to session.owner.viewModel.conversations.value.size)
-        session.event { sendReply("How do I upgrade?") }
+        session.click("Send")
         waitFor { !session.owner.viewModel.isSendingReply.value && errorName(session.owner.viewModel) == "general" }
         val vm = session.owner.viewModel
         val selected = requireNotNull(vm.selectedConversation.value)
@@ -628,15 +703,15 @@ private suspend fun replyPreservesNewerDraft(instrumentation: Instrumentation): 
         openConversation(session, 14, listOf(40))
         EvaluatorLeaf.events.clear()
         EvaluatorLeaf.requestCount = 0
-        session.event { updateReplyMessage("First draft") }
+        session.type("First draft")
         EvaluatorLeaf.failuresRemaining = 1
         EvaluatorLeaf.requestEntered = CompletableDeferred()
         EvaluatorLeaf.requestRelease = CompletableDeferred()
         val before = mapOf("messageIds" to listOf(40L), "draft" to "First draft")
-        session.event { sendReply("First draft") }
+        session.click("Send")
         withTimeout(10_000) { EvaluatorLeaf.requestEntered.await() }
         waitFor { session.owner.viewModel.isSendingReply.value && draft(session.owner.viewModel).message.isEmpty() }
-        session.event { updateReplyMessage("Newer text") }
+        session.type("Newer text")
         EvaluatorLeaf.requestRelease!!.complete(Unit)
         waitFor { !session.owner.viewModel.isSendingReply.value && errorName(session.owner.viewModel) == "general" }
         val vm = session.owner.viewModel
@@ -673,6 +748,7 @@ private fun toJson(value: Any?): JsonElement = when (value) {
 }
 
 fun runCase(key: String, instrumentation: Instrumentation): String = runBlocking {
+    uiTrace.clear()
     EvaluatorLeaf.reset()
     val outcome = when (key) {
         "list_success" -> listSuccess(instrumentation)
@@ -692,6 +768,8 @@ fun runCase(key: String, instrumentation: Instrumentation): String = runBlocking
     }
     toJson(mapOf(
         "key" to key,
+        "uiInteractionMode" to "real_ui",
+        "uiInteractions" to uiTrace.toList(),
         "before" to outcome.before,
         "after" to outcome.after,
         "observed" to outcome.observed,

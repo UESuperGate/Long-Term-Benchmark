@@ -39,6 +39,42 @@ import java.time.LocalDate
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 
+
+private lateinit var inputInstrumentation: Instrumentation
+private val uiInteractions = mutableListOf<Map<String, Any?>>()
+private fun touch(owner: android.app.Activity, id: String) {
+    inputInstrumentation.waitForIdleSync()
+    Thread.sleep(100)
+    val beforeCallbacks = (owner as NewStatsRuntimeOwnerActivity).callbacks.size
+    var target: android.view.View? = null
+    var rect = android.graphics.Rect()
+    val deadline = System.currentTimeMillis() + 8000
+    while (target == null && System.currentTimeMillis() < deadline) {
+        inputInstrumentation.runOnMainSync {
+            val found = owner.window.decorView.findViewWithTag<android.view.View>(id)
+            if (found != null && found.isShown && found.isEnabled && found.isClickable && found.getGlobalVisibleRect(rect) && rect.width() > 0 && rect.height() > 0) {
+                val screen = IntArray(2); found.getLocationOnScreen(screen)
+                rect.set(screen[0], screen[1], screen[0] + found.width, screen[1] + found.height)
+                target = found
+            }
+        }
+        if (target == null) Thread.sleep(30)
+    }
+    check(target != null) { "Missing visible UI control $id" }
+    val now = android.os.SystemClock.uptimeMillis()
+    val x = rect.exactCenterX(); val y = rect.exactCenterY()
+    val down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+    val up = android.view.MotionEvent.obtain(now, now + 70, android.view.MotionEvent.ACTION_UP, x, y, 0)
+    down.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+    up.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+    val performed = inputInstrumentation.uiAutomation.injectInputEvent(down, true) && inputInstrumentation.uiAutomation.injectInputEvent(up, true)
+    down.recycle(); up.recycle()
+    check(performed) { "OS input rejected $id" }
+    inputInstrumentation.waitForIdleSync()
+    waitUntil("visible callback $id") { owner.callbacks.size > beforeCallbacks && owner.callbacks.last() == id }
+    uiInteractions += mapOf("callbackObserved" to true, "control" to id, "found" to true, "performed" to performed, "bounds" to rect.flattenToString(), "transport" to "UiAutomation.touch")
+}
+
 private data class Check(val invariant: String, val passed: Boolean, val evidence: Any?)
 private data class Outcome(
     val before: Any?, val after: Any?, val observed: Map<String, Any?>,
@@ -116,6 +152,7 @@ private val invariantNames = mapOf(
 private fun observationMismatch(key: String, owner: NewStatsRuntimeOwnerActivity, error: RuntimeException): Outcome {
     val evidence = mapOf(
         "runtimeState" to "production_state_did_not_reach_contract_checkpoint",
+        "callbacks" to owner.callbacks.toList(),
         "exception" to error.javaClass.name,
         "message" to error.message,
         "visitsCalls" to owner.visitsCalls.toList(),
@@ -258,7 +295,7 @@ private fun metricReplot(owner: NewStatsRuntimeOwnerActivity): Outcome {
     main(owner) { vm.loadDataIfNeeded() }
     loaded(vm)
     val calls = owner.visitsCalls.size
-    main(owner) { vm.onMetricSelected(StatsMetric.VISITORS) }
+    touch(owner, "metric-visitors")
     waitUntil("metric persisted") { runBlocking { owner.configuration.getConfiguration(123).selectedMetric } == "visitors" }
     val content = loaded(vm); val chart = content.chart as ChartUiState.Loaded
     val config = runBlocking { owner.configuration.getConfiguration(123) }
@@ -287,7 +324,7 @@ private fun hourlyFallback(owner: NewStatsRuntimeOwnerActivity): Outcome {
     waitUntil("restore today") { vm.isPeriodInitialized.value && vm.selectedPeriod.value == StatsPeriod.Today }
     main(owner) { vm.loadDataIfNeeded() }; loaded(vm)
     enqueueStandard(owner)
-    main(owner) { vm.onPeriodChanged(StatsPeriod.Last7Days); vm.loadDataIfNeeded() }
+    touch(owner, "period-last_7_days")
     val content = loaded(vm); val config = runBlocking { owner.configuration.getConfiguration(123) }
     val state = mapOf("period" to "last_7_days", "selectedMetric" to content.selectedMetric.storageKey, "chartState" to "loaded", "persistedMetric" to config.selectedMetric)
     return Outcome(emptyMap<String, Any>(), state, mapOf(
@@ -308,7 +345,7 @@ private fun hourlyUnavailable(owner: NewStatsRuntimeOwnerActivity): Outcome {
     waitUntil("restore today") { vm.isPeriodInitialized.value && vm.selectedPeriod.value == StatsPeriod.Today }
     main(owner) { vm.loadDataIfNeeded() }; loaded(vm)
     val calls = owner.visitsCalls.size
-    main(owner) { vm.onMetricSelected(StatsMetric.VISITORS) }
+    touch(owner, "metric-visitors")
     waitUntil("unavailable") { (vm.uiState.value as? ViewsStatsCardUiState.Content)?.chart is ChartUiState.Unavailable }
     val content = vm.uiState.value as ViewsStatsCardUiState.Content
     val config = runBlocking { owner.configuration.getConfiguration(123) }
@@ -334,7 +371,7 @@ private fun softSelect(owner: NewStatsRuntimeOwnerActivity): Outcome {
     val vm = main(owner) { owner.newViews() }; waitUntil("initialized") { vm.isPeriodInitialized.value }
     main(owner) { vm.loadDataIfNeeded() }; loaded(vm)
     val calls = owner.visitsCalls.size
-    main(owner) { vm.onBarTapped(0) }
+    touch(owner, "bucket-0")
     waitUntil("bar selected") { (vm.uiState.value as? ViewsStatsCardUiState.Content)?.selectedBar?.index == 0 }
     val content = vm.uiState.value as ViewsStatsCardUiState.Content; val chart = content.chart as ChartUiState.Loaded
     val state = mapOf(
@@ -358,10 +395,10 @@ private fun drillCommit(owner: NewStatsRuntimeOwnerActivity): Outcome {
     enqueueStandard(owner)
     val vm = main(owner) { owner.newViews() }; waitUntil("initialized") { vm.isPeriodInitialized.value }
     main(owner) { vm.loadDataIfNeeded() }; loaded(vm)
-    main(owner) { vm.onBarTapped(0) }
+    touch(owner, "bucket-0")
     waitUntil("soft selection") { (vm.uiState.value as? ViewsStatsCardUiState.Content)?.selectedBar?.index == 0 }
     enqueueJanuary14(owner)
-    main(owner) { vm.onDrillIntoSelectedBar() }
+    touch(owner, "drillIntoSelectedBucket")
     waitUntil("drill completion") {
         val content = vm.uiState.value as? ViewsStatsCardUiState.Content
         vm.selectedPeriod.value is StatsPeriod.Custom && content?.selectedBar == null && content?.isLoadingNewPeriod == false
@@ -397,7 +434,7 @@ private fun futureNoop(owner: NewStatsRuntimeOwnerActivity): Outcome {
     val vm = main(owner) { owner.newViews() }
     waitUntil("restore this week") { vm.isPeriodInitialized.value && vm.selectedPeriod.value == StatsPeriod.ThisWeek }
     main(owner) { vm.loadDataIfNeeded() }; val beforeContent = loaded(vm); val average = (beforeContent.chart as ChartUiState.Loaded).periodAverage
-    main(owner) { vm.onBarTapped(2) }
+    touch(owner, "bucket-2")
     Thread.sleep(100)
     val content = vm.uiState.value as ViewsStatsCardUiState.Content
     val state = mapOf("selectedBar" to null, "effectivePeriod" to "this_week", "committedPeriod" to "this_week", "periodFetchCount" to 1, "wholePeriodAverage" to average)
@@ -411,16 +448,20 @@ private fun futureNoop(owner: NewStatsRuntimeOwnerActivity): Outcome {
 private fun originRestore(owner: NewStatsRuntimeOwnerActivity): Outcome {
     owner.reset("2026-10-30T12:00:00Z")
     val first = main(owner) { owner.newViews() }; waitUntil("first initialized") { first.isPeriodInitialized.value }
-    main(owner) { first.onPeriodChanged(StatsPeriod.Last30Days); first.onNavigatePrevious() }
+    touch(owner, "period-last_30_days")
+    touch(owner, "navigateBackward")
     waitUntil("paged September") {
         val p = first.selectedPeriod.value
         p is StatsPeriod.Custom && p.startDate == LocalDate.of(2026, 9, 1) && p.endDate == LocalDate.of(2026, 9, 30)
     }
     waitUntil("origin saved") { runBlocking { owner.configuration.getConfiguration(123).originPeriodType } == "last_30_days" }
-    val restored = main(owner) { owner.newViews() }
+    main(owner) { owner.recreate() }
+    waitUntil("new activity") { NewStatsRuntimeOwnerActivity.current !== owner }
+    val restoredOwner = requireNotNull(NewStatsRuntimeOwnerActivity.current)
+    val restored = main(restoredOwner) { restoredOwner.newViews() }
     waitUntil("restored period") { restored.isPeriodInitialized.value && restored.selectedPeriod.value is StatsPeriod.Custom }
     val before = restored.selectedPeriod.value
-    main(owner) { restored.onNavigateNext() }
+    touch(restoredOwner, "navigateForwardAfterRestore")
     waitUntil("forward restored") { restored.selectedPeriod.value == StatsPeriod.Last30Days }
     val config = runBlocking { owner.configuration.getConfiguration(123) }
     val state = mapOf(
@@ -453,7 +494,7 @@ private fun cachedRecovery(owner: NewStatsRuntimeOwnerActivity): Outcome {
     }
     val before = mapOf("chartState" to "loaded", "views" to 7000, "loadingPlaceholderVisible" to false, "needsRevalidation" to true)
     enqueueStandard(owner, totalViews = 7100, currentEnd = "2026-10-23", previousEnd = "2026-10-16")
-    main(owner) { vm.refresh() }
+    touch(owner, "retryBackgroundRevalidation")
     waitUntil("successful revalidation retry") {
         val chart = ((vm.uiState.value as? ViewsStatsCardUiState.Content)?.chart as? ChartUiState.Loaded)
         chart?.currentPeriodTotal == 7100L && !vm.isRefreshing.value && !owner.cache.needsRevalidation(key)
@@ -486,10 +527,9 @@ private fun refreshIsolation(owner: NewStatsRuntimeOwnerActivity): Outcome {
     }
     waitUntil("older request in flight") { owner.visitsCalls.size >= 2 }
     val generationBefore = owner.cache.currentGeneration
-    owner.cache.clear()
-    val generationAfter = owner.cache.currentGeneration
     enqueueStandard(owner, totalViews = 7200, currentEnd = "2026-10-23", previousEnd = "2026-10-16")
-    main(owner) { vm.refresh() }
+    touch(owner, "pullToRefresh")
+    val generationAfter = owner.cache.currentGeneration
     waitUntil("refresh 7200") {
         (((vm.uiState.value as? ViewsStatsCardUiState.Content)?.chart as? ChartUiState.Loaded)?.currentPeriodTotal == 7200L) && !vm.isRefreshing.value
     }
@@ -527,7 +567,7 @@ private fun planGate(owner: NewStatsRuntimeOwnerActivity): Outcome {
     check(classified)
     owner.regionQueue.addLast(RegionViewsDataResult.Error(StatsErrorType.PLAN_GATED))
     owner.regionQueue.addLast(RegionViewsDataResult.Error(StatsErrorType.PLAN_GATED))
-    main(owner) { vm.onLocationTypeChanged(LocationType.REGIONS) }
+    touch(owner, "location-regions")
     waitUntil("regions plan gated") { vm.uiState.value is LocationsCardUiState.Error }
     val region = vm.uiState.value as LocationsCardUiState.Error
     val countriesField = vm.javaClass.getDeclaredField("_countriesUiState").apply { isAccessible = true }
@@ -561,7 +601,7 @@ private fun metricReselectSameNoop(owner: NewStatsRuntimeOwnerActivity): Outcome
     main(owner) { vm.loadDataIfNeeded() }
     val beforeContent = loaded(vm)
     val calls = owner.visitsCalls.size
-    main(owner) { vm.onMetricSelected(StatsMetric.VIEWS) }
+    touch(owner, "metric-views")
     Thread.sleep(100)
     val content = loaded(vm)
     val config = runBlocking { owner.configuration.getConfiguration(123) }
@@ -594,10 +634,10 @@ private fun barTapToggleClear(owner: NewStatsRuntimeOwnerActivity): Outcome {
     val vm = main(owner) { owner.newViews() }; waitUntil("initialized") { vm.isPeriodInitialized.value }
     main(owner) { vm.loadDataIfNeeded() }; loaded(vm)
     val calls = owner.visitsCalls.size
-    main(owner) { vm.onBarTapped(0) }
+    touch(owner, "bucket-0")
     waitUntil("bar selected") { (vm.uiState.value as? ViewsStatsCardUiState.Content)?.selectedBar?.index == 0 }
     val before = (vm.uiState.value as ViewsStatsCardUiState.Content).selectedBar!!.index
-    main(owner) { vm.onBarTapped(0) }
+    touch(owner, "bucket-0")
     waitUntil("bar cleared") { (vm.uiState.value as? ViewsStatsCardUiState.Content)?.selectedBar == null }
     val content = vm.uiState.value as ViewsStatsCardUiState.Content
     val chart = content.chart as ChartUiState.Loaded
@@ -635,7 +675,7 @@ private fun foregroundErrorRetryRecovery(owner: NewStatsRuntimeOwnerActivity): O
     }
     val before = mapOf("chartState" to "error", "bottomStatsState" to "hidden")
     enqueueStandard(owner)
-    main(owner) { vm.onRetry() }
+    touch(owner, "retryLoad")
     val content = loaded(vm)
     val chart = content.chart as ChartUiState.Loaded
     val calls = owner.visitsCalls.size
@@ -664,6 +704,8 @@ private fun foregroundErrorRetryRecovery(owner: NewStatsRuntimeOwnerActivity): O
 }
 
 fun runCase(key: String, instrumentation: Instrumentation): String {
+    inputInstrumentation = instrumentation
+    uiInteractions.clear()
     val owner = owner(instrumentation)
     val outcome = try {
         try {
@@ -688,10 +730,11 @@ fun runCase(key: String, instrumentation: Instrumentation): String {
             observationMismatch(key, owner, error)
         }
     } finally {
-        main(owner) { owner.finish() }
+        NewStatsRuntimeOwnerActivity.current?.let { current -> main(current) { current.finish() } }
     }
     return JSONObject(
         mapOf(
+            "uiInteractionMode" to "real_ui", "uiInteractions" to uiInteractions,
             "key" to key, "before" to outcome.before, "after" to outcome.after,
             "observed" to outcome.observed,
             "invariantChecks" to outcome.checks.map { mapOf("invariant" to it.invariant, "passed" to it.passed, "evidence" to it.evidence) },

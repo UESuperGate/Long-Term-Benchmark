@@ -26,8 +26,19 @@ private val invariants = mapOf(
 
 fun runCase(key:String,instrumentation:Instrumentation):String {
     val owner=instrumentation.startActivitySync(Intent(instrumentation.targetContext,SitePickerBaseOwnerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as SitePickerBaseOwnerActivity
+    instrumentation.waitForIdleSync()
+    android.os.SystemClock.sleep(200)
+    val rect=android.graphics.Rect()
+    instrumentation.runOnMainSync { owner.window.decorView.findViewWithTag<android.view.View>("legacy-continue").getGlobalVisibleRect(rect) }
+    val now=android.os.SystemClock.uptimeMillis()
+    val down=android.view.MotionEvent.obtain(now,now,0,rect.centerX().toFloat(),rect.centerY().toFloat(),0)
+    val up=android.view.MotionEvent.obtain(now,now+70,1,rect.centerX().toFloat(),rect.centerY().toFloat(),0)
+    down.source=android.view.InputDevice.SOURCE_TOUCHSCREEN;up.source=android.view.InputDevice.SOURCE_TOUCHSCREEN
+    val clicked=instrumentation.uiAutomation.injectInputEvent(down,true)&&instrumentation.uiAutomation.injectInputEvent(up,true)
+    down.recycle();up.recycle();instrumentation.waitForIdleSync()
+    check(clicked && !rect.isEmpty) { "Legacy common entry is unavailable" }
     val common=mapOf("activityClass" to owner::class.java.name,"legacyAction" to owner.viewModel.onActionTriggered.value?.peekContent()?.javaClass?.simpleName,"redesignedPickerEntryPresent" to false)
     owner.finish()
     val checks=JsonArray(invariants.getValue(key).map{JsonObject(mapOf("invariant" to JsonPrimitive(it),"passed" to JsonNull,"status" to JsonPrimitive("unobserved_after_missing_action_prefix")))})
-    return JsonObject(mapOf("key" to JsonPrimitive(key),"before" to JsonObject(emptyMap()),"after" to JsonObject(common.mapValues{JsonPrimitive(it.value.toString())}),"observed" to JsonNull,"invariantChecks" to checks,"productionBodies" to JsonArray(listOf(JsonPrimitive("SitePickerViewModel.onContinueFlowSelected"))),"actionPrefix" to JsonObject(mapOf("reachedCommonEntry" to JsonPrimitive(true),"targetActionReachable" to JsonPrimitive(false))))).toString()
+    return JsonObject(mapOf("uiInteractionMode" to JsonPrimitive("real_ui"), "commonEntryClicked" to JsonPrimitive(clicked), "key" to JsonPrimitive(key),"before" to JsonObject(emptyMap()),"after" to JsonObject(common.mapValues{JsonPrimitive(it.value.toString())}),"observed" to JsonNull,"invariantChecks" to checks,"productionBodies" to JsonArray(listOf(JsonPrimitive("SitePickerViewModel.onContinueFlowSelected"))),"actionPrefix" to JsonObject(mapOf("reachedCommonEntry" to JsonPrimitive(true),"targetActionReachable" to JsonPrimitive(false))))).toString()
 }

@@ -1,5 +1,6 @@
 package org.thoughtcrime.securesms.stickers
 
+import evaluator.harness.NativeUi
 import android.app.Application
 import org.thoughtcrime.securesms.database.SignalDatabase
 import org.thoughtcrime.securesms.database.model.StickerPackRecord
@@ -44,9 +45,9 @@ private fun reset(caseId: String, records: List<StickerPackRecord>, linked: Bool
 }
 
 private fun viewModel(): StickerManagementViewModel {
-  val application = checkNotNull(harnessApplication)
-  val repository = StickerManagementRepository(application)
-  return StickerManagementViewModel.Factory(application, repository).create(StickerManagementViewModel::class.java)
+  val page = StickerManagementPage()
+  NativeUi.request("open-stickers")
+  return page.viewModel
 }
 
 private fun packs(vm: StickerManagementViewModel): Map<String, Any?> {
@@ -74,6 +75,7 @@ private fun emitTerminal(caseId: String, entrypoint: String, before: Map<String,
   val prefixReached = after.containsKey("installedPackIds") && after.containsKey("availablePackIds")
   println(json(mapOf(
     "caseId" to caseId,
+    "uiInteractionMode" to "real_ui", "uiRequestSequences" to NativeUi.drainRequests(),
     "productionEntrypoint" to entrypoint,
     "before" to before,
     "after" to after,
@@ -102,7 +104,7 @@ fun main() {
     reset("sm-base-002", listOf(record("p1", false, "One")))
     val vm = viewModel()
     val before = packs(vm)
-    vm.onStickerPackInstallClicked("p1", "key-p1")
+    NativeUi.request("install-p1")
     emitTerminal("sm_state_002_install_lifecycle", "StickerManagementViewModel.onStickerPackInstallClicked/StickerManagementRepository.installStickerPack", before, packs(vm), mapOf("availablePackLoadedFrom" to "StickerManagementRepository.getStickerPacks"))
   }
 
@@ -110,7 +112,7 @@ fun main() {
     reset("sm-base-003", listOf(record("p1", false, "One")))
     val vm = viewModel()
     val before = packs(vm)
-    vm.onStickerPackInstallClicked("p1", "key-p1")
+    NativeUi.request("install-p1")
     emitTerminal("sm_state_003_install_status_settles", "StickerManagementViewModel.onStickerPackInstallClicked", before, packs(vm), mapOf("installPrefixReached" to true))
   }
 
@@ -118,7 +120,7 @@ fun main() {
     reset("sm-base-011", listOf(record("p2", false, "Two")), linked = true)
     val vm = viewModel()
     val before = packs(vm)
-    vm.onStickerPackInstallClicked("p2", "key-p2")
+    NativeUi.request("install-p2")
     emitTerminal("sm_state_011_install_notifies_linked_devices", "StickerManagementViewModel.onStickerPackInstallClicked/StickerManagementRepository.installStickerPack", before, packs(vm), mapOf("availablePackLoadedFrom" to "StickerManagementRepository.getStickerPacks"))
   }
 

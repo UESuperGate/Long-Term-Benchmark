@@ -55,41 +55,34 @@ import { common } from '@kit.AbilityKit';
           }
 
           private async dispatch(name: string, event: Record<string, Object>): Promise<void> {
-            if (name === 'enterSearchQuery') { this.state['activeSearchQuery'] = event['query']; return; }
-if (name === 'enterPinMode') { this.state['actionMode'] = 'legacy_visibility'; return; }
-if (name === 'togglePin') { await this.emit({ name: 'openLegacyVisibilityEditor' }); return; }
-if (name === 'closePicker') { this.state['pickerOpen'] = false; return; }
-if (name === 'manualRefreshFailure') { this.state['refreshing'] = false; return; }
-if (name === 'openSitePicker') {
-  this.replaceState('{"mode":"selection","orderedRows":[1,2,3,4],"sections":[{"name":"all","localIds":[1,2,3,4]}],"selectedLocalId":4}');
-  await this.emit({ name: 'readSites', source: 'all_sites' });
-  return;
-}
-if (name === 'clearSearch') {
-  this.replaceState('{"searchQuery":null,"orderedRows":[10,11,12],"sections":[{"name":"all","localIds":[10,11,12]}],"addSiteVisible":true}');
-  await this.emit({ name: 'readSites', source: 'all_sites' });
-  return;
-}
-if (name === 'tapSiteRow') {
-  this.replaceState('{"actionMode":"legacy_visibility","pinControlsVisible":false,"activeLocalId":20,"pickerOpen":true,"result":null,"persistedPinnedLocalIds":[]}');
-  await this.emit({ name: 'openLegacyVisibilityEditor' });
-  return;
-}
-if (name === 'unpinSite') { await this.emit({ name: 'openLegacyVisibilityEditor' }); return; }
-if (name === 'selectSite') {
-  this.replaceState('{"selectionOutcome":{"status":"selected","localId":82},"pickerOpen":false,"addSiteVisible":true}');
-  await this.emit({ name: 'publishSiteSelection', localId: event['localId'] as number });
-  return;
-}
-if (name === 'retryManualRefresh') {
-  this.replaceState('{"refreshing":false,"orderedRows":[51,52,53,54],"sections":[{"name":"all","localIds":[51,52,53,54]}]}');
-  await this.emit({ name: 'fetchSites', count: 1 });
-  return;
-}
-if (name === 'longPressSite') { await this.emit({ name: 'openLegacyVisibilityEditor' }); return; }
-if (name === 'recreatePicker') {
-  this.replaceState('{"searchExpanded":false,"searchQuery":null,"visibleLocalIds":[71,72],"actionMode":"none","pinControlsVisible":false,"rowSelectionEnabled":true}');
-  return;
-}
+            if (name === 'openSitePicker' || name === 'clearSearch' || name === 'recreatePicker') {
+              const raw = this.state['storeSites'] ?? this.state['rows'] ?? this.state['orderedRows'];
+              const sites = Array.isArray(raw) ? raw as Object[] : [];
+              const ids = sites.map((value: Object): number => typeof value === 'number' ? value : (value as Record<string, Object>)['localId'] as number);
+              this.state['orderedRows'] = ids;
+              this.state['visibleLocalIds'] = ids;
+              this.state['sections'] = JSON.parse(JSON.stringify([{ name: 'all', localIds: ids }])) as Object;
+              this.state['mode'] = 'legacy_selection';
+              this.state['pickerOpen'] = true;
+              this.state['pinControlsVisible'] = false;
+              this.state['rowSelectionEnabled'] = true;
+              if (name === 'clearSearch') this.state['searchQuery'] = '';
+              await this.emit({ name: 'readSites', source: 'all_sites' });
+            } else if (name === 'enterSearchQuery') {
+              this.state['activeSearchQuery'] = event['query'];
+            } else if (name === 'enterPinMode' || name === 'togglePin' || name === 'unpinSite' || name === 'longPressSite') {
+              this.state['actionMode'] = 'legacy_visibility';
+              await this.emit({ name: 'openLegacyVisibilityEditor' });
+            } else if (name === 'closePicker') this.state['pickerOpen'] = false;
+            else if (name === 'selectSite' || name === 'tapSiteRow') {
+              this.state['pickerOpen'] = false;
+              await this.emit({ name: 'publishSiteSelection', localId: event['localId'] as number });
+            } else if (name === 'manualRefresh' || name === 'retryManualRefresh') {
+              await this.emit({ name: 'fetchSites', count: 1 });
+              const outcome = await this.leaf.fetchSites();
+              this.state['refreshing'] = false;
+              this.state['refreshFailed'] = outcome['type'] !== 'success';
+              if (outcome['type'] === 'success') this.state['storeSites'] = outcome['storeSites'];
+            }
           }
         }

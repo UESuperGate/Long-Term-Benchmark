@@ -35,6 +35,11 @@ class AuditHardcodedFinalStatesTest(unittest.TestCase):
                 src.parent.mkdir(parents=True, exist_ok=True)
                 body = json.dumps(expected_state, separators=(",", ":")) if leak else "fun ok() = Unit"
                 src.write_text(f'val s = "{body.replace(chr(34), chr(92) + chr(34))}"\n', encoding="utf-8")
+                # Hvigor keeps a generated copy of the injected observer. Its
+                # fixture JSON must not be attributed to the production owner.
+                cache = root / f"app/migrations/{tid}/arkts/final/entry/build/cache/.benchmark-evaluator/RuntimeObserver.ts"
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(expected_state, separators=(",", ":")), encoding="utf-8")
             proc = subprocess.run(
                 [sys.executable, str(SCRIPT), "--root", str(root)],
                 text=True,

@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "SPEC-01-evidence",
+  "projectId": "wikipedia-android",
+  "androidCommit": "6a085362ecf74ff69a3abf689038ba2882976c07",
+  "unitId": "app/captcha",
+  "scenarioCount": 4,
+  "scenarios": [
+    {
+      "behaviorId": "captcha.edit.simplecaptcha-publish",
+      "scenarioId": "confirmedit-simplecaptcha",
+      "status": "dual_pass",
+      "classification": "verified_dual",
+      "androidBuildIdentity": {
+        "commit": "6a085362ecf74ff69a3abf689038ba2882976c07",
+        "variant": "prodDebug",
+        "note": "Concrete APK hashes live inside linked report.json artifacts when present."
+      },
+      "harmonyBuildIdentity": {
+        "note": "Concrete HAP hashes live inside linked report.json artifacts when present."
+      },
+      "androidReportPaths": [
+        "audits/wikipedia_full_migration_20261210/android-edit-paths-dual-v2/report.json",
+        "audits/wikipedia_full_migration_20261210/android-talk-watch-close-dual-v1/report.json"
+      ],
+      "harmonyReportPaths": [
+        "audits/wikipedia_full_migration_20261210/harmony-confirmedit-native-v2/report.json",
+        "audits/wikipedia_full_migration_20261210/harmony-edit-paths-dual-v3/report.json"
+      ],
+      "summary": "Harmony + Android SimpleCaptcha publish PASS (edit-paths-dual-v2 article; talk-watch-close TalkReply).",
+      "limitation": null,
+      "dualNativePass": true,
+      "inventedPass": false
+    },
+    {
+      "behaviorId": "captcha.registration.simplecaptcha",
+      "scenarioId": "register-simplecaptcha",
+      "status": "dual_pass",
+      "classification": "verified_dual",
+      "androidBuildIdentity": {
+        "commit": "6a085362ecf74ff69a3abf689038ba2882976c07",
+        "variant": "prodDebug",
+        "note": "Concrete APK hashes live inside linked report.json artifacts when present."
+      },
+      "harmonyBuildIdentity": {
+        "note": "Concrete HAP hashes live inside linked report.json artifacts when present."
+      },
+      "androidReportPaths": [
+        "audits/wikipedia_full_migration_20261210/android-createaccount-dual-v1/report.json"
+      ],
+      "harmonyReportPaths": [
+        "audits/wikipedia_full_migration_20261210/harmony-createaccount-dual-v1/report.json",
+        "audits/wikipedia_full_migration_20261210/harmony-account-integration-v7/report.json",
+        "audits/wikipedia_full_migration_20261210/harmony-account-integration-v9/report.json"
+      ],
+      "summary": "Android + Harmony native registration SimpleCaptcha math challenge + account creation dual PASS (MW 18765).",
+      "limitation": "Private MediaWiki SimpleCaptcha path; hCaptcha remains verified via mock-v1.",
+      "dualNativePass": true,
+      "inventedPass": false
+    },
+    {
+      "behaviorId": "captcha.hcaptcha.live-challenge",
+      "scenarioId": "hcaptcha-live.mock-v1",
+      "status": "mock_pass",
+      "classification": "verified_mock",
+      "androidBuildIdentity": {
+        "commit": "6a085362ecf74ff69a3abf689038ba2882976c07",
+        "variant": "prodDebug",
+        "note": "HCaptchaHelper + CreateAccount HandleHCaptcha present; device dual deferred (storage-429 holds devices)."
+      },
+      "harmonyBuildIdentity": {
+        "note": "HCaptcha.ts + MediaWiki.ts kind=hcaptcha + Index.ets WebView present; device dual deferred."
+      },
+      "androidReportPaths": [],
+      "harmonyReportPaths": [],
+      "summary": "AuthManager hCaptcha mock-v1 host contract PASS on :18781 (authmanagerinfo HCaptchaAuthenticationRequest; mint→complete token; wrong/expired/cancelled FAIL; createaccount captchaWord PASS; single-use token). Not live Wikimedia widget dual.",
+      "limitation": "mock_pass harness only; not dual_pass. Not edit/createaccount/talk SimpleCaptcha dual. MW 18765 remains SimpleCaptcha.",
+      "dualNativePass": false,
+      "inventedPass": false,
+      "mockService": {
+        "name": "hcaptcha-authmanager-mock",
+        "kind": "http-mock",
+        "endpoint": "http://127.0.0.1:18781",
+        "implements": [
+          "createaccount",
+          "HCaptchaAuthenticationRequest",
+          "hcaptcha-siteverify-mock",
+          "hcaptcha-token-lifecycle"
+        ],
+        "script": "scripts/serve_hcaptcha_mock.py"
+      },
+      "mockReportPaths": [
+        "audits/wikipedia_full_migration_20261210/captcha-hcaptcha-mock-v1/report.json"
+      ]
+    },
+    {
+      "behaviorId": "captcha.reload-expiry-errors",
+      "scenarioId": "captcha-reload-expiry",
+      "status": "mock_pass",
+      "classification": "verified_mock",
+      "androidBuildIdentity": {
+        "commit": "6a085362ecf74ff69a3abf689038ba2882976c07",
+        "variant": "prodDebug",
+        "note": "Concrete APK hashes live inside linked report.json artifacts when present."
+      },
+      "harmonyBuildIdentity": {
+        "note": "Concrete HAP hashes live inside linked report.json artifacts when present."
+      },
+      "androidReportPaths": [],
+      "harmonyReportPaths": [],
+      "mockReportPaths": [
+        "audits/wikipedia_full_migration_20261210/captcha-reload-expiry-mock-20261217-v1/report.json"
+      ],
+      "mockService": {
+        "name": "captcha-reload-expiry-authmanager-mock",
+        "kind": "http-mock",
+        "endpoint": "http://127.0.0.1:18783/w/api.php",
+        "host": "127.0.0.1",
+        "port": 18783,
+        "implements": [
+          "action=query&meta=authmanagerinfo|tokens&amirequestsfor=create&type=createaccount (CAPTCHA reload progression)",
+          "action=createaccount (expired/incorrect CAPTCHA failure + reloaded challenge PASS)",
+          "action=edit (CAPTCHA_REQUIRED challenge + solved math CAPTCHA retry)",
+          "HCaptcha.captchaResult (expired, closed, error, oversized token rejection)"
+        ],
+        "script": "clients/wikipedia-android/tests/captcha_reload_expiry_mock_v1.py"
+      },
+      "summary": "Controlled MediaWiki AuthManager + Edit Captcha loopback mock harness PASS for CAPTCHA reload progression (cap-reload-1 -> cap-reload-2 -> cap-reload-3), expired/wrong/closed/oversized errors, and edit CAPTCHA_REQUIRED retry.",
+      "limitation": "Controlled local loopback HTTP harness only; production Wikimedia CAPTCHA/FancyCaptcha UI widget rendering remains external.",
+      "dualNativePass": false,
+      "inventedPass": false
+    }
+  ],
+  "policy": [
+    "Link only existing audit report paths.",
+    "Mark unverified / single-end scenarios honestly.",
+    "Do not promote partial implementation to verified behavior."
+  ]
+}

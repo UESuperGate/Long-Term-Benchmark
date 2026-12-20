@@ -1,0 +1,102 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "SPEC-01-behaviors",
+  "projectId": "wikipedia-android",
+  "androidCommit": "6a085362ecf74ff69a3abf689038ba2882976c07",
+  "androidVariant": "prodDebug",
+  "unitId": "app/csrf",
+  "behaviorCount": 4,
+  "behaviors": [
+    {
+      "id": "csrf.token.fetch-for-logout",
+      "unitId": "app/csrf",
+      "entryId": "account.logout",
+      "preconditions": [
+        "authenticated"
+      ],
+      "actions": [
+        "logout"
+      ],
+      "androidExpected": "Logout uses valid CSRF/logout token; session cleared.",
+      "observableResults": [
+        "anonymous after logout"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "badtoken without retry"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/MediaWiki.ts",
+        "clients/wikipedia-android/harmony/entry/src/main/ets/app/Runtime.ets"
+      ]
+    },
+    {
+      "id": "csrf.token.fetch-for-edit",
+      "unitId": "app/csrf",
+      "entryId": "edit.publish",
+      "preconditions": [
+        "authenticated editor"
+      ],
+      "actions": [
+        "publish section edit"
+      ],
+      "androidExpected": "Edit token obtained via CsrfTokenClient; publish succeeds or fails with upstream error.",
+      "observableResults": [
+        "server-confirmed revision or explicit error"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "stale token",
+        "permission denied"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/MediaWiki.ts"
+      ]
+    },
+    {
+      "id": "csrf.token.retry-badtoken",
+      "unitId": "app/csrf",
+      "entryId": "api.csrf.token",
+      "preconditions": [
+        "authenticated",
+        "forced stale token"
+      ],
+      "actions": [
+        "mutate",
+        "observe retry/refetch"
+      ],
+      "androidExpected": "Upstream retry policy on badtoken.",
+      "observableResults": [
+        "single user-visible failure or successful retry matching Android"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "infinite retry",
+        "silent drop"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/MediaWiki.ts"
+      ]
+    },
+    {
+      "id": "csrf.all-consumers-matrix",
+      "unitId": "app/csrf",
+      "entryId": "api.csrf.token",
+      "preconditions": [
+        "authenticated"
+      ],
+      "actions": [
+        "enumerate all Android CsrfTokenClient call sites"
+      ],
+      "androidExpected": "Every production consumer mapped and verified.",
+      "observableResults": [
+        "consumer checklist complete"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "unmapped consumer"
+      ],
+      "harmonyProductionCode": []
+    }
+  ]
+}

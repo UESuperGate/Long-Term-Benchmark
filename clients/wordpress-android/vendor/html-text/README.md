@@ -1,0 +1,9 @@
+# WordPress HTML title text
+
+`entry.mjs` adapts the complete parse5 7.1.2 HTML tokenizer/tree builder to the pinned Android title path: Commons Text 1.10.0 `unescapeHtml4`, then Jsoup 1.16.2 `Document.text()`. The HTML4 entity data was generated from Python's standard HTML4 table. Tag properties were read from the original Jsoup JAR; traversal and whitespace are bound to that library's bytecode, and head-noscript behavior is checked against its actual output. The parser constructs data only; it does not execute scripts, load images or insert remote HTML into the UI.
+
+Run `node clients/wordpress-android/vendor/html-text/bundle.cjs` from the repository root. It uses the already-present Gutenberg dependencies, produces the native ES module, packages dependency notices, and records all source hashes and dependency versions in `provenance.json`. Do not update parse5 or its insertion-mode contract without rerunning source comparisons and native builds.
+
+Run `python clients/wordpress-android/tests/title_parser_oracle.py --evidence <new-workspace-directory>` to compare the production bundle with the exact cached original Java libraries. The oracle uses one processor and a 64 MiB heap. The 277-case v2 comparison passes, including all 252 HTML4 names, encoded tags, whitespace, malformed nesting, noscript and SVG CDATA. The failed v1 and exact input snapshots remain in the audit directory. This is a bounded library comparison; native JavaScript interoperability, the latest-post UI and other malformed/locale cases have separate acceptance requirements.
+
+Runtime dependencies are MIT-licensed parse5 and entities. Shipped notices also retain Jsoup's MIT license, Commons Text's Apache notice/license, and the Python data-table license. `WordPressHtmlText.d.ts` declares the single exported native function; the generated `.js` remains a JavaScript module, not a second handwritten HTML parser.

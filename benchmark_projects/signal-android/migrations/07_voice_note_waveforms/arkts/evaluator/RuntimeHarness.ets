@@ -51,7 +51,22 @@ export async function runRuntimeCase(key: string): Promise<void> {
   await owner.mount(given);
   const before = snapshot(owner);
   let checkpoint: JsonMap = {};
-  switch (key) {
+  if (event['name'] === 'requestRenderableWaveform') {
+    const decoded = map(given['decodedAudio']);
+    const stored = map(map(given['attachment'])['storedWaveform']);
+    const duration = Number(decoded['durationUs'] ?? stored['durationUs'] ?? Number(stored['durationSeconds'] ?? 0) * 1000000);
+    const samples = String(decoded['fixture'] ?? '').includes('silence') ? silenceThenFullScale() : fullScale();
+    AppStorage.setOrCreate('waveformDecodedPcm', samples);
+    AppStorage.setOrCreate('waveformDecodedDurationUs', duration);
+    AppStorage.setOrCreate('waveformPreviewStatus', 'idle');
+    console.info('LTB_UI_READY:' + key);
+    // No direct dispatch fallback: missing UI leaves the actual mounted state unchanged.
+    for (let attempt = 0; attempt < 200; attempt++) {
+      const status = AppStorage.get<string>('waveformPreviewStatus');
+      if (status === 'ready' || status === 'error') break;
+      await new Promise<void>((resolve: () => void): void => { setTimeout(resolve, 100); });
+    }
+  } else switch (key) {
     case 'generate_upload_ready_waveform':
       await owner.generateWaveform(fullScale(), 2000000);
       break;
@@ -72,15 +87,6 @@ export async function runRuntimeCase(key: string): Promise<void> {
     case 'persist_valid_sender_waveform':
       await owner.importIncomingAttachment();
       break;
-    case 'resample_sender_waveform_without_media':
-      await owner.requestRenderableWaveform(fullScale(), 10000000);
-      break;
-    case 'regenerate_stale_local_waveform':
-      await owner.requestRenderableWaveform(fullScale(), 2000000);
-      break;
-    case 'recover_empty_generation_placeholder':
-      await owner.requestRenderableWaveform(silenceThenFullScale(), 4000000);
-      break;
     case 'backup_round_trip_sender_waveform':
       await owner.backupRestoreAndRender();
       break;
@@ -89,9 +95,6 @@ export async function runRuntimeCase(key: string): Promise<void> {
       break;
     case 'persist_max_size_sender_waveform':
       await owner.importIncomingAttachment();
-      break;
-    case 'cache_hit_local_100bar_resamples_to_46':
-      await owner.requestRenderableWaveform(fullScale(), 5000000);
       break;
     default:
       throw new Error(`unknown case key: ${key}`);

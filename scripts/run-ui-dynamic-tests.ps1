@@ -7,9 +7,9 @@ param(
 $ErrorActionPreference = "Continue"
 $root = "C:\Users\xiexi\qingyu"
 $outDir = Join-Path $root "verification_reports\ui_dynamic"
-$androidSdk = "C:\Users\xiexi\AppData\Local\Android\Sdk"
-$hdc = "C:\Users\xiexi\AppData\Local\OpenHarmony\Sdk\23\toolchains\hdc.exe"
-$emulator = "C:\Program Files\Huawei\DevEco Studio\tools\emulator\Emulator.exe"
+$androidSdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "D:\Envs\Android\Sdk" }
+$hdc = if ($env:HDC_BIN) { $env:HDC_BIN } else { "D:\Envs\Huawei\Sdk\default\openharmony\toolchains\hdc.exe" }
+$emulator = if (Test-Path "D:\Envs\Huawei\EmulatorRuntime\Emulator.exe") { "D:\Envs\Huawei\EmulatorRuntime\Emulator.exe" } else { "C:\Program Files\Huawei\DevEco Studio\tools\emulator\Emulator.exe" }
 
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $env:Path = "$androidSdk\platform-tools;$androidSdk\emulator;C:\Program Files\Huawei\DevEco Studio\tools\ohpm\bin;C:\Program Files\Huawei\DevEco Studio\tools\hvigor\bin;C:\Program Files\Huawei\DevEco Studio\tools\node;" + $env:Path
@@ -100,7 +100,14 @@ function Save-HarmonySnapshot($localPath) {
 
 function Save-HarmonyUiTree($localPath) {
   & $emulator -instance $HarmonyInstance -uiLayout -a | Out-Null
-  Copy-Item -LiteralPath "C:\Users\xiexi\AppData\Local\Huawei\Emulator\deployed\$HarmonyInstance\uiLayout\analysis.md" -Destination $localPath -Force
+  $layoutCandidates = @(
+    "D:\Envs\Huawei\Emulator\deployed\$HarmonyInstance\uiLayout\analysis.md",
+    "D:\longterm_benchmark\harmony_devices\$HarmonyInstance\uiLayout\analysis.md",
+    "C:\Users\user\AppData\Local\Huawei\Emulator\deployed\$HarmonyInstance\uiLayout\analysis.md"
+  )
+  $layout = $layoutCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+  if (-not $layout) { throw "Harmony UI layout not found for instance '$HarmonyInstance'" }
+  Copy-Item -LiteralPath $layout -Destination $localPath -Force
   return (Get-Content -LiteralPath $localPath -Raw)
 }
 

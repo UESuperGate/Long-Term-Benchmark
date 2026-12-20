@@ -1,0 +1,110 @@
+{
+  "schemaVersion": 1,
+  "recordKind": "SPEC-01-behaviors",
+  "projectId": "wikipedia-android",
+  "androidCommit": "6a085362ecf74ff69a3abf689038ba2882976c07",
+  "androidVariant": "prodDebug",
+  "unitId": "app/savedpages",
+  "behaviorCount": 4,
+  "behaviors": [
+    {
+      "id": "savedpages.two-version.atomic-replace",
+      "unitId": "app/savedpages",
+      "entryId": "saved.two-version",
+      "preconditions": [
+        "committed rev N",
+        "new rev N+1 downloading"
+      ],
+      "actions": [
+        "complete download",
+        "open saved"
+      ],
+      "androidExpected": "Atomic replace to new revision when ready.",
+      "observableResults": [
+        "readable new revision after complete"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "torn read mid-replace"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/Offline.ts"
+      ]
+    },
+    {
+      "id": "savedpages.revalidate.network-cut-fallback",
+      "unitId": "app/savedpages",
+      "entryId": "saved.revalidate",
+      "preconditions": [
+        "committed cache",
+        "network cut during revalidate"
+      ],
+      "actions": [
+        "open saved under OS network denial"
+      ],
+      "androidExpected": "Fall back to committed cache on transient network failure; permanent miss semantics for 404.",
+      "observableResults": [
+        "reader-offline chrome",
+        "committed revision"
+      ],
+      "allowedSystemDifferences": [
+        "INTERNET denial vs airplane"
+      ],
+      "failureAndRecoveryBranches": [
+        "blank page on transient error"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/Offline.ts",
+        "clients/wikipedia-android/harmony/entry/src/main/ets/pages/Index.ets"
+      ]
+    },
+    {
+      "id": "savedpages.scheduler.natural-work",
+      "unitId": "app/savedpages",
+      "entryId": "saved.download",
+      "preconditions": [
+        "queued downloads"
+      ],
+      "actions": [
+        "background via natural WorkScheduler/WorkManager"
+      ],
+      "androidExpected": "Natural system scheduling completes transfers.",
+      "observableResults": [
+        "ready without foreground-only pump"
+      ],
+      "allowedSystemDifferences": [
+        "WorkManager vs Harmony WorkScheduler"
+      ],
+      "failureAndRecoveryBranches": [
+        "never scheduled"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/platform/DownloadScheduler.ets",
+        "clients/wikipedia-android/harmony/entry/src/main/ets/entryability/DownloadWorker.ets"
+      ]
+    },
+    {
+      "id": "savedpages.fault.storage-429",
+      "unitId": "app/savedpages",
+      "entryId": "saved.download",
+      "preconditions": [
+        "storage full or HTTP 429 on large article"
+      ],
+      "actions": [
+        "download",
+        "observe defer/fail/resume"
+      ],
+      "androidExpected": "Storage fault and 429 backoff/resume match upstream.",
+      "observableResults": [
+        "retry/cancel/user notice"
+      ],
+      "allowedSystemDifferences": [],
+      "failureAndRecoveryBranches": [
+        "corrupt ready state"
+      ],
+      "harmonyProductionCode": [
+        "clients/wikipedia-android/harmony/entry/src/main/ets/core/Offline.ts"
+      ]
+    }
+  ]
+}

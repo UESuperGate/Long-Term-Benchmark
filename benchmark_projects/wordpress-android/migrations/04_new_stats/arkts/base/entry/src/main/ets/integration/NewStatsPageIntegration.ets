@@ -26,6 +26,8 @@ export interface NewStatsEffect {
 
 export interface NewStatsLeaf {
   emit(effect: NewStatsEffect): Promise<void>;
+  cachedData(): Record<string, Object>;
+  fetch(kind: string, request: Record<string, Object>): Promise<Record<string, Object>>;
 }
 
 export interface NewStatsInput {

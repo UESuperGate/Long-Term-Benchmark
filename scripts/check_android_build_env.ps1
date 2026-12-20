@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = "Continue"
 $root = "C:\Users\xiexi\qingyu"
 $outDir = Join-Path $root "verification_reports\state_dynamic"
-$androidSdk = "C:\Users\xiexi\AppData\Local\Android\Sdk"
+$androidSdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "D:\Envs\Android\Sdk" }
 $adb = Join-Path $androidSdk "platform-tools\adb.exe"
 $reportPath = Join-Path $outDir "android_build_env_report.json"
 

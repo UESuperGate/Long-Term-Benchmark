@@ -3,6 +3,7 @@ plugins { id("com.android.application"); kotlin("android") }
 android {
     namespace = "org.wikipedia.benchmark.notificationexp.finalapp"
     compileSdk = 37
+    compileSdkMinor = 0
     defaultConfig {
         applicationId = "org.wikipedia.benchmark.notificationexp.finalapp"
         minSdk = 37

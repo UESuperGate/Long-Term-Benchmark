@@ -28,6 +28,14 @@ import org.signal.mediakeyboard.screens.gif.GifPageState
 import org.signal.mediakeyboard.screens.gif.GifPageViewModel
 import org.thoughtcrime.securesms.conversation.v2.ChatStickerConfirmationController
 
+
+private fun input(control: String, kind: String = "click", text: String = "") {
+  evaluator.harness.NativeUi.request(control, kind, text)
+  val deadline = System.currentTimeMillis() + 5000
+  while (org.signal.benchmark.media.MediaKeyboardPage.current.lastCallback != control && System.currentTimeMillis() < deadline) Thread.sleep(20)
+  check(org.signal.benchmark.media.MediaKeyboardPage.current.lastCallback == control) { "UI callback not observed: $control" }
+}
+
 private fun json(value: Any?): String = when (value) {
   null -> "null"
   is String -> "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
@@ -91,10 +99,11 @@ private class MediaRepository(
 private class ConfirmationLeaf {
   val calls = mutableListOf<Map<String, Any?>>()
 
-  fun controller(): ChatStickerConfirmationController = ChatStickerConfirmationController(
-    onSend = { sticker -> calls += mapOf("name" to "onSend", "stickerId" to sticker.stickerId, "count" to 1) },
-    onShowingChanged = { showing -> calls += mapOf("name" to "confirmationVisibility", "value" to showing) }
-  )
+  fun controller(): ChatStickerConfirmationController = org.signal.benchmark.media.MediaKeyboardPage.confirmation(
+    stickers = listOf(KeyboardSticker("pack-1", "key-1", 7, null, "fixture-image"), KeyboardSticker("pack-2", "key-2", 9, null, "fixture-image-2")),
+    send = { sticker -> calls += mapOf("name" to "onSend", "stickerId" to sticker.stickerId, "count" to 1) },
+    visibility = { showing -> calls += mapOf("name" to "confirmationVisibility", "value" to showing) }
+  ).also { input("open-media") }
 }
 
 private fun keyboardState(state: MediaKeyboardState): Map<String, Any?> = mapOf(
@@ -139,6 +148,7 @@ private fun emit(
 ) {
   println(json(mapOf(
     "caseId" to caseId,
+    "uiInteractionMode" to "real_ui", "uiRequestSequences" to evaluator.harness.NativeUi.drainRequests(),
     "productionEntrypoint" to entrypoint,
     "before" to before,
     "after" to after,
@@ -154,7 +164,7 @@ fun main() = runBlocking {
     val gate = CompletableDeferred<Unit>()
     val repositoryTabs = setOf(MediaKeyboardTab.GIF, MediaKeyboardTab.EMOJI, MediaKeyboardTab.STICKER)
     val repository = MediaRepository(repositoryTabs, gate)
-    val vm = MediaKeyboardViewModel(repository, MutableStateFlow(false))
+    val vm = org.signal.benchmark.media.MediaKeyboardPage.keyboard(repository, MutableStateFlow(false)).also { input("open-media") }
     val before = keyboardState(vm.state.value)
     gate.complete(Unit)
     waitUntil { vm.state.value.initialized }
@@ -170,7 +180,7 @@ fun main() = runBlocking {
 
   run {
     val repository = MediaRepository(MediaKeyboardTab.entries.toSet())
-    val vm = MediaKeyboardViewModel(repository, MutableStateFlow(false), MediaKeyboardTab.GIF)
+    val vm = org.signal.benchmark.media.MediaKeyboardPage.keyboard(repository, MutableStateFlow(false), MediaKeyboardTab.GIF).also { input("open-media") }
     waitUntil { vm.state.value.initialized }
     val before = keyboardState(vm.state.value)
     vm.restrictTabs(setOf(MediaKeyboardTab.EMOJI))
@@ -179,7 +189,7 @@ fun main() = runBlocking {
 
   run {
     val repository = MediaRepository(MediaKeyboardTab.entries.toSet())
-    val vm = MediaKeyboardViewModel(repository, MutableStateFlow(false), MediaKeyboardTab.GIF)
+    val vm = org.signal.benchmark.media.MediaKeyboardPage.keyboard(repository, MutableStateFlow(false), MediaKeyboardTab.GIF).also { input("open-media") }
     waitUntil { vm.state.value.initialized }
     vm.restrictTabs(setOf(MediaKeyboardTab.EMOJI))
     val before = keyboardState(vm.state.value)
@@ -189,12 +199,12 @@ fun main() = runBlocking {
 
   run {
     val repository = MediaRepository(MediaKeyboardTab.entries.toSet())
-    val vm = MediaKeyboardViewModel(repository, MutableStateFlow(true), MediaKeyboardTab.EMOJI)
+    val vm = org.signal.benchmark.media.MediaKeyboardPage.keyboard(repository, MutableStateFlow(true), MediaKeyboardTab.EMOJI).also { input("open-media") }
     waitUntil { vm.state.value.initialized && vm.state.value.searchActive }
-    vm.onEvent(MediaKeyboardScreenEvents.SearchQueryChanged("cats"))
+    input("media-search", "text", "cats")
     waitUntil { vm.state.value.searchQuery == "cats" }
     val before = keyboardState(vm.state.value)
-    vm.onEvent(MediaKeyboardScreenEvents.TabSelected(MediaKeyboardTab.GIF))
+    input("media-tab-GIF")
     waitUntil { vm.state.value.preferredTab == MediaKeyboardTab.GIF && vm.state.value.searchQuery.isEmpty() }
     emit("mk_state_004_tab_clears_query", "MediaKeyboardViewModel.onEvent(TabSelected)", before, keyboardState(vm.state.value), emptyList(), mapOf("queryEstablishedBy" to "MediaKeyboardViewModel.onEvent(SearchQueryChanged)", "searchActiveInput" to true))
   }
@@ -202,7 +212,7 @@ fun main() = runBlocking {
   run {
     val completion = CompletableDeferred<Result<GifPage, GifFetchError>>()
     val leaf = GifLeaf(completion)
-    val vm = GifPageViewModel(leaf)
+    val vm = org.signal.benchmark.media.MediaKeyboardPage.gifs(leaf).also { input("open-media") }
     waitUntil { leaf.calls.size == 1 && vm.state.value.isLoading }
     val before = gifState(vm.state.value)
     completion.complete(Result.failure(GifFetchError.Network))
@@ -213,12 +223,12 @@ fun main() = runBlocking {
   run {
     val leaf = GifLeaf()
     leaf.enqueue(Result.failure(GifFetchError.Network))
-    val vm = GifPageViewModel(leaf)
+    val vm = org.signal.benchmark.media.MediaKeyboardPage.gifs(leaf).also { input("open-media") }
     waitUntil { vm.state.value.loadFailed && !vm.state.value.isLoading }
     leaf.calls.clear()
     leaf.enqueue(Result.success(GifPage(listOf(gif("g1"), gif("g2")), true)))
     val before = gifState(vm.state.value)
-    vm.onEvent(GifPageScreenEvents.RetryClicked)
+    input("gif-retry")
     waitUntil { vm.state.value.gifs.map { it.id } == listOf("g1", "g2") && !vm.state.value.loadFailed }
     emit("mk_state_006_gif_retry_recovery", "GifPageViewModel.onEvent(RetryClicked)", before, gifState(vm.state.value), leaf.calls.toList(), mapOf("failedStateEstablishedBy" to "GifPageViewModel.init/onEvent(Initialize)", "repositoryFirstPage" to mapOf("result" to "success", "gifIds" to listOf("g1", "g2"), "hasMore" to true)))
   }
@@ -226,12 +236,12 @@ fun main() = runBlocking {
   run {
     val leaf = GifLeaf()
     leaf.enqueue(Result.success(GifPage(listOf(gif("g1"), gif("g2")), true)))
-    val vm = GifPageViewModel(leaf)
+    val vm = org.signal.benchmark.media.MediaKeyboardPage.gifs(leaf).also { input("open-media") }
     waitUntil { vm.state.value.gifs.map { it.id } == listOf("g1", "g2") && vm.state.value.hasMore }
     leaf.calls.clear()
     leaf.enqueue(Result.success(GifPage(listOf(gif("g3")), false)))
     val before = gifState(vm.state.value)
-    vm.onEvent(GifPageScreenEvents.LoadMoreRequested)
+    input("gif-more")
     waitUntil { vm.state.value.gifs.map { it.id } == listOf("g1", "g2", "g3") && !vm.state.value.isLoadingMore }
     emit("mk_state_007_gif_pagination", "GifPageViewModel.onEvent(LoadMoreRequested)", before, gifState(vm.state.value), leaf.calls.toList(), mapOf("firstPageEstablishedBy" to "GifPageViewModel.init/onEvent(Initialize)", "repositoryNextPage" to mapOf("result" to "success", "gifIds" to listOf("g3"), "hasMore" to false)))
   }
@@ -242,33 +252,33 @@ fun main() = runBlocking {
     val leaf = ConfirmationLeaf()
     val controller = leaf.controller()
     val before = confirmationState(controller)
-    controller.show(sticker, null)
+    input("sticker-7")
     emit("mk_state_008_sticker_tap_defers_send", "ChatStickerConfirmationController.show", before, confirmationState(controller), leaf.calls.toList(), mapOf("sticker" to mapOf("packId" to sticker.packId, "packKey" to sticker.packKey, "stickerId" to sticker.stickerId), "confirmation" to null))
   }
 
   run {
     val leaf = ConfirmationLeaf()
     val controller = leaf.controller()
-    controller.show(sticker, null)
+    input("sticker-7")
     leaf.calls.clear()
     val before = confirmationState(controller)
-    controller.dismiss()
+    input("sticker-cancel")
     emit("mk_state_009_confirmation_cancel", "ChatStickerConfirmationController.dismiss", before, confirmationState(controller), leaf.calls.toList(), mapOf("confirmationEstablishedBy" to "ChatStickerConfirmationController.show"))
   }
 
   run {
     val leaf = ConfirmationLeaf()
     val controller = leaf.controller()
-    controller.show(sticker, null)
+    input("sticker-7")
     leaf.calls.clear()
     val before = confirmationState(controller)
-    controller.send()
+    input("sticker-send")
     emit("mk_state_010_confirmation_send_once", "ChatStickerConfirmationController.send", before, confirmationState(controller), leaf.calls.toList(), mapOf("confirmationEstablishedBy" to "ChatStickerConfirmationController.show"))
   }
 
   run {
     val repository = MediaRepository(MediaKeyboardTab.entries.toSet())
-    val vm = MediaKeyboardViewModel(repository, MutableStateFlow(false), MediaKeyboardTab.GIF)
+    val vm = org.signal.benchmark.media.MediaKeyboardPage.keyboard(repository, MutableStateFlow(false), MediaKeyboardTab.GIF).also { input("open-media") }
     waitUntil { vm.state.value.initialized }
     val before = keyboardState(vm.state.value)
     vm.restrictTabs(setOf(MediaKeyboardTab.EMOJI, MediaKeyboardTab.GIF))
@@ -278,12 +288,12 @@ fun main() = runBlocking {
   run {
     val leaf = GifLeaf()
     leaf.enqueue(Result.success(GifPage(listOf(gif("g1"), gif("g2")), true)))
-    val vm = GifPageViewModel(leaf)
+    val vm = org.signal.benchmark.media.MediaKeyboardPage.gifs(leaf).also { input("open-media") }
     waitUntil { vm.state.value.gifs.map { it.id } == listOf("g1", "g2") && vm.state.value.hasMore }
     leaf.calls.clear()
     leaf.enqueue(Result.failure(GifFetchError.Network))
     val before = gifState(vm.state.value)
-    vm.onEvent(GifPageScreenEvents.LoadMoreRequested)
+    input("gif-more")
     waitUntil { !vm.state.value.isLoadingMore && !vm.state.value.hasMore }
     emit("mk_state_012_gif_load_more_failure", "GifPageViewModel.onEvent(LoadMoreRequested)", before, gifState(vm.state.value), leaf.calls.toList(), mapOf("firstPageEstablishedBy" to "GifPageViewModel.init/onEvent(Initialize)", "repositoryNextPage" to mapOf("result" to "network_failure")))
   }
@@ -292,10 +302,10 @@ fun main() = runBlocking {
   run {
     val leaf = ConfirmationLeaf()
     val controller = leaf.controller()
-    controller.show(sticker, null)
+    input("sticker-7")
     leaf.calls.clear()
     val before = confirmationState(controller)
-    controller.show(secondSticker, null)
+    input("sticker-9")
     emit("mk_state_013_sticker_replace_pending_confirmation", "ChatStickerConfirmationController.show", before, confirmationState(controller), leaf.calls.toList(), mapOf("confirmationEstablishedBy" to "ChatStickerConfirmationController.show", "sticker" to mapOf("packId" to secondSticker.packId, "packKey" to secondSticker.packKey, "stickerId" to secondSticker.stickerId)))
   }
 }

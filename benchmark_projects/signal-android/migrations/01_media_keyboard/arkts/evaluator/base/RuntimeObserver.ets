@@ -49,6 +49,31 @@ interface MediaObservationRecord {
   after: Object;
   effects: MediaRuntimeEffect[];
   availability: string;
+  uiInteractionMode: string;
+  uiRequestSequences: number[];
+}
+
+let uiSequence: number = 0;
+let uiRequests: number[] = [];
+interface InputRequest { sequence: number; control: string; name: string; kind: string; text: string; }
+async function input(owner: MediaKeyboardPageOwner, control: string, kind: string = 'click', text: string = ''): Promise<void> {
+  if (control.startsWith('gif-') || (control.startsWith('sticker-') && control !== 'sticker-cancel' && control !== 'sticker-send')) {
+    if (!owner.keyboardState().initialized) await input(owner, 'open-media');
+    const tab: string = control.startsWith('gif-') ? 'GIF' : 'STICKER';
+    if (owner.keyboardState().selectedTab !== tab) await input(owner, `media-tab-${tab}`);
+  }
+  await new Promise<void>((resolve: () => void) => setTimeout(resolve, 200));
+  const revision: number = owner.uiCount(control);
+  const sequence: number = ++uiSequence;
+  const request: InputRequest = { sequence, control, name: control, kind, text };
+  hilog.info(0x0B01, 'BenchmarkObserver', 'LTB_UI_REQUEST:%{public}s', JSON.stringify(request));
+  for (let tick = 0; tick < 1600; tick++) {
+    if (owner.uiCount(control) > revision && (kind !== 'text' || owner.keyboardState().searchQuery === text)) {
+      uiRequests.push(sequence); return;
+    }
+    await new Promise<void>((resolve: () => void) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Visible control callback missing: ${control}`);
 }
 
 let observerRan: boolean = false;
@@ -72,8 +97,10 @@ function emit(
     before,
     after,
     effects,
-    availability: 'executed_arkvm_entryability_arkui_page_owner'
+    availability: 'executed_arkvm_entryability_arkui_page_owner',
+    uiInteractionMode: 'real_ui', uiRequestSequences: [...uiRequests]
   };
+  uiRequests = [];
   hilog.info(0x0B01, 'BenchmarkObserver', 'BENCHMARK_CASE:%{public}s', JSON.stringify(record));
 }
 
@@ -86,18 +113,19 @@ function gifInput(page: GifPageResult): GifRepositoryInput {
   return { result: 'success', gifIds: [...page.ids], hasMore: page.hasMore };
 }
 
-export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
+export async function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): Promise<void> {
   if (observerRan) return;
   observerRan = true;
   const leaf: MediaKeyboardEnvironment = owner.externalLeaf();
   const sticker: KeyboardSticker = { packId: 'pack-1', packKey: 'key-1', stickerId: 7 };
+  owner.configureStickers([sticker, { packId: 'pack-2', packKey: 'key-2', stickerId: 9 }]);
 
   leaf.configureTabs(['GIF', 'EMOJI', 'STICKER']);
   leaf.resetEffects();
   owner.reopen();
   let beforeKeyboard: MediaKeyboardState = owner.keyboardState();
   let cursor: number = leaf.effectCursor();
-  owner.initializeKeyboard();
+  await input(owner, 'open-media');
   emit(owner, 'mk_state_001_initialize_tabs', 'initializeKeyboard', {
     repositoryTabs: leaf.configuredTabs(),
     initialTab: beforeKeyboard.initialized ? beforeKeyboard.selectedTab : null
@@ -105,8 +133,8 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
 
   leaf.configureTabs(['EMOJI', 'STICKER', 'GIF']);
   owner.reopen();
-  owner.initializeKeyboard();
-  owner.selectTab('GIF');
+  await input(owner, 'open-media');
+  await input(owner, 'media-tab-GIF');
   leaf.resetEffects();
   beforeKeyboard = owner.keyboardState();
   cursor = leaf.effectCursor();
@@ -118,8 +146,8 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
   }, beforeKeyboard, owner.keyboardState(), leaf.effectsAfter(cursor));
 
   owner.reopen();
-  owner.initializeKeyboard();
-  owner.selectTab('GIF');
+  await input(owner, 'open-media');
+  await input(owner, 'media-tab-GIF');
   owner.restrictTabs(['EMOJI']);
   leaf.resetEffects();
   beforeKeyboard = owner.keyboardState();
@@ -132,12 +160,12 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
   }, beforeKeyboard, owner.keyboardState(), leaf.effectsAfter(cursor));
 
   owner.reopen();
-  owner.initializeKeyboard();
-  owner.setSearch(true, 'cats');
+  await input(owner, 'open-media');
+  await input(owner, 'media-search', 'text', 'cats');
   leaf.resetEffects();
   beforeKeyboard = owner.keyboardState();
   cursor = leaf.effectCursor();
-  owner.selectTab('GIF');
+  await input(owner, 'media-tab-GIF');
   emit(owner, 'mk_state_004_tab_clears_query', 'selectTab', {
     availableTabs: beforeKeyboard.availableTabs,
     selectedTab: beforeKeyboard.selectedTab,
@@ -150,7 +178,7 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
   leaf.resetEffects();
   let beforeGif: GifState = owner.gifState();
   cursor = leaf.effectCursor();
-  owner.loadFirstGifPage();
+  await input(owner, 'gif-load');
   emit(owner, 'mk_state_005_gif_initial_failure', 'loadFirstGifPage', {
     gifs: beforeGif.gifs,
     hasMore: beforeGif.hasMore,
@@ -159,12 +187,12 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
 
   owner.reopen();
   leaf.configureGifPage(0, { failed: true, ids: [], hasMore: false });
-  owner.loadFirstGifPage();
+  await input(owner, 'gif-load');
   leaf.configureGifPage(0, { failed: false, ids: ['g1', 'g2'], hasMore: true });
   leaf.resetEffects();
   beforeGif = owner.gifState();
   cursor = leaf.effectCursor();
-  owner.retryGifLoad();
+  await input(owner, 'gif-retry');
   emit(owner, 'mk_state_006_gif_retry_recovery', 'retryGifLoad', {
     gifs: beforeGif.gifs,
     loadFailed: beforeGif.loadFailed,
@@ -174,12 +202,12 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
 
   owner.reopen();
   leaf.configureGifPage(0, { failed: false, ids: ['g1', 'g2'], hasMore: true });
-  owner.loadFirstGifPage();
+  await input(owner, 'gif-load');
   leaf.configureGifPage(2, { failed: false, ids: ['g3'], hasMore: false });
   leaf.resetEffects();
   beforeGif = owner.gifState();
   cursor = leaf.effectCursor();
-  owner.loadMoreGifs();
+  await input(owner, 'gif-more');
   emit(owner, 'mk_state_007_gif_pagination', 'loadMoreGifs', {
     gifs: beforeGif.gifs,
     hasMore: beforeGif.hasMore,
@@ -191,36 +219,36 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
   leaf.resetEffects();
   let beforeConfirmation: ConfirmationState = confirmationState(owner);
   cursor = leaf.effectCursor();
-  owner.tapSticker(sticker);
+  await input(owner, 'sticker-7');
   emit(owner, 'mk_state_008_sticker_tap_defers_send', 'tapSticker', {
     sticker,
     confirmation: beforeConfirmation.confirmation
   }, beforeConfirmation, confirmationState(owner), leaf.effectsAfter(cursor));
 
   owner.reopen();
-  owner.tapSticker(sticker);
+  await input(owner, 'sticker-7');
   leaf.resetEffects();
   beforeConfirmation = confirmationState(owner);
   cursor = leaf.effectCursor();
-  owner.cancelStickerConfirmation();
+  if (owner.confirmation() !== null) await input(owner, 'sticker-cancel');
   emit(owner, 'mk_state_009_confirmation_cancel', 'cancelStickerConfirmation', {
     confirmation: beforeConfirmation.confirmation
   }, beforeConfirmation, confirmationState(owner), leaf.effectsAfter(cursor));
 
   owner.reopen();
-  owner.tapSticker(sticker);
+  await input(owner, 'sticker-7');
   leaf.resetEffects();
   beforeConfirmation = confirmationState(owner);
   cursor = leaf.effectCursor();
-  owner.confirmStickerSend();
+  if (owner.confirmation() !== null) await input(owner, 'sticker-send');
   emit(owner, 'mk_state_010_confirmation_send_once', 'confirmStickerSend', {
     confirmation: beforeConfirmation.confirmation
   }, beforeConfirmation, confirmationState(owner), leaf.effectsAfter(cursor));
 
   leaf.configureTabs(['EMOJI', 'STICKER', 'GIF']);
   owner.reopen();
-  owner.initializeKeyboard();
-  owner.selectTab('GIF');
+  await input(owner, 'open-media');
+  await input(owner, 'media-tab-GIF');
   leaf.resetEffects();
   beforeKeyboard = owner.keyboardState();
   cursor = leaf.effectCursor();
@@ -233,12 +261,12 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
 
   owner.reopen();
   leaf.configureGifPage(0, { failed: false, ids: ['g1', 'g2'], hasMore: true });
-  owner.loadFirstGifPage();
+  await input(owner, 'gif-load');
   leaf.configureGifPage(2, { failed: true, ids: [], hasMore: false });
   leaf.resetEffects();
   beforeGif = owner.gifState();
   cursor = leaf.effectCursor();
-  owner.loadMoreGifs();
+  await input(owner, 'gif-more');
   emit(owner, 'mk_state_012_gif_load_more_failure', 'loadMoreGifs', {
     gifs: beforeGif.gifs,
     hasMore: beforeGif.hasMore,
@@ -248,11 +276,11 @@ export function runMediaSemanticObserver(owner: MediaKeyboardPageOwner): void {
 
   const secondSticker: KeyboardSticker = { packId: 'pack-2', packKey: 'key-2', stickerId: 9 };
   owner.reopen();
-  owner.tapSticker(sticker);
+  await input(owner, 'sticker-7');
   leaf.resetEffects();
   beforeConfirmation = confirmationState(owner);
   cursor = leaf.effectCursor();
-  owner.tapSticker(secondSticker);
+  await input(owner, 'sticker-9');
   emit(owner, 'mk_state_013_sticker_replace_pending_confirmation', 'tapSticker', {
     sticker: secondSticker,
     confirmation: beforeConfirmation.confirmation

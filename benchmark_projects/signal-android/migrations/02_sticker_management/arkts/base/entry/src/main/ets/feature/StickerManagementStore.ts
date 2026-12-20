@@ -196,33 +196,57 @@ export class StickerManagementStore {
 }
 
 export class StickerManagementPageOwner {
+  onChanged: (() => void) | null = null;
+  private uiCounts: Record<string, number> = {};
+  uiCount(control: string): number { return this.uiCounts[control] ?? 0; }
+  recordUiCallback(control: string): void { this.uiCounts[control] = this.uiCount(control) + 1; }
+  private changed(): void { if (this.onChanged !== null) this.onChanged(); }
+  private dragOrigin: number = -1;
+  private dragTarget: number = -1;
+  private dragY: number = 0;
+  beginDrag(index: number, y: number): void { this.dragOrigin = index; this.dragTarget = index; this.dragY = y; }
+  moveDrag(y: number): void {
+    if (this.dragOrigin < 0) return;
+    const index = Math.max(0, Math.min(this.state().installedPackIds.length - 1, this.dragOrigin + Math.round((y - this.dragY) / 48)));
+    if (index === this.dragTarget) return;
+    if (this.dragTarget !== this.dragOrigin) this.store.move(this.dragOrigin, this.dragTarget);
+    this.store.move(this.dragOrigin, index); this.dragTarget = index;
+    this.changed(); this.recordUiCallback(`drag-${index}`);
+  }
+  endDrag(): void {
+    if (this.dragOrigin >= 0 && this.dragTarget !== this.dragOrigin) { this.store.saveOrder(); this.recordUiCallback('drop'); }
+    this.dragOrigin = -1; this.dragTarget = -1; this.changed();
+  }
+
   readonly ownerId: string = `sticker-page-owner-${Date.now()}`;
   private readonly environment: StickerManagementEnvironment = new StickerManagementEnvironment();
   private repository: StickerManagementRepository = new StickerManagementRepository(this.environment);
   private store: StickerManagementStore = new StickerManagementStore(this.repository, (value: string): void => this.environment.recordState(value));
 
   externalLeaf(): StickerManagementEnvironment { return this.environment; }
-  appear(): void { this.store.open(); }
+  appear(): void { this.store.open(); this.changed(); }
   reopen(): void {
     this.repository = new StickerManagementRepository(this.environment);
     this.store = new StickerManagementStore(this.repository, (value: string): void => this.environment.recordState(value));
-    this.store.open();
+    this.store.open(); this.changed();
   }
   installPack(id: string): void {
     const pack: StickerPack | null = this.store.pack(id);
     if (pack !== null) this.store.install(pack, this.repository.hasLinkedDevices(), false);
+    this.changed();
   }
-  installationLingerElapsed(id: string): void { this.store.installationLingerElapsed(id); }
-  movePack(from: number, to: number): void { this.store.move(from, to); }
-  completeDrag(from: number, to: number): void { this.store.move(from, to); this.store.saveOrder(); }
-  toggleSelection(id: string): void { this.store.toggleSelection(id); }
-  setMultiSelectEnabled(enabled: boolean): void { this.store.setMultiSelectEnabled(enabled); }
-  toggleSelectAll(): void { this.store.toggleSelectAll(); }
-  requestUninstall(ids: string[]): void { this.store.requestUninstall(ids); }
-  cancelUninstall(): void { this.store.cancelUninstall(); }
+  installationLingerElapsed(id: string): void { this.store.installationLingerElapsed(id); this.changed(); }
+  movePack(from: number, to: number): void { this.store.move(from, to); this.changed(); }
+  completeDrag(from: number, to: number): void { this.store.move(from, to); this.store.saveOrder(); this.changed(); }
+  toggleSelection(id: string): void { this.store.toggleSelection(id); this.changed(); }
+  setMultiSelectEnabled(enabled: boolean): void { this.store.setMultiSelectEnabled(enabled); this.changed(); }
+  toggleSelectAll(): void { this.store.toggleSelectAll(); this.changed(); }
+  requestUninstall(ids: string[]): void { this.store.requestUninstall(ids); this.changed(); }
+  cancelUninstall(): void { this.store.cancelUninstall(); this.changed(); }
   confirmUninstall(): void {
     const selected: string[] = this.store.state().selectedPackIds;
     this.store.confirmUninstall(selected, this.repository.hasLinkedDevices());
+    this.changed();
   }
   state(): StickerManagementState { return this.store.state(); }
   downloadStatus(id: string): string | null { return this.store.downloadStatus(id); }

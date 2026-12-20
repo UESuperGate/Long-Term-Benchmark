@@ -1,5 +1,9 @@
 package benchmark.evaluator
 
+import evaluator.harness.NativeUi
+import org.signal.benchmark.editor.MediaEditorPage
+import org.json.JSONObject
+import kotlinx.coroutines.delay
 import android.media.MediaDataSource
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
@@ -65,7 +69,16 @@ private class UploadRecorder : PreUploadController() {
 }
 
 private data class Fixture(val viewModel: MediaSendFlowViewModel, val upload: UploadRecorder, val handle: SavedStateHandle)
-private class ProbeContext : android.content.Context()
+private fun input(control: String) {
+  MediaEditorPage.current.lastCallback = ""
+  NativeUi.request(control)
+  val deadline = System.currentTimeMillis()+5000
+  while (MediaEditorPage.current.lastCallback != control && System.currentTimeMillis()<deadline) Thread.sleep(20)
+  check(MediaEditorPage.current.lastCallback == control) { "No app callback: $control" }
+  Thread.sleep(100)
+}
+private fun processing() { MediaEditorPage.processing(); input("open-editor") }
+
 
 private fun fixture(state: MediaSendFlowState): Fixture {
   val handle = SavedStateHandle(mapOf(
@@ -74,12 +87,18 @@ private fun fixture(state: MediaSendFlowState): Fixture {
     "media_send_vm_state" to state
   ))
   val upload = UploadRecorder()
-  return Fixture(MediaSendFlowViewModel(handle, Repository(), upload, flowOf(false)), upload, handle)
+  val vm = MediaEditorPage.create(handle, Repository(), upload)
+  input("open-editor")
+  return Fixture(vm, upload, handle)
 }
 
 private fun q(value: String) = "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 private fun emit(caseId: String, entry: String, before: String, after: String, effects: String = "[]") {
-  println("{\"caseId\":${q(caseId)},\"givenEstablished\":true,\"productionEntrypoint\":${q(entry)},\"before\":$before,\"after\":$after,\"effects\":$effects}")
+  val stateCases = listOf("002", "003", "004", "005", "006", "007", "011", "012")
+  val observedAfter = if (stateCases.any { caseId.startsWith("me_state_${it}_") }) MediaEditorPage.current.snapshot() else JSONObject(after)
+  println(JSONObject().put("caseId",caseId).put("givenEstablished",true).put("productionEntrypoint",entry)
+    .put("before",JSONObject(before)).put("after",observedAfter).put("effects",org.json.JSONArray(effects))
+    .put("uiInteractionMode","real_ui").put("uiRequestSequences",org.json.JSONArray(NativeUi.drainRequests())).toString())
 }
 
 fun main() = runBlocking {
@@ -90,38 +109,39 @@ fun main() = runBlocking {
   val trimMuted = EditorState.VideoTrim(VideoTrimData(endTimeUs = 1000, totalInputDurationUs = 1000, isMuted = true))
   val trimAudible = EditorState.VideoTrim(VideoTrimData(endTimeUs = 1000, totalInputDurationUs = 1000, isMuted = false))
 
-  val eligible = listOf(one to trimAudible, gifVideo to EditorState.VideoGif, image to EditorState.Gif).associate { (item, editor) ->
-    item.uri.toString() to (MediaSendFlowState(isMuteVideoAudioEnabled = true, focusedMedia = item, editorStateMap = mapOf(item.uri to editor)).let {
-      it.isMuteVideoAudioEnabled && it.editorStateMap[it.focusedMedia?.uri] is EditorState.VideoTrim && !item.isVideoGif
-    })
+  fixture(MediaSendFlowState(isMuteVideoAudioEnabled = true, selectedMedia = listOf(one,gifVideo,image), focusedMedia = one, editorStateMap = mapOf(one.uri to trimAudible,gifVideo.uri to EditorState.VideoGif,image.uri to EditorState.Gif)))
+  val eligible = listOf(one,gifVideo,image).associate { item ->
+    input("focus-${item.uri}")
+    item.uri.toString() to MediaEditorPage.current.muteVisible()
   }
+
   emit("me_state_001_mute_control_eligibility", "MediaSendFlowState.isMuteVideoAudioEnabled+EditorState.VideoTrim", "{\"focusedItemId\":\"video-1\"}", "{\"muteControlByItem\":{\"video-1\":${eligible["video-1"]},\"gif-video\":${eligible["gif-video"]},\"image-1\":${eligible["image-1"]}}}")
 
   run {
     val fx = fixture(MediaSendFlowState(selectedMedia = listOf(one), focusedMedia = one, editorStateMap = mapOf(one.uri to trimAudible)))
-    fx.viewModel.onEvent(MediaSendFlowEvent.ToggleVideoMuted)
-    fx.viewModel.toastEvents.first()
+    input("toggle-audio")
+    check(MediaEditorPage.current.feedbackCount > 0) { "Missing mute feedback" }
     val muted = (fx.viewModel.state.value.editorStateMap[one.uri] as EditorState.VideoTrim).videoTrimData.isMuted
-    emit("me_state_002_mute_focused_video", "MediaSendFlowViewModel.onEvent(ToggleVideoMuted)", "{\"isMuted\":false}", "{\"focusedItemId\":\"video-1\",\"selectedItemIds\":[\"video-1\"],\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":$muted}}}", "[{\"name\":\"cancelPreUpload\",\"itemId\":\"video-1\",\"count\":${fx.upload.cancelled.size}},{\"name\":\"showMutedFeedback\",\"count\":1}]")
+    emit("me_state_002_mute_focused_video", "MediaSendFlowViewModel.onEvent(ToggleVideoMuted)", "{\"isMuted\":false}", "{\"focusedItemId\":\"video-1\",\"selectedItemIds\":[\"video-1\"],\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":$muted}}}", "[{\"name\":\"cancelPreUpload\",\"itemId\":\"video-1\",\"count\":${fx.upload.cancelled.size}},{\"name\":\"showMutedFeedback\",\"count\":${MediaEditorPage.current.feedbackCount}}]")
   }
 
   run {
     val fx = fixture(MediaSendFlowState(selectedMedia = listOf(one), focusedMedia = one, editorStateMap = mapOf(one.uri to trimMuted)))
-    fx.viewModel.onEvent(MediaSendFlowEvent.ToggleVideoMuted)
+    input("toggle-audio")
     val muted = (fx.viewModel.state.value.editorStateMap[one.uri] as EditorState.VideoTrim).videoTrimData.isMuted
     emit("me_state_003_unmute_focused_video", "MediaSendFlowViewModel.onEvent(ToggleVideoMuted)", "{\"isMuted\":true}", "{\"focusedItemId\":\"video-1\",\"selectedItemIds\":[\"video-1\"],\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":$muted}}}", "[{\"name\":\"cancelPreUpload\",\"itemId\":\"video-1\",\"count\":${fx.upload.cancelled.size}}]")
   }
 
   run {
     val fx = fixture(MediaSendFlowState(selectedMedia = listOf(one, two), focusedMedia = one, editorStateMap = mapOf(one.uri to trimMuted, two.uri to trimAudible)))
-    fx.viewModel.onEvent(MediaSendFlowEvent.SetFocusedMedia(two))
+    input("focus-video-2")
     val state = fx.viewModel.state.value
     emit("me_state_004_focus_preserves_per_item_edits", "MediaSendFlowViewModel.onEvent(SetFocusedMedia)", "{\"focusedItemId\":\"video-1\"}", "{\"selectedItemIds\":[\"video-1\",\"video-2\"],\"focusedItemId\":\"${state.focusedMedia?.uri}\",\"focusedEditorState\":{\"kind\":\"video_trim\",\"isMuted\":false},\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":true},\"video-2\":{\"kind\":\"video_trim\",\"isMuted\":false}}}")
   }
 
   run {
     val fx = fixture(MediaSendFlowState(selectedMedia = listOf(one, two, image), focusedMedia = one, editorStateMap = mapOf(one.uri to trimMuted, two.uri to trimAudible)))
-    fx.viewModel.onEvent(MediaSendFlowEvent.ReorderSelectedMedia(0, 2))
+    input("move-video-1")
     val ids = fx.viewModel.state.value.selectedMedia.joinToString(",") { q(it.uri.toString()) }
     val order = fx.upload.orders.single().joinToString(",") { q(it) }
     emit("me_state_005_reorder_preserves_per_item_edits", "MediaSendFlowViewModel.onEvent(ReorderSelectedMedia)", "{\"selectedItemIds\":[\"video-1\",\"video-2\",\"image-1\"]}", "{\"selectedItemIds\":[$ids],\"focusedItemId\":\"video-1\",\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":true},\"video-2\":{\"kind\":\"video_trim\",\"isMuted\":false}}}", "[{\"name\":\"updatePreUploadDisplayOrder\",\"itemIds\":[$order],\"count\":1}]")
@@ -133,29 +153,40 @@ fun main() = runBlocking {
       two.uri to trimAudible
     ))
     val fx = fixture(saved)
-    val restored = MediaSendFlowViewModel(fx.handle, Repository(), UploadRecorder(), flowOf(false)).state.value
+    val generation = MediaEditorPage.generation
+    MediaEditorPage.recreate()
+    repeat(100) { if (MediaEditorPage.generation == generation) delay(50) }
+    check(MediaEditorPage.generation > generation) { "Activity recreation did not restore owner" }
+    input("open-editor")
+    val restored = requireNotNull(MediaEditorPage.current.viewModel).state.value
     emit("me_state_006_restore_editor_state", "SavedStateHandle.getMutableStateFlow+MediaSendFlowViewModel.<init>", "{\"runtimeGeneration\":1}", "{\"selectedItemIds\":[\"video-1\",\"video-2\"],\"focusedItemId\":\"${restored.focusedMedia?.uri}\",\"focusedEditorState\":{\"kind\":\"video_trim\",\"isMuted\":false,\"startTimeUs\":0,\"endTimeUs\":1000},\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":true,\"startTimeUs\":100,\"endTimeUs\":900},\"video-2\":{\"kind\":\"video_trim\",\"isMuted\":false,\"startTimeUs\":0,\"endTimeUs\":1000}}}")
   }
 
   run {
     val fx = fixture(MediaSendFlowState(selectedMedia = listOf(one), focusedMedia = one, editorStateMap = mapOf(one.uri to trimMuted)))
-    fx.viewModel.onCloseRequested()
+    input("close-editor")
+    input("cancel-discard")
     val state = fx.viewModel.state.value
     emit("me_state_007_cancel_discard_preserves_edits", "MediaSendFlowViewModel.onCloseRequested", "{\"screen\":\"media_editor\"}", "{\"selectedItemIds\":[\"video-1\"],\"focusedItemId\":\"${state.focusedMedia?.uri}\",\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":true}},\"screen\":\"media_editor\"}", "[{\"name\":\"showDiscardConfirmation\",\"count\":${fx.viewModel.discardMediaDialog.showCount}}]")
   }
 
   run {
+    processing()
     val restored = TransformProperties.empty()
     emit("me_state_008_legacy_transform_defaults_unmuted", "TransformProperties.empty", "{\"storedPayloadHasVideoMuted\":false}", "{\"videoMuted\":${restored.videoMuted},\"videoEdited\":${restored.videoEdited},\"videoTrim\":${restored.videoTrim},\"sentMediaQuality\":${restored.sentMediaQuality}}")
   }
 
   run {
-    val transformed = VideoTrimTransform(VideoTrimData(endTimeUs = 1_000_000, totalInputDurationUs = 1_000_000, isMuted = true)).transform(ProbeContext(), one)
+    processing()
+    MediaEditorPage.current.prepareInput = one to VideoTrimData(endTimeUs = 1_000_000, totalInputDurationUs = 1_000_000, isMuted = true)
+    input("prepare-video")
+    val transformed = requireNotNull(MediaEditorPage.current.preparedMedia)
     val p = transformed.transformProperties!!
     emit("me_state_009_prepare_muted_transform", "VideoTrimTransform.transform", "{\"transformProperties\":null}", "{\"transformProperties\":{\"videoTrim\":${p.videoTrim},\"videoTrimStartTimeUs\":${p.videoTrimStartTimeUs},\"videoTrimEndTimeUs\":${p.videoTrimEndTimeUs},\"videoMuted\":${p.videoMuted},\"videoEdited\":${p.videoEdited}},\"videoTrack\":true}", "[{\"name\":\"applyVideoTransform\",\"itemId\":\"video-1\",\"count\":1}]")
   }
 
   run {
+    processing()
     val bytes = Base64.getDecoder().decode(TINY_H264_MP4_BASE64)
     val source = object : MediaDataSource() {
       override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
@@ -176,17 +207,17 @@ fun main() = runBlocking {
 
   run {
     val fx = fixture(MediaSendFlowState(selectedMedia = listOf(one, two), focusedMedia = one, editorStateMap = mapOf(one.uri to trimAudible, two.uri to trimMuted)))
-    fx.viewModel.onEvent(MediaSendFlowEvent.ToggleVideoMuted)
-    fx.viewModel.toastEvents.first()
+    input("toggle-audio")
+    check(MediaEditorPage.current.feedbackCount > 0) { "Missing mute feedback" }
     val oneMuted = (fx.viewModel.state.value.editorStateMap[one.uri] as EditorState.VideoTrim).videoTrimData.isMuted
     val twoMuted = (fx.viewModel.state.value.editorStateMap[two.uri] as EditorState.VideoTrim).videoTrimData.isMuted
     val cancelEffects = fx.upload.cancelled.joinToString(",") { "{\"name\":\"cancelPreUpload\",\"itemId\":${q(it)},\"count\":1}" }
-    emit("me_state_011_mute_only_affects_focused_video", "MediaSendFlowViewModel.onEvent(ToggleVideoMuted)", "{\"focusedItemId\":\"video-1\"}", "{\"focusedItemId\":\"${fx.viewModel.state.value.focusedMedia?.uri}\",\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":$oneMuted},\"video-2\":{\"kind\":\"video_trim\",\"isMuted\":$twoMuted}}}", "[$cancelEffects,{\"name\":\"showMutedFeedback\",\"count\":1}]")
+    emit("me_state_011_mute_only_affects_focused_video", "MediaSendFlowViewModel.onEvent(ToggleVideoMuted)", "{\"focusedItemId\":\"video-1\"}", "{\"focusedItemId\":\"${fx.viewModel.state.value.focusedMedia?.uri}\",\"editorStateByItem\":{\"video-1\":{\"kind\":\"video_trim\",\"isMuted\":$oneMuted},\"video-2\":{\"kind\":\"video_trim\",\"isMuted\":$twoMuted}}}", "[$cancelEffects,{\"name\":\"showMutedFeedback\",\"count\":${MediaEditorPage.current.feedbackCount}}]")
   }
 
   run {
     val fx = fixture(MediaSendFlowState(selectedMedia = listOf(one, image), focusedMedia = one, editorStateMap = mapOf(one.uri to trimMuted)))
-    fx.viewModel.onEvent(MediaSendFlowEvent.SetFocusedMedia(image))
+    input("focus-image-1")
     val state = fx.viewModel.state.value
     val oneMuted = (state.editorStateMap[one.uri] as EditorState.VideoTrim).videoTrimData.isMuted
     val ids = state.selectedMedia.joinToString(",") { q(it.uri.toString()) }
@@ -194,6 +225,7 @@ fun main() = runBlocking {
   }
 
   run {
+    processing()
     val bytes = Base64.getDecoder().decode(TINY_H264_MP4_BASE64)
     val source = object : MediaDataSource() {
       override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {

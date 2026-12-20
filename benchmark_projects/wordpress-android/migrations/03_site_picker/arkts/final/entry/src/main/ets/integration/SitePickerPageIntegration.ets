@@ -26,6 +26,7 @@ export interface SitePickerEffect {
 
 export interface SitePickerLeaf {
   emit(effect: SitePickerEffect): Promise<void>;
+  fetchSites(): Promise<Record<string, Object>>;
 }
 
 export interface SitePickerInput {

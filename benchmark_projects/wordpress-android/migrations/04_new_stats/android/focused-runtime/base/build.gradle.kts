@@ -1,6 +1,7 @@
 plugins { id("com.android.application") version "8.13.2"; kotlin("android") version "2.1.20" }
 android {
     namespace = "org.wordpress.evaluator.newstats.base"; compileSdk = 37
+    compileSdkMinor = 0
     defaultConfig { applicationId = "org.wordpress.evaluator.newstats.base"; minSdk = 23; targetSdk = 37; versionCode = 1; versionName = "1.0"; testApplicationId = "org.wordpress.evaluator.newstats.base.test"; testInstrumentationRunner = "evaluator.newstats.instrumentation.SemanticInstrumentation" }
     sourceSets.getByName("main") { manifest.srcFile("src/main/AndroidManifest.xml"); java.srcDirs("../evaluator/base-production", "../evaluator/base-stubs", "../evaluator/base-main") }
     sourceSets.getByName("androidTest") { java.srcDirs("../evaluator/instrumentation", "../evaluator/base-runtime") }

@@ -1,0 +1,278 @@
+import util from '@ohos.util';
+import native, { SignedPreKeyInfo } from 'libsignalprobe.so';
+import { SignalProfileKeyMetadata, withSignalProfileMetadata, encryptSignalProfileField,
+  decryptSignalProfileField, decryptSignalProfilePaymentAddress } from '../platform/SignalProfile';
+import { SignalProfileField } from '../core/ProfileEncoding';
+import { SignalProfileKeyStore } from '../platform/SignalProfileKeyStore';
+import { prepareSignalProfileWrite, SignalProfileWrite, SignalProfileUpdate } from '../platform/SignalProfileWrite';
+import { REGISTRATION_PRE_KEY_ID_LIMIT, SIGNAL_ANDROID_VERSION } from '../platform/ProtocolProfile';
+import { normalizeSignalProfileName } from '../platform/SignalProfileName';
+import { withDecryptedSignalProfile, SignalServiceProfile, DecryptedSignalProfile } from '../platform/SignalProfileRead';
+import { encryptSignalProfileAvatar, decryptSignalProfileAvatar } from '../platform/SignalProfileAvatar';
+import { common } from '@kit.AbilityKit';
+
+const HAS_ANDROID_PROFILE_REFERENCE: boolean = false;
+const HAS_SENDER_CERTIFICATE_REFERENCE: boolean = false;
+interface SenderCertificateReference { passed: boolean; senderCertificate: string; senderCertificateAciOnly: string; expirationMs: number; }
+interface OriginalField { field: string; encrypted: string; paddedPlain: string; }
+interface OriginalBinary { encrypted: string; plain: string; }
+interface OriginalMetadata { commitment: string; version: string; accessKey: string; }
+interface OriginalReference { passed: boolean; schemaVersion: number; fields: OriginalField[]; metadata: OriginalMetadata; payment: OriginalBinary; avatar: OriginalBinary; }
+
+interface ProfileFieldResult { field: SignalProfileField; plain: string; encrypted: string; }
+interface AvatarProbeData { plain: string; encrypted: string; }
+interface ProfileProbeData { fields: ProfileFieldResult[]; avatars: AvatarProbeData[]; publicFixtureKeyHex: string; schemaVersion: number; writePayload: SignalProfileWrite; }
+function equal(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((value: number,index: number)=>value===right[index]);
+}
+function hex(text: string): Uint8Array {
+  const result=new Uint8Array(text.length/2);
+  for(let i=0;i<result.length;i++)result[i]=Number.parseInt(text.substring(2*i,2*i+2),16);
+  return result;
+}
+
+@Entry
+@Component
+struct Index {
+  @State output: string='RUNNING';
+  private checks: Record<string,boolean>={};
+  private check(value: boolean,name: string): void {
+    this.checks[name]=value;if(!value)throw new Error(name);
+  }
+  aboutToAppear(): void {
+    this.run().catch((error: Error)=>{this.output=JSON.stringify({passed:false,checks:this.checks,error:error.message});});
+  }
+  private async run(): Promise<void> {
+    const key=new Uint8Array(32);for(let index=0;index<32;index++)key[index]=index;
+    const aci=hex('659aa5f4a28dfcc11ea1b997537a3d95');
+    const another=aci.slice();another[15]^=1;
+    const publicKey=key.slice();
+    const broker=new SignalProfileKeyStore('https://profile-probe.invalid','94ef51b4-6a21-4038-a7dc-93b834134bc4');
+    const otherBroker=new SignalProfileKeyStore('https://other-profile-probe.invalid','94ef51b4-6a21-4038-a7dc-93b834134bc4');
+    const pendingBroker=SignalProfileKeyStore.forRegistration('https://profile-probe.invalid','+12025550132');
+    const boundBroker=new SignalProfileKeyStore('https://profile-probe.invalid','a18c30ef-0876-4bae-a5a0-9b420b603743');
+    const fields: ProfileFieldResult[]=[];
+    const avatars: AvatarProbeData[]=[];
+    const writes: SignalProfileWrite[]=[];
+    const retained: SignalProfileKeyMetadata[]=[];
+    const assetCopies: Uint8Array[]=[];
+    try {
+      // First actual native call, before any other SDK method warms dlopen.
+      const first: SignalProfileKeyMetadata=native.deriveProfileKeyMetadata(key,aci);
+      const second: SignalProfileKeyMetadata=native.deriveProfileKeyMetadata(key,aci);
+      const different: SignalProfileKeyMetadata=native.deriveProfileKeyMetadata(key,another);
+      try {
+        const standaloneAccess: Uint8Array=native.deriveProfileAccessKey(key);
+        try { this.check(equal(standaloneAccess,first.accessKey),'preRegistrationAccessKeyMatchesAccountMetadata'); }
+        finally { standaloneAccess.fill(0); }
+        this.check(first.commitment.length===97 && first.accessKey.length===16 && /^[0-9a-f]{64}$/.test(first.version),'nativeProfileMetadataWidths');
+        this.check(equal(first.accessKey,hex('0ebcb5deb52c83bd08a8a935182c9199')),'nativeAccessKeyIndependentAesVector');
+        this.check(first.version===second.version && equal(first.commitment,second.commitment),'nativeProfileDeterministic');
+        this.check(first.version!==different.version && !equal(first.commitment,different.commitment),'nativeProfileAccountBinding');
+        this.check(equal(first.accessKey,different.accessKey),'nativeAccessKeyDoesNotDependOnAccount');
+      } finally {
+        for(const value of [first,second,different]){value.commitment.fill(0);value.accessKey.fill(0);}
+      }
+      if (SIGNAL_ANDROID_VERSION === '8.30.0') {
+        const western = normalizeSignalProfileName(' Given\t',' Family\r');
+        const cjkv = normalizeSignalProfileName('名','姓');
+        const onlyFamily = normalizeSignalProfileName(null,'Family');
+        this.check(western.joinedName === 'Given Family' && western.serializedName === 'Given\0Family',
+          'packagedProductionNameAdapterGivenFamily');
+        this.check(cjkv.joinedName === '姓 名' && cjkv.isCJKV && cjkv.serializedName === '名\0姓',
+          'packagedProductionNameAdapterCjkv');
+        this.check(onlyFamily.serializedName === '' && onlyFamily.joinedName === 'Family',
+          'packagedProductionNameAdapterNullableInput');
+      }
+      if (HAS_SENDER_CERTIFICATE_REFERENCE) {
+        const context=this.getUIContext().getHostContext() as common.UIAbilityContext;
+        const data=await context.resourceManager.getRawFileContent('sender-certificate-reference.json');
+        const reference=JSON.parse(new util.TextDecoder().decodeToString(data)) as SenderCertificateReference;
+        this.check(reference.passed,'sameVersionActualJniCertificateReference');
+        for (const encoded of [reference.senderCertificate,reference.senderCertificateAciOnly]) {
+          const bytes=new util.Base64Helper().decodeSync(encoded);
+          try { this.check(native.senderCertificateExpiration(bytes)===reference.expirationMs,
+            encoded===reference.senderCertificate?'fullSenderCertificateRealSdkExpiration':'aciOnlySenderCertificateRealSdkExpiration'); }
+          finally { bytes.fill(0); }
+        }
+        let invalid=0;
+        for (const bytes of [new Uint8Array(0),Uint8Array.of(0,1,2,3)]) {
+          try { native.senderCertificateExpiration(bytes); } catch (_) { invalid++; }
+        }
+        this.check(invalid===2,'malformedSenderCertificateMetadataRejectedByNative');
+      }
+      const identity: Uint8Array=native.generateIdentity();
+      try {
+        for(const kyber of [false,true]) {
+          if(REGISTRATION_PRE_KEY_ID_LIMIT===0xffffff) {
+            let rejected=false;
+            try {
+              const unexpected: Uint8Array=kyber ? native.generateKyberPreKey(identity,2147483646) : native.generateSignedPreKey(identity,2147483646);
+              unexpected.fill(0);
+            } catch(error){rejected=(error as Error).message==='Invalid Signal pre-key ID';}
+            this.check(rejected,'legacyPrekeyRejectsModernRange'+String(kyber));
+          } else {
+            const record: Uint8Array=kyber ? native.generateKyberPreKey(identity,2147483646) : native.generateSignedPreKey(identity,2147483646);
+            try {
+              const restored: SignedPreKeyInfo=kyber ? native.kyberPreKeyInfo(identity,record) : native.signedPreKeyInfo(identity,record);
+              try {this.check(restored.id===2147483646,'modernPrekeyTenDigitColdRecord'+String(kyber));}
+              finally {restored.publicKey.fill(0);restored.signature.fill(0);}
+            } finally {record.fill(0);}
+          }
+        }
+      } finally {identity.fill(0);}
+      let invalid=0;
+      for(const length of [0,15,31,33]){
+        try{native.deriveProfileKeyMetadata(new Uint8Array(length),aci);}catch(_){++invalid;}
+      }
+      for(const length of [0,15,17]){
+        try{native.deriveProfileKeyMetadata(key,new Uint8Array(length));}catch(_){++invalid;}
+      }
+      this.check(invalid===7,'nativeProfileRejectsWrongLengths');
+      await withSignalProfileMetadata(key,aci,async(value:SignalProfileKeyMetadata):Promise<void>=>{
+        retained.push(value);await Promise.resolve();
+        this.check(equal(value.accessKey,hex('0ebcb5deb52c83bd08a8a935182c9199')),'profileMetadataLivesThroughAsyncConsumer');
+      });
+      this.check(retained.length===1,'profileMetadataConsumerInvoked');
+      const retainedValue=retained[0];
+      this.check(retainedValue.commitment.every(value=>value===0) && retainedValue.accessKey.every(value=>value===0),'profileMetadataBorrowCleared');
+      const names: SignalProfileField[]=['name','name','about','emoji','phoneNumberSharing'];
+      const texts: string[]=['Signal\0Fixture','名'.repeat(20),'a'.repeat(254),'📚',''];
+      for(let index=0;index<names.length;index++){
+        const plain=names[index]==='phoneNumberSharing' ? new Uint8Array([1]) : new util.TextEncoder().encodeInto(texts[index]);
+        const encrypted=await encryptSignalProfileField(key,names[index],plain);
+        try {
+          const decoded=await decryptSignalProfileField(key,encrypted);
+          try {
+            this.check(equal(decoded.subarray(0,plain.length),plain) && decoded.subarray(plain.length).every(value=>value===0),'nativeProfileGcmRoundtrip'+String(index));
+          } finally {decoded.fill(0);}
+          const bad=encrypted.slice();bad[bad.length-1]^=1;let rejected=false;
+          try {const unexpected=await decryptSignalProfileField(key,bad);unexpected.fill(0);}catch(_){rejected=true;}
+          finally{bad.fill(0);}
+          this.check(rejected,'nativeProfileGcmTamperRejected'+String(index));
+          fields.push({field:names[index],plain:new util.Base64Helper().encodeToStringSync(plain),encrypted:new util.Base64Helper().encodeToStringSync(encrypted)});
+        } finally {plain.fill(0);encrypted.fill(0);}
+      }
+      for (const length of [0,1,16,17,1025]) {
+        const plain=new Uint8Array(length);
+        for(let index=0;index<length;index++)plain[index]=(index*29+255)%256;
+        const encrypted=await encryptSignalProfileAvatar(key,plain);
+        try {
+          const decoded=await decryptSignalProfileAvatar(key,encrypted);
+          try {this.check(encrypted.length===length+28 && equal(decoded,plain),'nativeAvatarUnpaddedRoundtrip'+String(length));}
+          finally {decoded.fill(0);}
+          let rejected=0;
+          for(const offset of [0,encrypted.length-1]) {
+            const bad=encrypted.slice();bad[offset]^=1;
+            try {const unexpected=await decryptSignalProfileAvatar(key,bad);unexpected.fill(0);}
+            catch(_){++rejected;}
+            finally {bad.fill(0);}
+          }
+          this.check(rejected===2,'nativeAvatarNonceAndTagTamperRejected'+String(length));
+          avatars.push({plain:plain.length ? new util.Base64Helper().encodeToStringSync(plain) : '',encrypted:new util.Base64Helper().encodeToStringSync(encrypted)});
+        } finally {plain.fill(0);encrypted.fill(0);}
+      }
+      if (HAS_ANDROID_PROFILE_REFERENCE) {
+        const context=this.getUIContext().getHostContext() as common.UIAbilityContext;
+        const data=await context.resourceManager.getRawFileContent('android-profile-reference.json');
+        const reference=JSON.parse(new util.TextDecoder('utf-8',{fatal:true}).decodeToString(data)) as OriginalReference;
+        this.check(reference.passed && reference.schemaVersion===2 && reference.fields.length===5,'originalAndroidReferenceShape');
+        const base64=new util.Base64Helper();
+        for(let index=0;index<reference.fields.length;index++) {
+          const row=reference.fields[index];
+          const encrypted=base64.decodeSync(row.encrypted), expected=base64.decodeSync(row.paddedPlain);
+          const plain=await decryptSignalProfileField(key,encrypted);
+          try {this.check(row.field===fields[index].field && equal(plain,expected),'originalAndroidFieldDecryptedByHarmony'+String(index));}
+          finally {encrypted.fill(0);expected.fill(0);plain.fill(0);}
+        }
+        await withSignalProfileMetadata(key,aci,async(metadata:SignalProfileKeyMetadata):Promise<void>=>{
+          const commitment=base64.decodeSync(reference.metadata.commitment),access=base64.decodeSync(reference.metadata.accessKey);
+          try {this.check(metadata.version===reference.metadata.version && equal(metadata.commitment,commitment) && equal(metadata.accessKey,access),'originalAndroidSdkProfileMetadataMatchesHarmony');}
+          finally {commitment.fill(0);access.fill(0);}
+        });
+        const paymentCipher=base64.decodeSync(reference.payment.encrypted),paymentExpected=base64.decodeSync(reference.payment.plain);
+        const paymentPlain=await decryptSignalProfilePaymentAddress(key,paymentCipher);
+        try {this.check(equal(paymentPlain,paymentExpected),'originalAndroidPaymentDecryptedByHarmony');}
+        finally {paymentCipher.fill(0);paymentExpected.fill(0);paymentPlain.fill(0);}
+        const avatarCipher=base64.decodeSync(reference.avatar.encrypted),avatarExpected=base64.decodeSync(reference.avatar.plain);
+        const avatarPlain=await decryptSignalProfileAvatar(key,avatarCipher);
+        try {this.check(equal(avatarPlain,avatarExpected),'originalAndroidAvatarStreamDecryptedByHarmony');}
+        finally {avatarCipher.fill(0);avatarExpected.fill(0);avatarPlain.fill(0);}
+        const wire: SignalServiceProfile={name:reference.fields[0].encrypted,about:reference.fields[2].encrypted,
+          aboutEmoji:reference.fields[3].encrypted,phoneNumberSharing:reference.fields[4].encrypted,
+          paymentAddress:reference.payment.encrypted,avatar:'profiles/public/original-fixture',
+          badges:[{id:'public-visible',visible:true},{id:'public-hidden',visible:false}]};
+        const borrowedPayments: Uint8Array[]=[];
+        await withDecryptedSignalProfile(key,wire,async(value:DecryptedSignalProfile):Promise<void>=>{
+          this.check(value.serializedName==='Signal\0Fixture' && value.about==='a'.repeat(254) &&
+            value.aboutEmoji==='📚' && value.phoneNumberSharing===true,'originalAndroidAggregateProfileFields');
+          const expectedPayment=base64.decodeSync(reference.payment.plain);
+          try {this.check(value.paymentAddress!==null && equal(value.paymentAddress,expectedPayment),
+            'originalAndroidAggregatePaymentMatchesOriginal');}
+          finally {expectedPayment.fill(0);}
+          this.check(value.avatar===wire.avatar && value.badges!==null && value.badges.length===2 &&
+            value.badges[0].visible===true && value.badges[1].visible===false,'aggregateProfileRetainsAvatarAndBadges');
+          if(value.paymentAddress!==null)borrowedPayments.push(value.paymentAddress);
+        });
+        this.check(borrowedPayments.length===1 && borrowedPayments[0].every(value=>value===0),'aggregateProfilePaymentBorrowCleared');
+        const missing: SignalServiceProfile={};
+        await withDecryptedSignalProfile(key,missing,async(value:DecryptedSignalProfile):Promise<void>=>{
+          this.check(value.serializedName===null && value.about===null && value.aboutEmoji===null &&
+            value.phoneNumberSharing===null && value.paymentAddress===null && value.avatar===null &&
+            value.badges===null,'aggregateMissingFieldsDoNotInventUpdateDefaults');
+        });
+        const corrupt=base64.decodeSync(reference.payment.encrypted);
+        corrupt[corrupt.length-1]^=1;
+        const invalidWire: SignalServiceProfile={name:reference.fields[0].encrypted,paymentAddress:base64.encodeToStringSync(corrupt)};
+        corrupt.fill(0);
+        let consumed=false,invalidRejected=false;
+        try{await withDecryptedSignalProfile(key,invalidWire,async(_:DecryptedSignalProfile):Promise<void>=>{consumed=true;});}
+        catch(_){invalidRejected=true;}
+        this.check(invalidRejected && !consumed,'aggregateTamperNeverPublishesPartialProfile');
+      }
+      const payment=Uint8Array.of(19,0,2,0);
+      try {
+        const update: SignalProfileUpdate={serializedName:'Signal\0Fixture',about:'a'.repeat(254),aboutEmoji:'📚',
+          phoneNumberSharing:true,paymentAddress:payment,avatar:false,sameAvatar:false,badgeIds:[]};
+        const write=await prepareSignalProfileWrite(key,aci,update);
+        this.check(/^[0-9a-f]{64}$/.test(write.version) && new util.Base64Helper().decodeSync(write.commitment).length===97,'nativeCompleteProfilePayloadWidths');
+        this.check(equal(payment,Uint8Array.of(19,0,2,0)),'nativeProfilePaymentBorrowUnchanged');
+        const writtenProfile: SignalServiceProfile={name:write.name,about:write.about,aboutEmoji:write.aboutEmoji,
+          phoneNumberSharing:write.phoneNumberSharing,paymentAddress:write.paymentAddress};
+        await withDecryptedSignalProfile(key,writtenProfile,async(value:DecryptedSignalProfile):Promise<void>=>{
+          this.check(value.paymentAddress!==null && equal(value.paymentAddress,payment),'aggregateWrittenPaymentKeepsTrailingZero');
+        });
+        writes.push(write);
+      } finally {payment.fill(0);}
+      await broker.withKey(true,async(value:Uint8Array):Promise<void>=>{assetCopies.push(value.slice());});
+      await broker.withKey(false,async(value:Uint8Array):Promise<void>=>{this.check(equal(value,assetCopies[0]),'nativeAssetProfileKeyStable');});
+      await otherBroker.withKey(true,async(value:Uint8Array):Promise<void>=>{this.check(!equal(value,assetCopies[0]),'nativeAssetProfileOriginIsolated');});
+      await pendingBroker.withKey(true,async(value:Uint8Array):Promise<void>=>{assetCopies.push(value.slice());});
+      await SignalProfileKeyStore.forRegistration('https://profile-probe.invalid','+12025550132').withKey(false,
+        async(value:Uint8Array):Promise<void>=>{
+          this.check(equal(value,assetCopies[1]),'nativeRegistrationProfileKeyRetryStable');
+          await boundBroker.adoptRegisteredKey(value);
+          await boundBroker.adoptRegisteredKey(value);
+        });
+      await boundBroker.withKey(false,async(value:Uint8Array):Promise<void>=>{
+        this.check(equal(value,assetCopies[1]),'nativeRegisteredProfileKeyAdoptionStable');
+      });
+      this.check(equal(key,publicKey),'profileBorrowedInputUnchanged');
+    } finally {
+      key.fill(0);aci.fill(0);another.fill(0);publicKey.fill(0);for(const copy of assetCopies)copy.fill(0);
+      try {await broker.remove();} finally {
+        try {await otherBroker.remove();} finally {
+          try {await pendingBroker.remove();} finally {await boundBroker.remove();}
+        }
+      }
+    }
+    let removed=0;
+    for(const store of [broker,otherBroker,pendingBroker,boundBroker]){
+      try{await store.withKey(false,async(_:Uint8Array):Promise<void>=>{});}catch(error){if((error as Error).message==='Signal profile key is missing')++removed;else throw error as Error;}
+    }
+    this.check(removed===4,'nativeAssetProfileAliasesRemoved');
+    const profile: ProfileProbeData={fields,avatars,schemaVersion:3,writePayload:writes[0],publicFixtureKeyHex:'000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'};
+    this.output=JSON.stringify({passed:true,checks:this.checks,profile,coldAssetRestorePassed:false});
+  }
+  build(){Column(){Text(this.output).id('profile-validation-result')}.width('100%').height('100%')}
+}

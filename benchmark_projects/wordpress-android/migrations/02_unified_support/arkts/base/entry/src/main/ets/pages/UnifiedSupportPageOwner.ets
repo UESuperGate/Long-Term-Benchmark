@@ -15,6 +15,7 @@ export interface RenderedAffordance {
 }
 
 export class LegacySupportPageOwner {
+  revision: number = 0;
   readonly ownerId: string;
   readonly controllerId: string;
   readonly controller: LegacySupportController = new LegacySupportController();
@@ -26,7 +27,7 @@ export class LegacySupportPageOwner {
 
   aboutToAppear(): void { this.controller.open(); }
   store(): LegacySupportStore { return this.controller.store; }
-  openSupport(): void { this.controller.open(); }
+  openSupport(): void { this.controller.open(); this.revision++; }
 }
 
 export class LegacySupportPageRuntime {

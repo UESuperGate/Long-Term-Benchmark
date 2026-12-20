@@ -3,6 +3,8 @@ import { NewStatsInput, NewStatsPageOwner } from '../integration/NewStatsPageInt
 import { NewStatsStore } from '../model/NewStatsStore';
 
 export class MountedNewStatsPageOwner implements NewStatsPageOwner {
+  revision: number = 0;
+  invocationTrace: string[] = ['mount'];
   private store?: NewStatsStore;
   private ready: Promise<void> = Promise.resolve();
   private readonly pageOwnerId: string;
@@ -25,6 +27,8 @@ export class MountedNewStatsPageOwner implements NewStatsPageOwner {
     await this.ready;
     if (this.store === undefined) throw new Error('NewStats store is not mounted');
     await this.store.invoke(name, event);
+    this.invocationTrace.push(name === 'backgroundRevalidationFailure' ? 'backgroundRevalidation' : name);
+    this.revision++;
   }
   currentState(): Record<string, Object> { return this.store?.currentState() ?? {}; }
   currentPersistence(): Record<string, Object> { return this.store?.currentPersistence() ?? {}; }

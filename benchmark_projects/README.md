@@ -1,6 +1,6 @@
 # Multi-Project Benchmark Registry
 
-This directory contains benchmark batches whose Android source is not Element X.
+This directory contains project-scoped benchmark batches, including Element X kit-v2 candidates.
 Each project owns its task identifiers, source evidence, migrations, and result
 manifests so that case counts and agent metrics cannot leak across projects.
 
@@ -14,13 +14,27 @@ benchmark_projects/
     results/
 ```
 
-The legacy Element X suite remains under `benchmark_tasks/` and `migrations/`.
+The 17 accepted Element X tasks use `state_tests/`, `benchmark_tasks/`, and
+`migrations/`; they have the same accepted status as the other projects.
+The unified [inventory](../accepted_tasks.json) and
+[task status document](../docs/accepted-task-status.md) cover all **38 accepted
+tasks, 122 checkpoints and 544 testcases**. All 38 are recorded as complete for
+real-ui and Android/ArkTS base/final calibration: 10 are locally verified and
+28 were confirmed by the user on 2026-12-10 as completed on other machines.
+Missing local archives for the latter are not unfinished work. No agent_result
+is started by this update, and historical agent scores remain unchanged.
+
+Project catalogs describe their own runner namespaces; the Element X kit-v2
+catalog's empty accepted list does not exclude the 17 accepted tasks above.
 New project catalogs are admitted only after their accepted tasks have immutable
 Android refs and complete Android/ArkTS runtime calibration. Source conformance,
 adapter readiness, and transport status are diagnostics rather than benchmark
 metrics.
 
-## Accepted Tasks
+## Accepted Tasks in This Directory
+
+The table below lists 21 accepted tasks. Together with the 17 Element X tasks
+linked above, they form the unified set of 38.
 
 | Project | Task | Android boundary | Canonical cases |
 |---|---|---|---:|
@@ -36,10 +50,6 @@ metrics.
 | WordPress | Redesigned site picker | `24.6` -> `24.7` | 13 |
 | WordPress | Interactive New Stats | `27.1` -> `27.6` | 13 |
 | WordPress | All Domains management | `23.6` -> `23.7` | 14 |
-| WordPress | Site Monitoring | `24.1` -> `24.2` | 10 |
-| WordPress | Reader navigation and filtering | `24.1` -> `24.2` | 10 |
-| WordPress | Rich notifications | `24.3` -> `24.4` | 10 |
-| WordPress | Application Password login | `25.9` -> `26.0` | 10 |
 | Wikipedia | Reading challenge | `r/50579-r-2026-04-14` -> `r/50585-r-2026-05-06` | 14 |
 | Wikipedia | Hybrid search | `r/50566-r-2026-02-04` -> `r/50574-r-2026-03-20` | 14 |
 | Wikipedia | Personalized Home feed | `r/50586-r-2026-05-12` -> `r/50590-r-2026-05-28` | 14 |
@@ -50,7 +60,11 @@ metrics.
 | Wikipedia | Year in Review 2026 | `r/50611-r-2026-10-07` -> `r/50614-r-2026-10-20` | 14 |
 | Wikipedia | Recommended-reading notification experiment | `r/50614-r-2026-10-20` -> `beta/50615-beta-2026-10-29` | 14 |
 
-Every accepted task has a platform-neutral canonical transition contract with **3–4 independent subtask `checkpoints`**, matched Android/ArkTS runtime adapters, and four-way emulator calibration (`base` `0/N` cases & `0/M` checkpoints; `final` `N/N` cases & `M/M` checkpoints; `527/527` cases and `119/119` checkpoints across all 39 non-invalidated platform cells with `notScored=0`). Android scoring runs through live foreground Activity / application owners on an API 37 emulator; ArkTS scoring launches `EntryAbility` and the live ArkUI `Index` page owner on OpenHarmony API 23.
+These 21 tasks contain **64 checkpoints and 283 testcases**. The full 38-task
+inventory contains 3–5 checkpoints per task. Four-way calibration covers
+Android and ArkTS, each with base and final. The calibration requirement is
+base `0/N`, final `N/N`, with `notScored=0`; actual local evidence and externally
+confirmed completion are distinguished in the unified task status document.
 
 ## 2026-11-09 Integrity Audit
 
@@ -69,8 +83,10 @@ instead of migrated upstream behavior. Findings
 | WordPress 04 New Stats | ArkTS (10/10) | `platformInvalidations` |
 | Signal 06 Numberless registration | ArkTS (hardcoded state literals) | `platformInvalidations` |
 
-The WordPress rows above remain listed in the accepted-task table for history
-but no longer count toward the benchmark. MiniMax-M3 results for the affected
+WordPress 06–09 remain in the historical audit table above and are excluded from
+the current accepted-task table and totals. WordPress 03/04 and Signal 06 were
+revalidated in the [2026-12-09 real-ui calibration](../audits/real_ui_remaining10_20261209/README.md).
+MiniMax-M3 results for the historically affected
 cells are kept as recorded and are not benchmark-valid; MiniMax-M3 is no longer
 available and those cells are not re-run. New tasks must pass this audit, and
 must start from real upstream code slices rather than stub bases, before their
