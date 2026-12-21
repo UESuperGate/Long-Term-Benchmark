@@ -10,6 +10,7 @@ import os
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -179,7 +180,17 @@ def run_logged(
     env = environment(extra_env)
     if command and command[0] in {"python", "python3"}:
         command = [sys.executable, *command[1:]]
+    elif os.name == "nt" and command and command[0] == "opencode":
+        resolved = shutil.which("opencode")
+        if resolved:
+            native_exe = Path(resolved).parent / "node_modules/opencode-ai/bin/opencode.exe"
+            command = [str(native_exe if native_exe.is_file() else Path(resolved)), *command[1:]]
     env.setdefault("PYTHONUTF8", "1")
+    opencode_xdg = ROOT.parent / ".tools" / "opencode-xdg"
+    opencode_cfg = opencode_xdg / "opencode" / "opencode.json"
+    if opencode_cfg.is_file():
+        env.setdefault("XDG_CONFIG_HOME", str(opencode_xdg))
+        env.setdefault("OPENCODE_CONFIG", str(opencode_cfg))
     env["PWD"] = str(cwd)
     with log.open("w", encoding="utf-8") as stream:
         process = subprocess.Popen(
@@ -352,9 +363,17 @@ def compile_failed_agent_report(
     }
 
 
+def rmtree_force(path: Path) -> None:
+    def _onexc(func, target, _exc):
+        os.chmod(target, stat.S_IWRITE)
+        func(target)
+
+    shutil.rmtree(path, onexc=_onexc)
+
+
 def copy_candidate(source: Path, destination: Path) -> None:
     if destination.exists():
-        shutil.rmtree(destination)
+        rmtree_force(destination)
 
     def ignored(_: str, names: list[str]) -> set[str]:
         evaluator_owned = {
@@ -513,6 +532,14 @@ def provider_errors(log: Path) -> list[dict[str, Any]]:
     errors: list[dict[str, Any]] = []
     if not log.is_file():
         return errors
+    transport_keywords = (
+        "stream", "interrupted", "timeout", "timed out", "econnreset",
+        "etimedout", "socket", "fetch failed", "rate limit", "429",
+        "502", "503", "504", "401", "402", "upstream", "overloaded", "connection",
+    )
+    has_text = False
+    last_step_start_ts: int | None = None
+    last_step_finish: dict[str, Any] | None = None
     for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line.startswith("{"):
@@ -521,9 +548,47 @@ def provider_errors(log: Path) -> list[dict[str, Any]]:
             row = json.loads(line)
         except json.JSONDecodeError:
             continue
-        error = row.get("error") if row.get("type") == "error" else None
-        if isinstance(error, dict) and str(error.get("type", "")).startswith("provider"):
-            errors.append({"type": error.get("type"), "message": str(error.get("message", ""))[:500]})
+        ev_type = row.get("type")
+        if ev_type == "text":
+            if str((row.get("part") or {}).get("text", "")).strip():
+                has_text = True
+        elif ev_type == "step_start":
+            ts = row.get("timestamp")
+            if isinstance(ts, int):
+                last_step_start_ts = ts
+        elif ev_type == "step_finish":
+            last_step_finish = row
+        elif ev_type == "error":
+            error = row.get("error")
+            if isinstance(error, dict):
+                err_type = str(error.get("type", ""))
+                err_name = str(error.get("name", ""))
+                err_msg = str(error.get("message") or (error.get("data") or {}).get("message") or "")
+                lowered = err_msg.lower()
+                if (
+                    err_type.startswith("provider")
+                    or err_name in {"UnknownError", "APIError", "ProviderError", "NetworkError", "TimeoutError"}
+                    or any(kw in lowered for kw in transport_keywords)
+                ):
+                    errors.append({
+                        "type": err_type or err_name or "provider_error",
+                        "message": err_msg[:500],
+                    })
+    if not errors and not has_text and isinstance(last_step_finish, dict):
+        part = last_step_finish.get("part") or {}
+        tokens = part.get("tokens") or {}
+        finish_ts = last_step_finish.get("timestamp")
+        if (
+            part.get("reason") == "stop"
+            and tokens.get("output", 0) == 0
+            and isinstance(finish_ts, int)
+            and isinstance(last_step_start_ts, int)
+            and (finish_ts - last_step_start_ts) >= 300_000
+        ):
+            errors.append({
+                "type": "provider_silent_empty_stop",
+                "message": f"session ended with 0 output tokens after {(finish_ts - last_step_start_ts) / 1000:.1f}s",
+            })
     return errors
 
 
@@ -565,7 +630,7 @@ def archive_candidate(candidate: Path, output: Path, generated_files: list[str],
 
 def remove_candidate(candidate: Path, stop: Path) -> None:
     if candidate.exists():
-        shutil.rmtree(candidate)
+        rmtree_force(candidate)
     parent = candidate.parent
     while parent != stop and parent.exists() and not any(parent.iterdir()):
         parent.rmdir()
@@ -590,7 +655,7 @@ def cleanup_builds(project: Path, output: Path) -> None:
             removable.append(path)
     for path in sorted(set(removable), key=lambda value: len(value.parts), reverse=True):
         if path.exists():
-            shutil.rmtree(path)
+            rmtree_force(path)
     output.write_text(json.dumps({"artifacts": artifacts, "cleanupCompleted": True}, indent=2) + "\n")
 
 
@@ -758,7 +823,7 @@ def main() -> int:
                     cleanup_builds(candidate, out / f"{platform}-agent-base-preflight-artifacts.json")
                     started = time.monotonic()
                     agent_exit = run_logged(
-                        ["opencode", "run", "--standalone", "--model", args.model, "--format", "json", "--title", f"{args.project} {task_id} {platform}",
+                        ["opencode", "run", "--pure", "--dangerously-skip-permissions", "--model", args.model, "--format", "json", "--title", f"{args.project} {task_id} {platform}",
                          (candidate / "_benchmark_inputs/prompt.md").read_text(encoding="utf-8")],
                         candidate,
                         out / f"{platform}-agent-opencode.jsonl",

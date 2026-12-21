@@ -1,0 +1,214 @@
+{
+  "schemaVersion": 1,
+  "projectId": "element-x-android",
+  "taskId": "17_pinned_messages",
+  "dossierPath": "audits/full_client_tasks_20261217/bench01_ex_17_pinned_messages.json",
+  "description": "Requirement-complete canonical state specification covering all 8 functional requirements and server-authoritative invariants for 17_pinned_messages across Android and HarmonyOS.",
+  "requirements": [
+    {
+      "reqId": "R1",
+      "text": "Opening the pinned collection creates a timeline scoped to pinned events and loads its initial page."
+    },
+    {
+      "reqId": "R2",
+      "text": "Represent loading, empty, filled, and failed states distinctly; a load failure is not an empty collection."
+    },
+    {
+      "reqId": "R3",
+      "text": "Additional pages can load without duplicating existing items or losing item actions."
+    },
+    {
+      "reqId": "R4",
+      "text": "Selecting an item returns to the room timeline and focuses that event when possible."
+    },
+    {
+      "reqId": "R5",
+      "text": "The room banner reflects whether pinned messages exist and opens the list."
+    },
+    {
+      "reqId": "R6",
+      "text": "Pin/unpin actions are shown only when current permissions allow them."
+    },
+    {
+      "reqId": "R7",
+      "text": "Successful unpin removes the item through the underlying state update; failure keeps it visible and offers recoverable feedback."
+    },
+    {
+      "reqId": "R8",
+      "text": "Redacted or unavailable pinned events remain handled without crashing the list."
+    }
+  ],
+  "layers": [
+    {
+      "layerId": "L1_build_and_packaging",
+      "title": "Clean-room build & packaging",
+      "weight": 0.15
+    },
+    {
+      "layerId": "L2_code_integration",
+      "title": "Multi-module production code integration",
+      "weight": 0.15
+    },
+    {
+      "layerId": "L3_persistence_and_protocol",
+      "title": "Homeserver m.room.pinned_events protocol sync",
+      "weight": 0.25
+    },
+    {
+      "layerId": "L4_real_ui_workflow",
+      "title": "Foreground pinned banner, collection, permissions & jump UI",
+      "weight": 0.25
+    },
+    {
+      "layerId": "L5_cold_restart_and_recovery",
+      "title": "Failure recovery, redacted-event resilience & cold-restart retention",
+      "weight": 0.20
+    }
+  ],
+  "canonicalCases": [
+    {
+      "caseId": "pm_001_open_creates_scoped_timeline_and_loading",
+      "requirementRefs": ["R1", "R2"],
+      "layerId": "L4_real_ui_workflow",
+      "given": {"screen": "room_timeline", "pinnedList": "closed"},
+      "event": {"action": "open_pinned_messages"},
+      "expected": {"screen": "pinned_messages", "listState": "loading"},
+      "platformObservations": {
+        "android": {"all_true": ["host_pm_state_001_open_loading"]},
+        "harmony": {"all_true": ["host_pm_state_001_open_loading"]}
+      }
+    },
+    {
+      "caseId": "pm_002_load_failure_distinct_from_empty",
+      "requirementRefs": ["R2"],
+      "layerId": "L5_cold_restart_and_recovery",
+      "given": {"listState": "loading", "pinnedTimelineResult": "failure"},
+      "event": {"action": "timeline_load_completed"},
+      "expected": {"listState": "failed", "emptyStateVisible": false, "errorVisible": true},
+      "platformObservations": {
+        "android": {"all_true": ["host_pm_state_002_load_failure"]},
+        "harmony": {"all_true": ["host_pm_state_002_load_failure"]}
+      }
+    },
+    {
+      "caseId": "pm_003_empty_collection_success",
+      "requirementRefs": ["R2"],
+      "layerId": "L4_real_ui_workflow",
+      "given": {"listState": "loading", "pinnedTimelineItems": []},
+      "event": {"action": "timeline_load_completed"},
+      "expected": {"listState": "empty", "loadedPinnedMessagesCount": 0, "failureVisible": false},
+      "platformObservations": {
+        "android": {"all_true": ["host_pm_state_003_empty_success", "nativePinnedEmpty"]},
+        "harmony": {"all_true": ["host_pm_state_003_empty_success", "nativePinnedEmpty"]}
+      }
+    },
+    {
+      "caseId": "pm_004_filled_list_preserves_server_order",
+      "requirementRefs": ["R1", "R2"],
+      "layerId": "L4_real_ui_workflow",
+      "given": {"pinnedTimelineItems": [{"eventId": "$a"}, {"eventId": "$b"}]},
+      "event": {"action": "timeline_items_updated"},
+      "expected": {"listState": "filled", "serverOrderPreserved": true},
+      "platformObservations": {
+        "android": {"all_true": ["host_pm_state_004_filled_list"]},
+        "harmony": {"all_true": ["host_pm_state_004_filled_list"]}
+      }
+    },
+    {
+      "caseId": "pm_005_pagination_no_duplicates_keeps_actions",
+      "requirementRefs": ["R3"],
+      "layerId": "L4_real_ui_workflow",
+      "given": {"listState": "filled", "hasMorePinnedPages": true},
+      "event": {"action": "load_more_pinned_pages"},
+      "expected": {"noDuplicateEvents": true, "itemActionsPreserved": true},
+      "platformObservations": {
+        "android": {"all_true": ["paginationNoDuplicatesVerified"]},
+        "harmony": {"all_true": ["paginationNoDuplicatesVerified"]}
+      }
+    },
+    {
+      "caseId": "pm_006_room_banner_reflects_pins_and_opens_list",
+      "requirementRefs": ["R5"],
+      "layerId": "L4_real_ui_workflow",
+      "given": {"signedIn": true, "roomJoined": true, "pinnedFeatureEnabled": true},
+      "event": {"action": "toggle_pinned_banner_and_open_list"},
+      "expected": {"bannerTracksPinnedState": true, "pinnedControlsVisible": true},
+      "platformObservations": {
+        "android": {"all_true": ["pinnedBannerRemoved"], "all_false": ["nativePinnedControlsAbsent"]},
+        "harmony": {"all_true": ["pinnedBannerRemoved"], "all_false": ["nativePinnedControlsAbsent"]}
+      }
+    },
+    {
+      "caseId": "pm_007_select_item_jumps_and_focuses_timeline",
+      "requirementRefs": ["R4"],
+      "layerId": "L4_real_ui_workflow",
+      "given": {"screen": "pinned_messages", "pinnedEventId": "$a"},
+      "event": {"action": "view_in_timeline"},
+      "expected": {"screen": "room_timeline", "focusedEventId": "$a"},
+      "platformObservations": {
+        "android": {"all_true": ["host_pm_state_007_view_in_timeline", "nativePinnedJump"]},
+        "harmony": {"all_true": ["host_pm_state_007_view_in_timeline", "nativePinnedJump"]}
+      }
+    },
+    {
+      "caseId": "pm_008_permission_denied_hides_unpin_action",
+      "requirementRefs": ["R6"],
+      "layerId": "L4_real_ui_workflow",
+      "given": {"listState": "filled", "canPinUnpin": false},
+      "event": {"action": "show_message_actions"},
+      "expected": {"viewInTimelineVisible": true, "unpinActionHidden": true},
+      "platformObservations": {
+        "android": {"all_true": ["host_pm_state_005_unpin_permission_denied"]},
+        "harmony": {"all_true": ["host_pm_state_005_unpin_permission_denied"]}
+      }
+    },
+    {
+      "caseId": "pm_009_permission_allowed_shows_unpin_action",
+      "requirementRefs": ["R6"],
+      "layerId": "L4_real_ui_workflow",
+      "given": {"listState": "filled", "canPinUnpin": true},
+      "event": {"action": "show_message_actions"},
+      "expected": {"viewInTimelineVisible": true, "unpinActionVisible": true},
+      "platformObservations": {
+        "android": {"all_true": ["host_pm_state_006_unpin_permission_allowed"]},
+        "harmony": {"all_true": ["host_pm_state_006_unpin_permission_allowed"]}
+      }
+    },
+    {
+      "caseId": "pm_010_pin_and_unpin_sync_with_homeserver",
+      "requirementRefs": ["R7"],
+      "layerId": "L3_persistence_and_protocol",
+      "given": {"signedIn": true, "roomJoined": true, "canPinUnpin": true},
+      "event": {"action": "pin_and_unpin_message"},
+      "expected": {"homeserverPinnedEventsSynced": true, "itemRemovedOnUnpin": true},
+      "platformObservations": {
+        "android": {"all_true": ["host_pm_state_008_unpin_success", "nativePinReadFromHomeserver", "nativeUnpinReadFromHomeserver"]},
+        "harmony": {"all_true": ["host_pm_state_008_unpin_success", "nativePinReadFromHomeserver", "nativeUnpinReadFromHomeserver"]}
+      }
+    },
+    {
+      "caseId": "pm_011_unpin_failure_keeps_item_and_recovers",
+      "requirementRefs": ["R7"],
+      "layerId": "L5_cold_restart_and_recovery",
+      "given": {"listState": "filled", "unpinResult": "failure"},
+      "event": {"action": "unpin_message_and_recover"},
+      "expected": {"itemKeptVisible": true, "recoverableErrorShown": true},
+      "platformObservations": {
+        "android": {"all_true": ["host_pm_state_009_unpin_failure_recovery"]},
+        "harmony": {"all_true": ["host_pm_state_009_unpin_failure_recovery"]}
+      }
+    },
+    {
+      "caseId": "pm_012_redacted_event_and_cold_restart_retention",
+      "requirementRefs": ["R8"],
+      "layerId": "L5_cold_restart_and_recovery",
+      "given": {"signedIn": true, "hasRedactedOrRepinnedEvent": true},
+      "event": {"action": "handle_redacted_event_and_cold_restart"},
+      "expected": {"noCrashOnRedactedEvent": true, "pinnedStateRestoredAfterColdRestart": true},
+      "platformObservations": {
+        "android": {"all_true": ["coldRestartSession", "bannerRestoredAfterReopening", "repinnedMessageVisibleAfterColdRestart", "redactedEventHandledWithoutCrash"]},
+        "harmony": {"all_true": ["coldRestartEncryptedSession", "pinnedColdRestore", "redactedPinnedEventReadFromHomeserver", "redactedEventHandledWithoutCrash"]}
+      }
+    }
+  ]
+}

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import hashlib
 import json
 import os
@@ -23,6 +22,8 @@ import ltb_scoring as scoring  # noqa: E402
 ROOT_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 if str(ROOT_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(ROOT_SCRIPTS))
+import ltb_filelock as fcntl  # noqa: E402
+from ltb_filelock import lock_path as host_lock_path  # noqa: E402
 from ltb_paths import hdc_bin, resolve_hdc_target  # noqa: E402
 
 HDC = str(hdc_bin())
@@ -597,7 +598,7 @@ def main() -> int:
     hap = project / "entry/build/ltb-runtime/ltb-runtime.hap"
     match = re.search(r"bundleName\"?\s*:\s*['\"]([^'\"]+)", (project / "AppScope/app.json5").read_text())
     bundle = match.group(1) if match else ""
-    lock_path = Path(f"/tmp/ltb-arkts-device-{hashlib.sha256(a.target.encode()).hexdigest()[:16]}")
+    lock_path = host_lock_path(f"ltb-arkts-device-{hashlib.sha256(a.target.encode()).hexdigest()[:16]}")
     rows, setup = [], None
     with lock_path.open("a+") as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)

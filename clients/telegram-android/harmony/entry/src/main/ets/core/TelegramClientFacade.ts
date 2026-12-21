@@ -1,0 +1,73 @@
+import { AccountInstance } from './AccountInstance';
+import { BotPermissionsController } from './BotPermissionsController';
+import { BrowserTabsController } from './BrowserTabsController';
+import { BusinessSuiteController } from './BusinessSuiteController';
+import { CacheByChatsController } from './CacheByChatsController';
+import { ChannelAppearanceController } from './ChannelAppearanceController';
+import { ChannelBoostsController } from './ChannelBoostsController';
+import { CodeHighlightingEngine } from './CodeHighlightingEngine';
+import { FileLoader } from './FileLoader';
+import { FoldersAndArchiveController } from './FoldersAndArchiveController';
+import { GiftsAndVideoController } from './GiftsAndVideoController';
+import { HashtagAndFactCheckController } from './HashtagAndFactCheckController';
+import { LiteModeController } from './LiteModeController';
+import { MessagesController } from './MessagesController';
+import { DiskStorageAdapter } from './MessagesStorage';
+import { NotificationsController } from './NotificationsController';
+import { PublicStoriesReportController } from './PublicStoriesReportController';
+import { SavedMessagesController } from './SavedMessagesController';
+import { StarsAndReactionsController } from './StarsAndReactionsController';
+import { StoryWidgetsController } from './StoryWidgetsController';
+import { TLObjectRegistry } from './TLObject';
+import { TopicsController } from './TopicsController';
+import { TranslateController } from './TranslateController';
+
+export class TelegramClientFacade {
+  readonly account: AccountInstance;
+  readonly messages: MessagesController;
+  readonly files: FileLoader;
+  readonly notifications: NotificationsController;
+  readonly codeHighlighter: CodeHighlightingEngine;
+  readonly tlRegistry: TLObjectRegistry;
+  readonly topics: TopicsController;
+  readonly cacheByChats: CacheByChatsController;
+  readonly translate: TranslateController;
+  readonly liteMode: LiteModeController;
+  readonly foldersAndArchive: FoldersAndArchiveController;
+  readonly boosts: ChannelBoostsController;
+  readonly savedMessages: SavedMessagesController;
+  readonly channelAppearance: ChannelAppearanceController;
+  readonly business: BusinessSuiteController;
+  readonly hashtagAndFactCheck: HashtagAndFactCheckController;
+  readonly stars: StarsAndReactionsController;
+  readonly browserTabs: BrowserTabsController;
+  readonly storyWidgets: StoryWidgetsController;
+  readonly giftsAndVideo: GiftsAndVideoController;
+  readonly botPermissions: BotPermissionsController;
+  readonly publicStoriesReport: PublicStoriesReportController;
+
+  constructor(diskAdapter?: DiskStorageAdapter) {
+    this.account = new AccountInstance('acc_primary', diskAdapter);
+    this.messages = new MessagesController(this.account);
+    this.files = new FileLoader(this.account);
+    this.notifications = new NotificationsController(this.account);
+    this.codeHighlighter = new CodeHighlightingEngine();
+    this.tlRegistry = new TLObjectRegistry();
+    this.topics = new TopicsController(this.account, this.messages);
+    this.cacheByChats = new CacheByChatsController(this.account);
+    this.translate = new TranslateController(this.account);
+    this.liteMode = new LiteModeController(this.account);
+    this.foldersAndArchive = new FoldersAndArchiveController(this.account);
+    this.boosts = new ChannelBoostsController(this.account);
+    this.savedMessages = new SavedMessagesController(this.account);
+    this.channelAppearance = new ChannelAppearanceController(this.account, this.boosts);
+    this.business = new BusinessSuiteController(this.account);
+    this.hashtagAndFactCheck = new HashtagAndFactCheckController(this.account);
+    this.stars = new StarsAndReactionsController(this.account);
+    this.browserTabs = new BrowserTabsController(this.account);
+    this.storyWidgets = new StoryWidgetsController(this.account);
+    this.giftsAndVideo = new GiftsAndVideoController(this.account);
+    this.botPermissions = new BotPermissionsController(this.account);
+    this.publicStoriesReport = new PublicStoriesReportController(this.account);
+  }
+}

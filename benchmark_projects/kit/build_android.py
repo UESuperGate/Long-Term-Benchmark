@@ -9,7 +9,6 @@ refused below 8 GiB free space.
 from __future__ import annotations
 
 import argparse
-import fcntl
 import os
 import shutil
 import subprocess
@@ -20,9 +19,11 @@ KIT = Path(__file__).resolve().parent
 ROOT_SCRIPTS = KIT.parents[1] / "scripts"
 if str(ROOT_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(ROOT_SCRIPTS))
+import ltb_filelock as fcntl  # noqa: E402
+from ltb_filelock import lock_path  # noqa: E402
 from ltb_paths import android_sdk, java_home  # noqa: E402
 
-LOCK = Path("/tmp/long-term-benchmark-android-full-build.lock")
+LOCK = lock_path("long-term-benchmark-android-full-build.lock")
 DEFAULT_GRADLE = Path.home() / ".gradle/wrapper/dists/gradle-8.14.3-bin/cv11ve7ro1n3o1j4so8xd9n66/gradle-8.14.3/bin/gradle"
 
 
@@ -32,7 +33,10 @@ def resolve_gradle() -> Path:
         return Path(raw)
     if DEFAULT_GRADLE.exists():
         return DEFAULT_GRADLE
-    which = shutil.which("gradle")
+    tools_gradle = KIT.parents[2] / ".tools/gradle-8.14.3/bin" / ("gradle.bat" if os.name == "nt" else "gradle")
+    if tools_gradle.exists():
+        return tools_gradle
+    which = shutil.which("gradle.bat" if os.name == "nt" else "gradle") or shutil.which("gradle")
     if which:
         return Path(which)
     raise RuntimeError("gradle not found. Set GRADLE_BIN or install Gradle 8.14.3.")

@@ -15,22 +15,7 @@ import { runNotificationTroubleshooter } from '../core/ElementAuthAndSecurity';
 import { formatRelativeTimestamp } from '../core/ElementDesignAndUtils';
 import { validateCreateRoomInput } from '../core/ElementRoomsAndDirectory';
 import { validatePollDraft } from '../core/ElementMessagingAndMedia';
-import {
-  ElementBenchActionResult,
-  runExGalleryMessagesBench,
-  runExJoinRoomByAddressBench,
-  runExLiveLocationBench,
-  runExMediaUploadQualityBench,
-  runExMultiSelectPollsBench,
-  runExRecentSearchBench,
-  runExReportRoomBench,
-  runExRoomUpgradeNavBench,
-  runExSpacesLifecycleBench,
-  runExThreadsBench,
-  runExTimelineProtectionBench,
-  runExUserStatusBench,
-  runExUserVerificationBench,
-} from '../core/ElementBenchServices';
+import { ElementHomeWorkspace } from './ElementWorkspaceViews';
 
 @Observed
 class TimelineMessage implements MatrixEvent {
@@ -150,8 +135,6 @@ struct TimelineRow {
   private elementFlags: ElementFeatureFlags = new ElementFeatureFlags();
   @State elementPrefs: ElementUserPreferences = defaultElementPreferences();
   @State elementDiagStatus: string = '';
-  @State exBenchStatus: string = 'IDLE';
-  @State exBenchSummary: string = 'Select an Element X migration module below.';
   @State typingUsers: string[] = [];
   @State typingText: string = '';
   @State receiptDetails: MatrixReadReceipt[] = [];
@@ -1364,43 +1347,12 @@ struct TimelineRow {
       }
     }.padding(16).width('100%').height('100%')
   }
-  private applyExBenchResult(res: ElementBenchActionResult): void {
-    this.exBenchStatus = res.taskKey + ':' + res.statusTag;
-    this.exBenchSummary = res.summary;
-  }
-  @Builder private exBenchView(): void {
-    Column({ space: 10 }) {
-      Row({ space: 10 }) {
-        Button('Back').id('ex-bench-back').onClick(() => { this.screen = 'Welcome'; })
-        Text('Element X Migration Bench').id('ex-bench-title').fontSize(20).fontWeight(FontWeight.Bold)
-      }
-      Text(this.exBenchStatus).id('ex-bench-status').fontSize(14).fontColor('#0a695b')
-      Text(this.exBenchSummary).id('ex-bench-summary').fontSize(13).fontColor('#222222')
-      Scroll() {
-        Column({ space: 8 }) {
-          Button('Run ex01 User Status').id('ex01-bench-run').onClick(() => this.applyExBenchResult(runExUserStatusBench()))
-          Button('Run ex02 Gallery Messages').id('ex02-bench-run').onClick(() => this.applyExBenchResult(runExGalleryMessagesBench()))
-          Button('Run ex03 Timeline Protection').id('ex03-bench-run').onClick(() => this.applyExBenchResult(runExTimelineProtectionBench()))
-          Button('Run ex04 Live Location').id('ex04-bench-run').onClick(() => this.applyExBenchResult(runExLiveLocationBench()))
-          Button('Run ex06 Multi Select Polls').id('ex06-bench-run').onClick(() => this.applyExBenchResult(runExMultiSelectPollsBench()))
-          Button('Run ex07 Recent Search').id('ex07-bench-run').onClick(() => this.applyExBenchResult(runExRecentSearchBench()))
-          Button('Run ex08 Threads').id('ex08-bench-run').onClick(() => this.applyExBenchResult(runExThreadsBench()))
-          Button('Run ex09 Spaces Lifecycle').id('ex09-bench-run').onClick(() => this.applyExBenchResult(runExSpacesLifecycleBench()))
-          Button('Run ex10 Media Quality').id('ex10-bench-run').onClick(() => this.applyExBenchResult(runExMediaUploadQualityBench()))
-          Button('Run ex11 Room Upgrade').id('ex11-bench-run').onClick(() => this.applyExBenchResult(runExRoomUpgradeNavBench()))
-          Button('Run ex12 Report Room').id('ex12-bench-run').onClick(() => this.applyExBenchResult(runExReportRoomBench()))
-          Button('Run ex13 User Verify').id('ex13-bench-run').onClick(() => this.applyExBenchResult(runExUserVerificationBench()))
-          Button('Run ex14 Join By Address').id('ex14-bench-run').onClick(() => this.applyExBenchResult(runExJoinRoomByAddressBench()))
-        }.width('100%').alignItems(HorizontalAlign.Start)
-      }.layoutWeight(1).width('100%')
-    }.padding(16).width('100%').height('100%').alignItems(HorizontalAlign.Start)
-  }
   build() {
     Column(){
     if(this.profileId){
       this.memberProfileView()
-    }else if(this.screen==='Bench'){
-      this.exBenchView()
+    }else if(this.screen==='Workspace'){
+      ElementHomeWorkspace({ onBack: () => { this.screen = 'Welcome'; } })
     }else if(this.screen==='Conversation'){
       if(this.receiptDetails.length){this.receiptDetailsView()}else{this.conversationView()}
     }else if(this.screen==='Pinned messages'){this.pinnedMessagesView()}else if(this.screen==='Forward pinned message'){this.pinnedForwardView()}else{
@@ -1425,7 +1377,7 @@ struct TimelineRow {
         }
         TextInput({ text:this.server, placeholder:'Homeserver address' }).id('homeserver-address').onChange((value:string) => this.server = value)
         Button('Continue').id('homeserver-next').enabled(!this.busy).onClick(() => this.action(async () => this.connect()))
-        Button('Migration bench').id('ex-bench-open').onClick(() => { this.screen = 'Bench'; })
+        Button('Open Workspace').id('ex-workspace-open').onClick(() => { this.screen = 'Workspace'; })
       } else if (this.screen === 'Sign in') {
         Text('Sign in').id('login-title').fontSize(28)
         Text(this.server).id('login-server')

@@ -194,6 +194,57 @@ class MultiProjectEvalTest(unittest.TestCase):
             self.assertFalse(runner.command_owns_android_build_lock("arkts", ["bash", str(wrapper)]))
             self.assertFalse(runner.command_owns_android_build_lock("android", ["bash", "missing.sh"]))
 
+    def test_provider_errors_detects_opencode_unknown_stream_interrupted(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "opencode.jsonl"
+            log.write_text(
+                json.dumps({"type": "step_start", "timestamp": 1000}) + "\n"
+                + json.dumps({
+                    "type": "error",
+                    "timestamp": 2000,
+                    "error": {
+                        "name": "UnknownError",
+                        "data": {"message": "\"Upstream response stream was interrupted\""},
+                    },
+                }) + "\n",
+                encoding="utf-8",
+            )
+            errs = runner.provider_errors(log)
+            self.assertEqual(1, len(errs))
+            self.assertEqual("UnknownError", errs[0]["type"])
+            self.assertIn("interrupted", errs[0]["message"])
+
+    def test_provider_errors_detects_silent_zero_output_timeout_stop(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "opencode.jsonl"
+            log.write_text(
+                json.dumps({"type": "step_start", "timestamp": 1000}) + "\n"
+                + json.dumps({
+                    "type": "step_finish",
+                    "timestamp": 400_000,
+                    "part": {"reason": "stop", "tokens": {"input": 1000, "output": 0}},
+                }) + "\n",
+                encoding="utf-8",
+            )
+            errs = runner.provider_errors(log)
+            self.assertEqual(1, len(errs))
+            self.assertEqual("provider_silent_empty_stop", errs[0]["type"])
+
+    def test_provider_errors_ignores_normal_completed_session(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            log = Path(temp) / "opencode.jsonl"
+            log.write_text(
+                json.dumps({"type": "step_start", "timestamp": 1000}) + "\n"
+                + json.dumps({"type": "text", "part": {"text": "Implemented all changes."}}) + "\n"
+                + json.dumps({
+                    "type": "step_finish",
+                    "timestamp": 15_000,
+                    "part": {"reason": "stop", "tokens": {"input": 1000, "output": 42}},
+                }) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual([], runner.provider_errors(log))
+
 
 if __name__ == "__main__":
     unittest.main()

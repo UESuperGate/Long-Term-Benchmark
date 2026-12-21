@@ -35,6 +35,7 @@ import { ModernPagesListController, ModernPageRow, ModernPageTab } from '../core
 import { UnifiedSupportController, SupportConversationRow } from '../core/UnifiedSupportStore';
 import { SitePickerController, SitePickerSection } from '../core/SitePickerStore';
 import { NewStatsController, MemoryNewStatsConfigPersistence, StatsMetricName, StatsPeriodPreset } from '../core/NewStatsStore';
+import { ModernPagesView, NewStatsView, SitePickerView, UnifiedSupportView } from './WordPressModernViews';
 import {
   BenchModernPagesService,
   BenchUnifiedSupportService,
@@ -687,7 +688,7 @@ struct Index {
     if(this.dirty)AlertDialog.show({title:'Leave the editor?',message:'Your changes are saved on this device. You can restore them when you return.',primaryButton:{value:'Keep editing',action:()=>{}},secondaryButton:{value:'Save and leave',action:()=>{this.action(async()=>{await Runtime.flushDraft();if(this.type==='page'&&this.pageFilter===1)this.localPageCopies=Runtime.localPageCopies();this.dirty=false;this.page='posts';});}}});
     else this.page='posts';
   }
-  onBackPress():boolean {if(this.page==='reader'){if(this.readerBack&&this.readerBack())return true;this.readerBack=null;this.page=Runtime.api?'dashboard':'login';return true;}if(this.page==='cloud-account'){if(this.cloudBack&&this.cloudBack())return true;this.cloudBack=null;this.siteName=Runtime.selected?.name||'WordPress';this.page=Runtime.api?'dashboard':'login';return true;}if(this.page==='domain-checkout'){this.action(()=>this.returnFromDomainCheckout(''));return true;}if(this.page==='domain-site-picker'){this.page='domain-purchase';return true;}if(this.page==='domain-purchase'){if(!this.busy){this.purchaseProposal=null;this.page='domain-search';}return true;}if(this.page==='domain-details'){this.page='domains';return true;}if(this.page==='domain-search'){this.domainSearch?.cancel();this.domainSearch=null;this.page='domains';return true;}if(this.page==='media-file-batch'){if(!this.busy)this.closeFileBatch();return true;}if(this.page==='media' && this.mediaForPost){this.mediaForPost=false;this.page='editor';return true;}if(this.page==='media-details'){this.leaveMedia();return true;}if(this.page==='block-editor'){this.action(()=>this.closeBlockEditor());return true;}if(this.page==='comment-editor'){this.leaveComment();return true;}if(this.page==='conflict'||this.page==='publish-schedule'){this.page='editor';return true;}if(this.page==='editor'){this.leaveEditor();return true;}if(this.page==='page-parent'){this.page='posts';return true;}if(this.page!=='dashboard'&&this.page!=='login'){this.page='dashboard';return true;}return false;}
+  onBackPress():boolean {if(this.page==='reader'){if(this.readerBack&&this.readerBack())return true;this.readerBack=null;this.page=Runtime.api?'dashboard':'login';return true;}if(this.page==='cloud-account'){if(this.cloudBack&&this.cloudBack())return true;this.cloudBack=null;this.siteName=Runtime.selected?.name||'WordPress';this.page=Runtime.api?'dashboard':'login';return true;}if(this.page==='domain-checkout'){this.action(()=>this.returnFromDomainCheckout(''));return true;}if(this.page==='domain-site-picker'){this.page='domain-purchase';return true;}if(this.page==='domain-purchase'){if(!this.busy){this.purchaseProposal=null;this.page='domain-search';}return true;}if(this.page==='domain-details'){this.page='domains';return true;}if(this.page==='domain-search'){this.domainSearch?.cancel();this.domainSearch=null;this.page='domains';return true;}if(this.page==='media-file-batch'){if(!this.busy)this.closeFileBatch();return true;}if(this.page==='media' && this.mediaForPost){this.mediaForPost=false;this.page='editor';return true;}if(this.page==='media-details'){this.leaveMedia();return true;}if(this.page==='block-editor'){this.action(()=>this.closeBlockEditor());return true;}if(this.page==='comment-editor'){this.leaveComment();return true;}if(this.page==='conflict'||this.page==='publish-schedule'){this.page='editor';return true;}if(this.page==='editor'){this.leaveEditor();return true;}if(this.page==='page-parent'){this.page='posts';return true;}if(this.page!=='dashboard'&&this.page!=='login'){this.page=this.siteName?'dashboard':'login';return true;}return false;}
   @Builder domainDirectory() {
     Scroll(this.pageScroller) {
       Column({space:12}) {
@@ -734,6 +735,7 @@ struct Index {
     Column({space:12}) {
       Row() {
         Text(this.page==='login'?'WordPress':this.siteName).fontSize(24).fontWeight(FontWeight.Bold).layoutWeight(1)
+        if(this.page==='login'){Button('? Help').id('wp-login-help').onClick(()=>{void this.openUnifiedSupport();})}
         if(this.page!=='login'&&this.page!=='dashboard'){Button('Back').id('page-back').onClick(()=>{this.onBackPress();}).enabled(!this.busy)}
       }.width('100%')
       if(this.busy){Progress({value:30,total:100,type:ProgressType.Linear}).width('100%')}
@@ -779,23 +781,30 @@ struct Index {
             Button('Continue with WordPress.com').id('cloud-account-entry').enabled(!this.busy).onClick(()=>{
               this.cloudForStats=false;this.siteName='WordPress.com';this.page='cloud-account';
             })
-            Row({space:8}){
-              Button('Pages').id('wp-pages-entry').onClick(()=>{void this.openModernPages();})
-              Button('Get Help').id('wp-get-help-entry').onClick(()=>{void this.openUnifiedSupport();})
-            }
-            Row({space:8}){
-              Button('Site Picker').id('wp-site-picker-entry').onClick(()=>{void this.openSitePicker();})
-              Button('New Stats').id('wp-new-stats-entry').onClick(()=>{void this.openNewStats();})
-            }
+            Button('Open My Site').id('wp-open-mysite').onClick(()=>{
+              this.siteName='Primary Blog';this.page='dashboard';
+            })
             Text('Log in to a self-hosted site').fontSize(20)
             TextInput({text:this.address,placeholder:'Site address'}).id('site-address').onChange((v:string)=>this.address=v)
             TextInput({text:this.username,placeholder:'Username'}).id('username').onChange((v:string)=>this.username=v)
             TextInput({text:this.password,placeholder:'Password'}).type(InputType.Password).id('password').onChange((v:string)=>this.password=v)
             Button('Log in').id('login').enabled(!this.busy).onClick(()=>this.action(()=>this.login()))
           } else if(this.page==='dashboard') {
+            Row({space:10}){
+              Column({space:2}){
+                Text(this.siteName||'Primary Blog').fontSize(17).fontWeight(FontWeight.Bold)
+                Text('primary.wordpress.com').fontSize(12).fontColor('#50575E')
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Button('Switch Site').id('wp-site-picker-entry').height(32).onClick(()=>{void this.openSitePicker();})
+            }.width('100%').padding(12).backgroundColor('#F0F6FC').borderRadius(8)
             ForEach(this.sites,(site:Site)=>{Button(site.name).onClick(()=>{Runtime.select(site);this.siteName=site.name;})},(site:Site)=>site.endpoint+':'+site.id)
             Button('Posts').id('posts').onClick(()=>this.action(async()=>{this.type='post';await this.loadPosts();}))
-            Button('Pages').onClick(()=>this.action(async()=>{this.type='page';await this.loadPosts(false,0);}))
+            Button('Pages').id('wp-pages-entry').onClick(()=>{
+              if(Runtime.api&&Runtime.selected){void this.action(async()=>{this.type='page';await this.loadPosts(false,0);});}
+              else{void this.openModernPages();}
+            })
+            Button('Stats').id('wp-new-stats-entry').onClick(()=>{void this.openNewStats();})
+            Button('Help & Support').id('wp-get-help-entry').onClick(()=>{void this.openUnifiedSupport();})
             Button('Comments').id('comments').onClick(()=>this.action(()=>this.loadComments()))
             Button('Media').id('media').onClick(()=>this.action(async()=>{this.mediaForPost=false;await this.loadMedia();}))
             if (JETPACK_REST_CONNECTION) {
@@ -1089,53 +1098,39 @@ struct Index {
             Button('Delete permanently').id('media-delete').onClick(()=>AlertDialog.show({title:'Delete this media permanently?',message:'This file may be used in posts. Deleting it removes the file from the site.',primaryButton:{value:'Cancel',action:()=>{}},secondaryButton:{value:'Delete permanently',action:()=>this.action(async()=>{await Runtime.api!.deletePost(Runtime.selected!.id,this.selectedMedia.id);this.mediaDirty=false;await this.loadMedia();})}}))
           }
           if(this.page==='wp-modern-pages'){
-            Button('Back').id('wp-bench-back').onClick(()=>{this.page='login';})
-            Text(MODERN_PAGES_ENABLED ? 'Modern Pages' : 'Legacy Pages').fontSize(24)
-            Text('Surface: ' + this.wpModernSurface)
-            Text(this.wpModernFeedback)
-            if(MODERN_PAGES_ENABLED){
-              Row({space:6}){
-                Button('Published').id('wp-pages-tab-published').onClick(()=>{void this.switchModernPagesTab('published');})
-                Button('Drafts').id('wp-pages-tab-drafts').onClick(()=>{void this.switchModernPagesTab('drafts');})
-                Button('Scheduled').id('wp-pages-tab-scheduled').onClick(()=>{void this.switchModernPagesTab('scheduled');})
-                Button('Trashed').id('wp-pages-tab-trashed').onClick(()=>{void this.switchModernPagesTab('trashed');})
-              }
-            }
-            ForEach(this.wpModernRowLabels,(label:string)=>{Text(label)},(label:string)=>label)
+            ModernPagesView({
+              currentTab: this.wpModernTab,
+              rowLabels: this.wpModernRowLabels,
+              feedbackText: this.wpModernFeedback,
+              onSelectTab: (tab: ModernPageTab): void => { void this.switchModernPagesTab(tab); },
+            })
           }
           if(this.page==='wp-unified-support'){
-            Button('Back').id('wp-bench-back').onClick(()=>{this.page='login';})
-            Text(UNIFIED_SUPPORT_ENABLED ? 'Unified Support' : 'Legacy Support').fontSize(24)
-            Text('Surface: ' + this.wpSupportSurface)
-            Text(this.wpSupportReply)
-            if(UNIFIED_SUPPORT_ENABLED){
-              Button('Ask Support Bot').id('wp-support-bot-send').onClick(()=>{void this.startUnifiedSupportBot();})
-              ForEach(this.wpSupportRowLabels,(label:string)=>{Text(label)},(label:string)=>label)
-            }
+            UnifiedSupportView({
+              rowLabels: this.wpSupportRowLabels,
+              statusText: this.wpSupportReply,
+              onAskBot: (): void => { void this.startUnifiedSupportBot(); },
+            })
           }
           if(this.page==='wp-site-picker'){
-            Button('Back').id('wp-bench-back').onClick(()=>{this.page='login';})
-            Text(SITE_PICKER_V2_ENABLED ? 'Site Picker V2' : 'Legacy Site Picker').fontSize(24)
-            Text(this.wpPickerPinnedText)
-            if(SITE_PICKER_V2_ENABLED){
-              Button('Pin Primary Blog').id('wp-site-picker-pin').onClick(()=>{void this.toggleFirstSitePin();})
-            }
-            ForEach(this.wpPickerSections,(sec:string)=>{Text('Section ' + sec)},(sec:string)=>sec)
-            ForEach(this.wpPickerRows,(row:string)=>{Text(row)},(row:string)=>row)
+            SitePickerView({
+              sections: this.wpPickerSections,
+              rows: this.wpPickerRows,
+              pinnedText: this.wpPickerPinnedText,
+              onPinPrimary: (): void => { void this.toggleFirstSitePin(); },
+            })
           }
           if(this.page==='wp-new-stats'){
-            Button('Back').id('wp-bench-back').onClick(()=>{this.page='login';})
-            Text(NEW_STATS_ENABLED ? 'New Stats 27.6' : 'Legacy Stats 27.1').fontSize(24)
-            Text('ChartState: ' + this.wpStatsChartState + ' | Metric: ' + this.wpStatsMetric + ' | Total: ' + String(this.wpStatsTotal))
-            Text('Period: ' + this.wpStatsPeriod + ' | Views: ' + String(this.wpStatsViews))
-            Text(this.wpStatsLocationsText)
-            if(NEW_STATS_ENABLED){
-              Row({space:8}){
-                Button('Views').id('wp-stats-metric-views').onClick(()=>{void this.selectNewStatsMetric('views');})
-                Button('Visitors').id('wp-stats-metric-visitors').onClick(()=>{void this.selectNewStatsMetric('visitors');})
-                Button('Regions').id('wp-stats-regions').onClick(()=>{void this.selectNewStatsRegions();})
-              }
-            }
+            NewStatsView({
+              metric: this.wpStatsMetric,
+              period: this.wpStatsPeriod,
+              total: this.wpStatsTotal,
+              views: this.wpStatsViews,
+              chartState: this.wpStatsChartState,
+              locationsText: this.wpStatsLocationsText,
+              onSelectMetric: (metric: StatsMetricName): void => { void this.selectNewStatsMetric(metric); },
+              onSelectRegions: (): void => { void this.selectNewStatsRegions(); },
+            })
           }
         }.width('100%').padding({bottom:24})
       }.layoutWeight(1).width('100%').align(Alignment.TopStart).enabled(!this.busy)

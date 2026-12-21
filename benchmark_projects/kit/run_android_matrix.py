@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import fcntl
 import json
 import os
 import re
@@ -18,9 +17,11 @@ import ltb_scoring as scoring  # noqa: E402
 ROOT_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 if str(ROOT_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(ROOT_SCRIPTS))
+import ltb_filelock as fcntl  # noqa: E402
+from ltb_filelock import lock_path  # noqa: E402
 from ltb_paths import adb_bin, resolve_android_serial  # noqa: E402
 
-DEVICE_LOCK = Path("/tmp/long-term-benchmark-android-device.lock")
+DEVICE_LOCK = lock_path("long-term-benchmark-android-device.lock")
 
 
 def sh(args: list[str], timeout: int = 180) -> subprocess.CompletedProcess[str]:
