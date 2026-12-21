@@ -1,6 +1,14 @@
 # Explore-Skill Artifact Contract
 
-Store one directory per candidate task:
+Store one directory per candidate task (for full-client long-horizon specs in `Long-Term-Benchmark`, store under `benchmark_projects/full_client_specs/<project>/<task-id>/` alongside `requirement.md` and `state_spec.json`; legacy single-feature manifests use `tasks/<task-id>/`):
+
+```text
+benchmark_projects/full_client_specs/<project>/<task-id>/
+  requirement.md
+  state_spec.json
+```
+
+Legacy single-feature handoff layout:
 
 ```text
 tasks/<task-id>/
@@ -63,8 +71,8 @@ tasks/<task-id>/
 
 Allowed status values are `accepted`, `rejected`, and `needs_review`. Use `needs_review` when release wording and implementation evidence disagree.
 
-- `checkpoints` is an ordered list (`order: 1..M`) of 3–6 cohesive subtask milestones. `explore-skill` defines `checkpointId`, `order`, `title`, and `description`; `$testgen-skill` populates exact `caseIds` so all canonical cases form an exact partition of `checkpoints` (with no empty checkpoints and no unassigned cases).
+- `checkpoints` is an ordered list (`order: 1..M`) of 3–6 cohesive subtask milestones. `explore-skill` defines `checkpointId`, `order`, `title`, and `description`; `$testgen-skill` populates exact `caseIds` sized naturally from real requirements and composite boundaries (never a fixed per-task quota) so all canonical cases form an exact partition of `checkpoints` (with no empty checkpoints and no unassigned cases).
 
-`requirement.md` must contain the version boundary, user outcome, functional requirements, a `## Subtask Checkpoints` overview (without exposing hidden case IDs or oracle assertions), failure/recovery behavior, invariants, and non-goals. It must not contain final patches, private selectors, exact oracle facts, or instructions to copy final code.
+`requirement.md` must be a pure Product PRD containing the version boundary, user outcome, functional requirements, a `## Subtask Checkpoints` overview (without exposing hidden case IDs, 1-to-1 test checklists, internal class/file names, or oracle assertions), failure/recovery behavior, invariants, and non-goals. It must preserve real platform differences and never contain final patches, private selectors, scaffolding hints, or instructions to copy final code.
 
 `evidence.json` may contain detailed commits, diff paths, symbols, tests, and release-note excerpts. This file is evaluator-private and is not copied into an agent workspace.
