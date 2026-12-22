@@ -842,7 +842,7 @@ static void execute(napi_env,void *data) {
         }
         Status status{};
         if(w.operation=="create"){
-            if(w.first.empty()||w.first[0]!='/'||w.second.rfind("https://",0)!=0)throw std::runtime_error("A private storage path and HTTPS homeserver are required");
+            if(w.first.empty()||w.first[0]!='/'||(w.second.rfind("https://",0)!=0&&w.second.rfind("http://127.0.0.1:",0)!=0))throw std::runtime_error("A private storage path and HTTPS homeserver are required");
             const bool fresh_login = w.login_mode != LoginMode::Restore;
             void *builder=symbol<void*(*)(Status*)>("uniffi_matrix_sdk_ffi_fn_constructor_clientbuilder_new")(&status);check(status);
             builder=symbol<void*(*)(void*,Buffer,Status*)>(fresh_login?"uniffi_matrix_sdk_ffi_fn_method_clientbuilder_server_name_or_homeserver_url":"uniffi_matrix_sdk_ffi_fn_method_clientbuilder_homeserver_url")(builder,lower(w.second),&status);check(status);
@@ -1244,7 +1244,7 @@ static void execute(napi_env,void *data) {
                 else if(reset->authentication==2){
                     read_text(auth,offset);
                     auto url=read_text(auth,offset);
-                    if(url.rfind("https://",0)!=0)throw std::runtime_error("The homeserver returned an invalid approval address");
+                    if(url.rfind("https://",0)!=0&&url.rfind("http://127.0.0.1:",0)!=0)throw std::runtime_error("The homeserver returned an invalid approval address");
                     w.result="{\"mode\":\"browser\",\"url\":"+json_text(url)+"}";
                 }else throw std::runtime_error("Unsupported identity reset authentication");
                 identity_resets.emplace(w.handle,std::move(reset));

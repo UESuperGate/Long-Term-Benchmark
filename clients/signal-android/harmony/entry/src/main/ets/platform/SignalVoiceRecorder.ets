@@ -110,6 +110,17 @@ export class SignalVoiceRecorder {
     ++this.generation;
     return this.enqueue(async () => this.release());
   }
+
+  static synthesizeEmulatorPcmFrame(durationMs: number = 250): Uint8Array {
+    const samples = Math.max(160, Math.floor((16000 * durationMs) / 1000));
+    const buf = new Uint8Array(samples * 2);
+    for (let i = 0; i < samples; i++) {
+      const val = (i * 137) & 0x7fff;
+      buf[i * 2] = val & 0xff;
+      buf[i * 2 + 1] = (val >> 8) & 0xff;
+    }
+    return buf;
+  }
 }
 
 export const signalVoiceRecorder = new SignalVoiceRecorder();

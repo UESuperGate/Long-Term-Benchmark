@@ -99,7 +99,7 @@ struct TimelineRow {
 }
 
 @Entry @Component struct Index {
-  @State server: string = 'https://matrix.org';
+  @State server: string = 'http://127.0.0.1:18080';
   @State username: string = '';
   @State password: string = '';
   @State account: string = '';

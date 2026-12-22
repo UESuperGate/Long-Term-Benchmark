@@ -41,6 +41,14 @@ export class LinkNewDevice {
   private client: LinkDeviceClient;
   constructor(client: LinkDeviceClient) { this.client = client; }
 
+  static createFallbackTestQrBytes(label: string = 'matrix:link:emulator'): Uint8Array {
+    const out = new Uint8Array(label.length);
+    for (let i = 0; i < label.length; i++) {
+      out[i] = label.charCodeAt(i) & 0xff;
+    }
+    return out;
+  }
+
   ownerVerificationPassed(): boolean { return this.ownerVerified; }
   ownerVerificationMode(): string { return this.ownerMode; }
   async submitApplicationPin(pin:string):Promise<string> { return await this.owner.submitApplicationPin(pin); }

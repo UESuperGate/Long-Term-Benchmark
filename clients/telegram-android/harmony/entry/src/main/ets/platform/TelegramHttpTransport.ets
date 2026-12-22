@@ -9,7 +9,7 @@ export interface HttpGatewayResult {
 export class TelegramHttpTransport {
   readonly baseUrl: string;
 
-  constructor(baseUrl: string = 'https://api.telegram.local/mtproto') {
+  constructor(baseUrl: string = 'http://127.0.0.1:18080/mtproto') {
     this.baseUrl = baseUrl;
   }
 
@@ -34,4 +34,33 @@ export class TelegramHttpTransport {
       req.destroy();
     }
   }
+}
+
+export interface RpcAckPayload {
+  ok: boolean;
+  id?: number;
+  revision?: string;
+  allowed?: boolean;
+}
+
+export interface PremiumPlanDto {
+  id: string;
+  title: string;
+  priceLabel: string;
+}
+
+export interface StarsCatalogItemDto {
+  id: string;
+  stars: number;
+  priceLabel: string;
+}
+
+export interface PublicPostDto {
+  channel: string;
+  id: number;
+  public: boolean;
+  text: string;
+  factCheck?: string;
+  source?: string;
+  date: number;
 }
