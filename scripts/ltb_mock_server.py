@@ -90,6 +90,10 @@ def _make_handler(state: MockState):
                 self._send_json(200, {"ok": True})
                 return
 
+            if path == "/.well-known/matrix/client":
+                self._send_json(200, {"m.homeserver": {"base_url": f"http://{self.server.server_address[0]}:{self.server.server_address[1]}"}})
+                return
+
             if path == "/_matrix/client/v3/login":
                 self._send_json(200, {"flows": [{"type": "m.login.password"}]})
                 return
@@ -181,7 +185,17 @@ def _make_handler(state: MockState):
                 if "star" in lower:
                     self._send_json(200, {
                         "ok": True,
+                        "allowed": True,
+                        "revision": f"rev_{state.next_id()}",
                         "balance": 500,
+                        "capabilities": ["stars", "gifts"],
+                        "wallets": [{"account": "acc_primary", "balance": 500, "pending": 0}],
+                        "offers": [
+                            {"id": "stars_100", "stars": 100, "priceLabel": "$1.99"},
+                            {"id": "stars_500", "stars": 500, "priceLabel": "$8.99"},
+                        ],
+                        "apps": [{"name": "Wallet", "stars": True, "url": "https://t.me/wallet"}],
+                        "posts": [{"channel": "@telegram", "id": 1, "limit": 100, "total": 50, "senders": []}],
                         "catalog": [
                             {"id": "stars_100", "stars": 100, "priceLabel": "$1.99"},
                             {"id": "stars_500", "stars": 500, "priceLabel": "$8.99"},
@@ -199,6 +213,8 @@ def _make_handler(state: MockState):
                     ]
                     self._send_json(200, {
                         "ok": True,
+                        "allowed": True,
+                        "revision": f"rev_{state.next_id()}",
                         "plans": plans,
                         "products": plans,
                     })
@@ -206,10 +222,12 @@ def _make_handler(state: MockState):
                 if "hashtag" in lower or "search" in lower:
                     tag = str(body.get("hashtag") or body.get("q") or "#news").lower()
                     if "empty" in tag or "unknown" in tag:
-                        self._send_json(200, {"ok": True, "posts": [], "next": ""})
+                        self._send_json(200, {"ok": True, "allowed": True, "revision": "rev_1", "posts": [], "next": ""})
                         return
                     self._send_json(200, {
                         "ok": True,
+                        "allowed": True,
+                        "revision": f"rev_{state.next_id()}",
                         "posts": [
                             {
                                 "channel": "@telegram",

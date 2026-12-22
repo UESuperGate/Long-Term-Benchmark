@@ -352,6 +352,7 @@ def main() -> int:
     parser.add_argument("--sandbox", default="danger-full-access")
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--resume-from", type=Path, default=None)
+    parser.add_argument("--tasks", default="", help="Optional comma-separated shortIds or taskIds to run")
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument(
         "--output",
@@ -373,6 +374,9 @@ def main() -> int:
             done_keys.add((r["projectId"], r["taskId"]))
 
     pending = [t for t in ALL_TASKS if (t["projectId"], t["taskId"]) not in done_keys]
+    if args.tasks.strip():
+        wanted = {x.strip() for x in args.tasks.split(",") if x.strip()}
+        pending = [t for t in pending if t["shortId"] in wanted or t["taskId"] in wanted]
 
     if args.preflight_only:
         stage_root.mkdir(parents=True, exist_ok=True)
