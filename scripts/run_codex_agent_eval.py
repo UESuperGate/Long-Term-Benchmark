@@ -130,20 +130,12 @@ def _strip_telegram_for_task(dst: Path, mode: str) -> None:
 
     if mode == "tg_01":
         for rel in (
-            "entry/src/main/ets/core/TopicsController.ts",
-            "entry/src/main/ets/core/CacheByChatsController.ts",
             "entry/src/main/ets/pages/ChatTimelinePage.ets",
             "entry/src/main/ets/pages/SettingsAndStoragePage.ets",
         ):
             p = dst / rel
             if p.exists():
                 p.unlink()
-        for sym in ("TopicsController", "CacheByChatsController"):
-            facade_txt = re.sub(rf"import \{{ {sym} \}} from '[^']+';\r?\n", "", facade_txt)
-        facade_txt = re.sub(r"\s*readonly topics: TopicsController;\r?\n", "\n", facade_txt)
-        facade_txt = re.sub(r"\s*readonly cacheByChats: CacheByChatsController;\r?\n", "\n", facade_txt)
-        facade_txt = re.sub(r"\s*this\.topics = new TopicsController\([^)]*\);\r?\n", "\n", facade_txt)
-        facade_txt = re.sub(r"\s*this\.cacheByChats = new CacheByChatsController\([^)]*\);\r?\n", "\n", facade_txt)
         pages_list = [x for x in pages_list if x not in ("pages/ChatTimelinePage", "pages/SettingsAndStoragePage")]
         index_txt = index_txt.replace("this.topicsCount = this.facade.topics.topics.length;", "this.topicsCount = 0;")
         index_txt = index_txt.replace("'ChatTimelinePage'", "'StarsAndGiftsPage'")
@@ -166,20 +158,9 @@ def _strip_telegram_for_task(dst: Path, mode: str) -> None:
         )
 
     elif mode == "tg_06":
-        for rel in (
-            "entry/src/main/ets/core/BusinessSuiteController.ts",
-            "entry/src/main/ets/core/HashtagAndFactCheckController.ts",
-            "entry/src/main/ets/pages/BusinessSuitePage.ets",
-        ):
-            p = dst / rel
-            if p.exists():
-                p.unlink()
-        for sym in ("BusinessSuiteController", "HashtagAndFactCheckController"):
-            facade_txt = re.sub(rf"import \{{ {sym} \}} from '[^']+';\r?\n", "", facade_txt)
-        facade_txt = re.sub(r"\s*readonly business: BusinessSuiteController;\r?\n", "\n", facade_txt)
-        facade_txt = re.sub(r"\s*readonly hashtagAndFactCheck: HashtagAndFactCheckController;\r?\n", "\n", facade_txt)
-        facade_txt = re.sub(r"\s*this\.business = new BusinessSuiteController\([^)]*\);\r?\n", "\n", facade_txt)
-        facade_txt = re.sub(r"\s*this\.hashtagAndFactCheck = new HashtagAndFactCheckController\([^)]*\);\r?\n", "\n", facade_txt)
+        p = dst / "entry/src/main/ets/pages/BusinessSuitePage.ets"
+        if p.exists():
+            p.unlink()
         pages_list = [x for x in pages_list if x != "pages/BusinessSuitePage"]
         index_txt = index_txt.replace("this.birthdayText = this.facade.hashtagAndFactCheck.birthdayText;", "this.birthdayText = '';")
         index_txt = re.sub(

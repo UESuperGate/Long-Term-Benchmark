@@ -155,19 +155,32 @@ def _make_handler(state: MockState):
                 return
 
             if path in ("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync", "/_matrix/client/unstable/org.matrix.msc3575/sync"):
+                is_initial = "pos=" not in parsed.query
+                conn_id = str(body.get("conn_id") or "")
+                if not is_initial:
+                    time.sleep(0.4)
+                    self._send_json(200, {"pos": f"pos_{state.next_id()}"})
+                    return
+                if conn_id == "encryption":
+                    self._send_json(200, {
+                        "pos": f"pos_{state.next_id()}",
+                        "extensions": {"to_device": {"next_batch": "td_1", "events": []}, "e2ee": {"device_lists": {"changed": [], "left": []}, "device_one_time_keys_count": {"signed_curve25519": 50}}},
+                    })
+                    return
                 with state.lock:
-                    pinned = list(state.matrix_pinned)
                     events = list(state.matrix_events)
                 self._send_json(200, {
                     "pos": f"pos_{state.next_id()}",
-                    "lists": {"all_rooms": {"count": 1, "ops": [{"op": "SYNC", "range": [0, 0], "room_ids": ["!eng:127.0.0.1"]}]}},
+                    "lists": {"all_rooms": {"count": 1, "ops": [{"op": "SYNC", "range": [0, 0], "room_ids": ["!eng:localhost"]}]}},
                     "rooms": {
-                        "!eng:127.0.0.1": {
+                        "!eng:localhost": {
                             "name": "Engineering",
                             "initial": True,
+                            "num_live": 1,
                             "required_state": [
-                                {"type": "m.room.name", "state_key": "", "content": {"name": "Engineering"}},
-                                {"type": "m.room.pinned_events", "state_key": "", "content": {"pinned": pinned}},
+                                {"event_id": "$st1", "sender": "@alice:localhost", "origin_server_ts": 1700000000000, "type": "m.room.name", "state_key": "", "content": {"name": "Engineering"}},
+                                {"event_id": "$st2", "sender": "@alice:localhost", "origin_server_ts": 1700000000001, "type": "m.room.member", "state_key": "@alice:localhost", "content": {"membership": "join", "displayname": "Alice"}},
+                                {"event_id": "$st3", "sender": "@alice:localhost", "origin_server_ts": 1700000000002, "type": "m.room.power_levels", "state_key": "", "content": {"users_default": 50, "events": {"m.room.pinned_events": 50}}},
                             ],
                             "timeline": events,
                         }
@@ -210,6 +223,10 @@ def _make_handler(state: MockState):
 
             if path == "/_matrix/client/v3/account/whoami":
                 self._send_json(200, {"user_id": "@alice:localhost", "device_id": "LTBDEV1"})
+                return
+
+            if path == "/_matrix/client/v3/room_keys/version" or "/account_data/" in path:
+                self._send_json(404, {"errcode": "M_NOT_FOUND", "error": "Not found"})
                 return
 
             # WordPress mock GET routes
@@ -411,19 +428,32 @@ def _make_handler(state: MockState):
 
             # Matrix endpoints
             if path in ("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync", "/_matrix/client/unstable/org.matrix.msc3575/sync"):
+                is_initial = "pos=" not in parsed.query
+                conn_id = str(body.get("conn_id") or "")
+                if not is_initial:
+                    time.sleep(0.4)
+                    self._send_json(200, {"pos": f"pos_{state.next_id()}"})
+                    return
+                if conn_id == "encryption":
+                    self._send_json(200, {
+                        "pos": f"pos_{state.next_id()}",
+                        "extensions": {"to_device": {"next_batch": "td_1", "events": []}, "e2ee": {"device_lists": {"changed": [], "left": []}, "device_one_time_keys_count": {"signed_curve25519": 50}}},
+                    })
+                    return
                 with state.lock:
-                    pinned = list(state.matrix_pinned)
                     events = list(state.matrix_events)
                 self._send_json(200, {
                     "pos": f"pos_{state.next_id()}",
-                    "lists": {"all_rooms": {"count": 1, "ops": [{"op": "SYNC", "range": [0, 0], "room_ids": ["!eng:127.0.0.1"]}]}},
+                    "lists": {"all_rooms": {"count": 1, "ops": [{"op": "SYNC", "range": [0, 0], "room_ids": ["!eng:localhost"]}]}},
                     "rooms": {
-                        "!eng:127.0.0.1": {
+                        "!eng:localhost": {
                             "name": "Engineering",
                             "initial": True,
+                            "num_live": 1,
                             "required_state": [
-                                {"type": "m.room.name", "state_key": "", "content": {"name": "Engineering"}},
-                                {"type": "m.room.pinned_events", "state_key": "", "content": {"pinned": pinned}},
+                                {"event_id": "$st1", "sender": "@alice:localhost", "origin_server_ts": 1700000000000, "type": "m.room.name", "state_key": "", "content": {"name": "Engineering"}},
+                                {"event_id": "$st2", "sender": "@alice:localhost", "origin_server_ts": 1700000000001, "type": "m.room.member", "state_key": "@alice:localhost", "content": {"membership": "join", "displayname": "Alice"}},
+                                {"event_id": "$st3", "sender": "@alice:localhost", "origin_server_ts": 1700000000002, "type": "m.room.power_levels", "state_key": "", "content": {"users_default": 50, "events": {"m.room.pinned_events": 50}}},
                             ],
                             "timeline": events,
                         }

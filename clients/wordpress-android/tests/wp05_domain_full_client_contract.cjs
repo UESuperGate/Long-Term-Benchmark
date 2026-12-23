@@ -123,7 +123,8 @@ async function evaluateCase(c, legacyMode) {
       domains = decodeAccountDomains(reply);
       listState = domains.length ? 'complete' : 'empty';
       retryVisible = false;
-    } catch (_) {
+    } catch (err) {
+      if (err && err.message === 'base_stub') throw err;
       listState = 'error';
       retryVisible = !legacyMode;
     }
@@ -256,6 +257,7 @@ async function evaluateCase(c, legacyMode) {
       return { ok: false, observed: { reason: 'No proposal purchase route in 23.6 legacy mode' } };
     }
     purchaseProposal = c.given.proposal;
+    domainCartRequest(purchaseProposal, null);
     purchaseError = false;
     purchaseCart = null;
     page = 'domain-purchase';

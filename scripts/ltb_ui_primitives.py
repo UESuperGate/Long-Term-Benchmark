@@ -163,7 +163,10 @@ class HarmonyUiDriver:
         return False
 
     def ensure_unlocked(self) -> None:
-        subprocess.run([self.hdc, "-t", self.serial, "shell", "power-shell", "wakeup"], capture_output=True, text=True)
+        try:
+            subprocess.run([self.hdc, "-t", self.serial, "shell", "power-shell", "wakeup"], capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            pass
         time.sleep(0.5)
         rows = self.dump("_unlock_probe")
         txt = all_visible_text(rows)
@@ -211,18 +214,22 @@ class HarmonyUiDriver:
         time.sleep(0.5)
 
     def hide_keyboard(self) -> None:
-        subprocess.run(
-            [self.hdc, "-t", self.serial, "shell", "uitest", "uiInput", "keyEvent", "Back"],
-            capture_output=True,
-            text=True,
-        )
+        try:
+            subprocess.run(
+                [self.hdc, "-t", self.serial, "shell", "uitest", "uiInput", "keyEvent", "Back"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+        except subprocess.TimeoutExpired:
+            pass
         time.sleep(0.4)
 
     def scroll_until_visible(
         self,
         finder: Callable[[list[dict[str, Any]]], tuple[int, int] | None],
         tag: str,
-        max_swipes: int = 5,
+        max_swipes: int = 2,
     ) -> tuple[list[dict[str, Any]], tuple[int, int] | None]:
         rows = self.dump(f"{tag}_0")
         pt = finder(rows)
@@ -246,7 +253,7 @@ class HarmonyUiDriver:
             pt = center_of_text(rows, cand, exact=exact)
             if pt is not None and self.tap(pt, wait_s):
                 return cand
-        for idx in range(1, 5):
+        for idx in range(1, 3):
             self.swipe_up()
             rows = self.dump(f"{tag}_up{idx}")
             for cand in candidates:
@@ -265,7 +272,7 @@ class HarmonyUiDriver:
             pt = center_of_id(rows, k)
             if pt is not None and self.tap(pt, wait_s):
                 return k
-        for idx in range(1, 5):
+        for idx in range(1, 3):
             self.swipe_up()
             rows = self.dump(f"{tag}_up{idx}")
             for k in id_keys:

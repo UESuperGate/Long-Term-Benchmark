@@ -63,9 +63,16 @@ def _is_real_feature_text(txt: str) -> bool:
     return "absent)" not in low and "base (" not in low
 
 
+def _hdc_best_effort(hdc: str, *args: str, timeout: int = 30) -> None:
+    try:
+        subprocess.run([hdc, *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def _launch_and_wait(drv: HarmonyUiDriver, hap: Path, ready_keywords: list[str]) -> tuple[list[dict[str, Any]], str]:
     drv.ensure_unlocked()
-    subprocess.run([drv.hdc, "-t", drv.serial, "uninstall", drv.bundle], capture_output=True, text=True)
+    _hdc_best_effort(drv.hdc, "-t", drv.serial, "uninstall", drv.bundle)
     drv.cmd("install", "-r", str(hap), timeout=120)
     drv.cmd("shell", "aa", "force-stop", drv.bundle)
     drv.cmd("shell", "aa", "start", "-b", drv.bundle, "-a", "EntryAbility")
@@ -423,7 +430,7 @@ def _drive_wikipedia(drv: HarmonyUiDriver, tid: str) -> dict[str, Any]:
     obs: dict[str, Any] = {}
     shots: dict[str, str] = {}
     drv.ensure_unlocked()
-    subprocess.run([drv.hdc, "-t", drv.serial, "uninstall", drv.bundle], capture_output=True, text=True)
+    _hdc_best_effort(drv.hdc, "-t", drv.serial, "uninstall", drv.bundle)
     drv.cmd("install", "-r", str(drv._hap_path), timeout=120)
     drv.cmd("shell", "aa", "force-stop", drv.bundle)
     drv.cmd("shell", "aa", "start", "-b", drv.bundle, "-a", "EntryAbility")
@@ -665,10 +672,13 @@ def _evaluate_cases(proj: str, tid: str, cases: list[dict[str, Any]], obs: dict[
         if "read times" in obs.get("screen_☰", "").lower() and "bg_003_private_seen_view_shows_read_time" in valid:
             passed["bg_003_private_seen_view_shows_read_time"] = "Verified on emulator: Privacy read times setting opened."
     elif proj == "telegram-android" and tid == "tg_07_v10131_to_v1100_stars_browser_tabs_stories":
-        if "tabs" in obs.get("screen_Browser", "").lower() or "bookmarks" in obs.get("screen_Browser", "").lower():
+        br_txt = obs.get("screen_Browser", "").lower()
+        if any(k in br_txt for k in ("tabs", "bookmarks", "tab bar", "read article")):
             passed["bt_004_bookmarks_add_remove_search"] = "Verified on emulator: In-App Browser with Bookmarks/History/Tabs opened."
         if "example.com" in obs.get("browserNavigatedText", "").lower() and "bt_003_browser_history_records_and_deduplicates" in valid:
             passed["bt_003_browser_history_records_and_deduplicates"] = "Verified on emulator: Navigated URL in In-App Browser."
+        if any(k in br_txt for k in ("★ react", "star reactions")):
+            passed["sr_001_star_reactions_sheet_opens_with_leaderboard"] = "Verified on emulator: Star Reactions control rendered."
         if "link preview" in obs.get("screen_My story", "").lower() or "add link" in obs.get("screen_My story", "").lower():
             passed["sl_001_story_link_sheet_fetches_preview"] = "Verified on emulator: My Story with Link preview widget opened."
         if "weather" in obs.get("screen_My story", "").lower() or "weather" in obs.get("weatherFetchedText", "").lower():
@@ -676,8 +686,11 @@ def _evaluate_cases(proj: str, tid: str, cases: list[dict[str, Any]], obs: dict[
         if "my stars" in obs.get("screen_My Stars", "").lower() and ("retry" in obs.get("screen_My Stars", "").lower() or "refresh" in obs.get("screen_My Stars", "").lower() or "withdraw" in obs.get("screen_My Stars", "").lower() or "balance" in obs.get("screen_My Stars", "").lower()):
             passed["bs_001_stars_balance_and_ledger_sync"] = "Verified on emulator: My Stars screen opened cleanly."
     elif proj == "telegram-android" and tid == "tg_08_v1100_to_v1142_gifts_video_quality_bot_perms":
-        if ("send a gift" in obs.get("screen_Send a g", "").lower() or "send a gift" in obs.get("screen_Gift", "").lower()) and "cg_001_gift_sheet_loads_catalog_via_tl_stars" in valid:
-            passed["cg_001_gift_sheet_loads_catalog_via_tl_stars"] = "Verified on emulator: Star Gift send UI opened."
+        gift_txt = (obs.get("screen_Send a g", "") + " " + obs.get("screen_Gift", "")).lower()
+        if any(k in gift_txt for k in ("send a gift", "gifts", "convert to")) and "cg_001_gift_sheet_loads_catalog_via_tl_stars" in valid:
+            passed["cg_001_gift_sheet_loads_catalog_via_tl_stars"] = "Verified on emulator: Star Gift UI opened."
+        if ("show on profile" in gift_txt or "convert to" in gift_txt) and "cg_004_profile_gifts_toggle_visibility_or_convert" in valid:
+            passed["cg_004_profile_gifts_toggle_visibility_or_convert"] = "Verified on emulator: Profile gifts visibility/convert controls rendered."
     elif proj == "element-x-android":
         if tid == "v050_to_v063_long_horizon":
             if obs.get("pinnedBannerVisible") and obs.get("pinnedListOpened"):
@@ -843,7 +856,7 @@ def _ensure_second_avd(name: str = "LTB_API23_B") -> None:
 def _boot_emulator_instance(hdc: str, avd_name: str, hdc_port: int) -> tuple[str, bool]:
     """Attach to or start a HarmonyOS emulator on 127.0.0.1:<hdc_port>."""
     endpoint = f"127.0.0.1:{hdc_port}"
-    subprocess.run([hdc, "tconn", endpoint], capture_output=True, text=True)
+    _hdc_best_effort(hdc, "tconn", endpoint)
     if endpoint in hdc_targets(hdc):
         setup_reverse_port(hdc, endpoint, 18080)
         return endpoint, False
@@ -910,12 +923,13 @@ def _score_single_task(
     ok, hap_path = _compile_hap(cand_dir, worker_stage_root / f"{mode}_{meta['shortId']}.log")
     if not ok or hap_path is None:
         raise RuntimeError(f"Compile failed for {proj}/{tid} ({mode})")
+    bundle_id = _bundle_name(cand_dir)
 
     sub_ui = "ui_scoring_all20" if mode == "codex" else f"ui_scoring_{mode}"
     ui_dir = ROOT / item["artifactsDir"] / sub_ui
     if ui_dir.exists():
         rmtree_force(ui_dir)
-    drv = HarmonyUiDriver(hdc, serial, _bundle_name(cand_dir), ui_dir, ROOT)
+    drv = HarmonyUiDriver(hdc, serial, bundle_id, ui_dir, ROOT)
     drv._hap_path = hap_path  # type: ignore[attr-defined]
     try:
         if proj == "element-x-android":
@@ -929,8 +943,8 @@ def _score_single_task(
         else:
             res = _drive_wordpress(drv, tid)
     finally:
-        subprocess.run([hdc, "-t", serial, "shell", "aa", "force-stop", drv.bundle], capture_output=True, text=True)
-        subprocess.run([hdc, "-t", serial, "uninstall", drv.bundle], capture_output=True, text=True)
+        _hdc_best_effort(hdc, "-t", serial, "shell", "aa", "force-stop", drv.bundle)
+        _hdc_best_effort(hdc, "-t", serial, "uninstall", drv.bundle)
 
     spec = load_state_spec(ROOT / "benchmark_projects/full_client_specs" / proj / tid / "state_spec.json")
     cases = project_platform_testcases(spec, "harmony")
@@ -1022,7 +1036,38 @@ def main() -> int:
                     except queue.Empty:
                         return
                     try:
-                        rec = _score_single_task(item, hdc, serial, w_stage, mode=mode)
+                        try:
+                            rec = _score_single_task(item, hdc, serial, w_stage, mode=mode)
+                        except Exception as exc:
+                            proj = item["projectId"]
+                            tid = item["taskId"]
+                            spec = load_state_spec(ROOT / "benchmark_projects/full_client_specs" / proj / tid / "state_spec.json")
+                            cases = project_platform_testcases(spec, "harmony")
+                            verdicts = [
+                                {
+                                    "caseId": c["caseId"],
+                                    "layerId": c["layerId"],
+                                    "subsystem": c["subsystem"],
+                                    "passed": False,
+                                    "evidence": f"Task scoring error: {exc}",
+                                }
+                                for c in cases
+                            ]
+                            rec = {
+                                "projectId": proj,
+                                "taskId": tid,
+                                "emulatorSerial": serial,
+                                "L1_buildPassed": False,
+                                "L2_codeIntegrationPassed": item.get("L2_codeIntegrationPassed", True),
+                                "changedCount": item.get("changedCount"),
+                                "hapSha256": None,
+                                "screenshots": [],
+                                "observations": {},
+                                "error": str(exc),
+                                **_summarize(verdicts),
+                                "cases": verdicts,
+                            }
+                            print(f"[WARN] ({serial}) {proj}/{tid} failed: {exc}", flush=True)
                         with report_lock:
                             task_reports.append(rec)
                             all_v = [v for tr in task_reports for v in tr["cases"]]

@@ -252,16 +252,9 @@ def _strip_telegram_controllers(dst: Path, mode: str) -> None:
             ("PublicStoriesReportController.ts", "PublicStoriesReportController", "publicStoriesReport"),
         ],
     }
-    facade_path = dst / "entry/src/main/ets/core/TelegramClientFacade.ts"
-    facade_txt = facade_path.read_text(encoding="utf-8")
-    for fname, cls_name, field_name in spec_map.get(mode, []):
+    for fname, _cls_name, _field_name in spec_map.get(mode, []):
         ctrl = dst / "entry/src/main/ets/core" / fname
-        if ctrl.exists():
-            ctrl.unlink()
-        facade_txt = re.sub(rf"import \{{ {cls_name} \}} from '[^']+';\r?\n", "", facade_txt)
-        facade_txt = re.sub(rf"\s*readonly {field_name}: {cls_name};\r?\n", "\n", facade_txt)
-        facade_txt = re.sub(rf"\s*this\.{field_name} = new {cls_name}\([^)]*\);\r?\n", "\n", facade_txt)
-    facade_path.write_text(facade_txt, encoding="utf-8")
+        _strip_core_module_to_stub(ctrl)
     core_dir = dst / "entry/src/main/ets/core"
     if mode == "tg_02":
         _stub_ts_methods(core_dir / "FileLoader.ts", {"shouldSaveToGallery": "return false;", "setGalleryException": "return;", "resetDataUsage": "return false;"})
@@ -285,12 +278,201 @@ def _strip_telegram_controllers(dst: Path, mode: str) -> None:
         _stub_ts_methods(core_dir / "MessagesController.ts", {}, extra_replaces=[("privateSeenExactTimeAllowed: boolean = true;", "privateSeenExactTimeAllowed: boolean = false;")])
         tl_p = core_dir / "TLObject.ts"
         if tl_p.is_file():
-            tl_txt = tl_p.read_text(encoding="utf-8")
-            tl_txt = re.sub(r"(static deserialize\([^)]*\)[^{]*\{)[^}]*\}", r"\1 return null; }", tl_txt)
-            tl_p.write_text(tl_txt, encoding="utf-8")
-            _stub_ts_methods(tl_p, {"readSafe": "return false;"})
+            _strip_core_module_to_stub(tl_p)
     elif mode == "tg_07":
         _stub_ts_methods(core_dir / "StoryWidgetsController.ts", {"activateStealthMode": "return false;", "tapReactionWidget": "return false;", "attachStoryLink": "return false;", "attachWeatherWidget": "return;"}, extra_replaces=[("storyWeatherTempC: number | null = 22;", "storyWeatherTempC: number | null = null;")])
+
+
+TASK_TARGET_CORE_FILES: dict[str, list[str]] = {
+    "v2502_to_v2506_room_trust_and_moderation": [
+        "entry/src/main/ets/core/JoinRoomByAddress.ts",
+        "entry/src/main/ets/core/UserVerification.ts",
+        "entry/src/main/ets/core/ReportRoom.ts",
+        "entry/src/main/ets/core/RoomUpgradeNavigation.ts",
+    ],
+    "v2508_to_v2510_threads_spaces_media": [
+        "entry/src/main/ets/core/MediaUploadQuality.ts",
+        "entry/src/main/ets/core/ThreadsStore.ts",
+        "entry/src/main/ets/core/SpacesLifecycle.ts",
+    ],
+    "v2604_to_v2608_location_linking_gallery": [
+        "entry/src/main/ets/core/LiveLocationStore.ts",
+        "entry/src/main/ets/core/GalleryMessagesStore.ts",
+        "entry/src/main/ets/platform/LinkNewDevice.ets",
+    ],
+    "v2607_to_v2609_status_protection_polls_search": [
+        "entry/src/main/ets/core/UserStatusStore.ts",
+        "entry/src/main/ets/core/TimelineProtectionRichEvents.ts",
+        "entry/src/main/ets/core/MultiSelectPolls.ts",
+        "entry/src/main/ets/core/RecentSearchHistory.ts",
+    ],
+    "v740_to_v830_rich_media_and_stickers": [
+        "entry/src/main/ets/core/MediaKeyboard.ts",
+        "entry/src/main/ets/core/StickerManagement.ts",
+        "entry/src/main/ets/core/MediaEditor.ts",
+        "entry/src/main/ets/core/AudioWaveform.ts",
+    ],
+    "v826_to_v834_identity_auth_and_media_viewer": [
+        "entry/src/main/ets/core/NumberlessRegistration.ts",
+        "entry/src/main/ets/core/Passkey2faLifecycle.ts",
+        "entry/src/main/ets/core/PagedMediaViewer.ts",
+    ],
+    "r50566_to_r50590_discovery_search_challenge": [
+        "entry/src/main/ets/core/ReadingChallenge.ts",
+        "entry/src/main/ets/core/HybridSearch.ts",
+        "entry/src/main/ets/core/HomeFeed.ts",
+        "entry/src/main/ets/core/HomeFeedSettings.ts",
+    ],
+    "r50600_to_r50605_reading_lists_account_donations": [
+        "entry/src/main/ets/core/SavedCollections.ts",
+        "entry/src/main/ets/core/SaveArticleSheet.ts",
+        "entry/src/main/ets/core/EvergreenAccount.ts",
+        "entry/src/main/ets/core/DonationReminderV3.ts",
+    ],
+    "r50608_to_r50615_audio_year_review_notifications": [
+        "entry/src/main/ets/core/HomeReadAloud.ts",
+        "entry/src/main/ets/core/YearInReviewContract.ts",
+        "entry/src/main/ets/core/NotificationExperiment.ts",
+    ],
+    "v236_to_v276_domains_and_stats": [
+        "entry/src/main/ets/core/NewStatsStore.ts",
+        "entry/src/main/ets/core/DomainDirectory.ts",
+        "entry/src/main/ets/core/DomainNavigation.ts",
+        "entry/src/main/ets/core/DomainPurchase.ts",
+        "entry/src/main/ets/core/DomainSearch.ts",
+    ],
+    "v246_to_v269_site_pages_support": [
+        "entry/src/main/ets/core/SitePickerStore.ts",
+        "entry/src/main/ets/core/ModernPagesList.ts",
+        "entry/src/main/ets/core/UnifiedSupportStore.ts",
+    ],
+}
+
+
+def _stub_body_for_return_type(ret_type: str) -> str:
+    return " throw new Error('base_stub'); "
+
+
+def _find_matching_delim(txt: str, open_idx: int, open_ch: str, close_ch: str) -> int:
+    depth = 0
+    i = open_idx
+    n = len(txt)
+    while i < n:
+        ch = txt[i]
+        if ch in ("'", '"', "`"):
+            q = ch
+            i += 1
+            while i < n:
+                if txt[i] == "\\":
+                    i += 2
+                    continue
+                if txt[i] == q:
+                    break
+                i += 1
+        elif ch == "/" and i + 1 < n and txt[i + 1] == "/":
+            nl = txt.find("\n", i + 2)
+            i = n if nl < 0 else nl
+        elif ch == "/" and i + 1 < n and txt[i + 1] == "*":
+            end = txt.find("*/", i + 2)
+            i = n if end < 0 else end + 1
+        elif ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return -1
+
+
+def _find_matching_brace(txt: str, open_idx: int) -> int:
+    return _find_matching_delim(txt, open_idx, "{", "}")
+
+
+def _strip_core_module_to_stub(path: Path) -> None:
+    """Replace exported function and class method bodies with type-safe pre-feature stubs."""
+    if not path.is_file():
+        return
+    txt = path.read_text(encoding="utf-8")
+    # Collect interface/type block spans so we never touch interface method signatures
+    skip_spans: list[tuple[int, int]] = []
+    for im in re.finditer(r"^[ \t]*(?:export\s+)?interface\s+[A-Za-z_]\w*[^{]*\{", txt, flags=re.MULTILINE):
+        end = _find_matching_brace(txt, im.end() - 1)
+        if end > im.end() - 1:
+            skip_spans.append((im.start(), end + 1))
+
+    hdr_re = re.compile(
+        r"^[ \t]*(?:export\s+)?(?:(?:public|private|protected|static|async)\s+)*(?:function\s+)?([A-Za-z_]\w*)\s*(?:<[^>\n]+>)?\s*\(",
+        re.MULTILINE,
+    )
+    skip_names = {"constructor", "if", "for", "while", "switch", "catch", "else", "return", "throw", "try"}
+    edits: list[tuple[int, int, str]] = []
+    pos = 0
+    n = len(txt)
+    while True:
+        m = hdr_re.search(txt, pos)
+        if not m:
+            break
+        if any(s <= m.start() < e for s, e in skip_spans):
+            pos = m.end()
+            continue
+        name = m.group(1)
+        if name in skip_names:
+            pos = m.end()
+            continue
+        close_paren = _find_matching_delim(txt, m.end() - 1, "(", ")")
+        if close_paren < 0:
+            pos = m.end()
+            continue
+        # Scan return type after ')' up to body '{' (skipping nested '<...>' and '{...}' in type annotations)
+        j = close_paren + 1
+        while j < n and txt[j] in " \t\r\n":
+            j += 1
+        ret_type = ""
+        body_open = -1
+        if j < n and txt[j] == ":":
+            j += 1
+            rt_start = j
+            ang = 0
+            br = 0
+            while j < n:
+                ch = txt[j]
+                if ch == "<":
+                    ang += 1
+                elif ch == ">" and ang > 0:
+                    ang -= 1
+                elif ch == "{" and ang == 0 and br == 0:
+                    # Check if this '{' starts an object return type (e.g. ': { a: number } {') vs the function body
+                    cand_end = _find_matching_brace(txt, j)
+                    after = cand_end + 1 if cand_end > j else j + 1
+                    while after < n and txt[after] in " \t":
+                        after += 1
+                    if cand_end > j and after < n and txt[after] in ("{", "|", "&", ";", "\n"):
+                        # Peek if another '{' follows on same/next token (meaning this '{' was a type literal)
+                        if txt[after] in ("{", "|", "&"):
+                            j = cand_end + 1
+                            continue
+                    ret_type = txt[rt_start:j].strip()
+                    body_open = j
+                    break
+                elif ch == ";" and ang == 0 and br == 0:
+                    break
+                j += 1
+        elif j < n and txt[j] == "{":
+            body_open = j
+
+        if body_open < 0:
+            pos = close_paren + 1
+            continue
+        close_idx = _find_matching_brace(txt, body_open)
+        if close_idx > body_open:
+            edits.append((body_open + 1, close_idx, _stub_body_for_return_type(ret_type)))
+            pos = close_idx + 1
+        else:
+            pos = body_open + 1
+    for start, end, body in reversed(edits):
+        txt = txt[:start] + body + txt[end:]
+    path.write_text(txt, encoding="utf-8")
 
 
 def _stage_task_base(task: dict[str, str], dst: Path) -> None:
@@ -306,12 +488,18 @@ def _stage_task_base(task: dict[str, str], dst: Path) -> None:
         _strip_element_x_for_task(dst)
     elif mode == "ex_bench":
         p = dst / "entry/src/main/ets/core/ElementBenchProfile.ts"
-        p.write_text(re.sub(r":\s*boolean\s*=\s*true;", ": boolean = false;", p.read_text(encoding="utf-8")), encoding="utf-8")
+        p.write_text(re.sub(r":\s*boolean\s*=\s*false;", ": boolean = true;", p.read_text(encoding="utf-8")), encoding="utf-8")
     elif mode == "signal_bench":
         p = dst / "entry/src/main/ets/core/SignalBenchProfile.ts"
-        p.write_text(re.sub(r":\s*boolean\s*=\s*true;", ": boolean = false;", p.read_text(encoding="utf-8")), encoding="utf-8")
+        p.write_text(re.sub(r":\s*boolean\s*=\s*false;", ": boolean = true;", p.read_text(encoding="utf-8")), encoding="utf-8")
     elif mode in ("tg_01", "tg_06"):
         _strip_telegram_for_task(dst, mode)
+        if mode == "tg_01":
+            for fname in ("TopicsController.ts", "CacheByChatsController.ts"):
+                _strip_core_module_to_stub(dst / "entry/src/main/ets/core" / fname)
+        elif mode == "tg_06":
+            for fname in ("BusinessSuiteController.ts", "HashtagAndFactCheckController.ts"):
+                _strip_core_module_to_stub(dst / "entry/src/main/ets/core" / fname)
     elif mode in ("tg_02", "tg_03", "tg_04", "tg_05", "tg_07", "tg_08"):
         _strip_telegram_pre_v86(dst)
         _strip_telegram_controllers(dst, mode)
@@ -319,13 +507,13 @@ def _stage_task_base(task: dict[str, str], dst: Path) -> None:
         p = dst / "entry/src/main/ets/core/ProductProfile.ts"
         txt = p.read_text(encoding="utf-8")
         for flag in ("MODERN_PAGES_ENABLED", "UNIFIED_SUPPORT_ENABLED", "SITE_PICKER_V2_ENABLED", "NEW_STATS_ENABLED"):
-            txt = re.sub(rf"(export const {flag}\s*:\s*boolean\s*=\s*)true;", r"\1false;", txt)
+            txt = re.sub(rf"(export const {flag}\s*:\s*boolean\s*=\s*)false;", r"\1true;", txt)
         p.write_text(txt, encoding="utf-8")
     elif mode == "wiki_profile":
         p = dst / "entry/src/main/ets/core/ProductProfile.ts"
         txt = re.sub(
             r"(export const DEFAULT_PRODUCT_PROFILE\s*:\s*ProductProfileId\s*=\s*)'[^']+';",
-            r"\1'first_version';",
+            r"\1'later_ref';",
             p.read_text(encoding="utf-8"),
         )
         p.write_text(txt, encoding="utf-8")
@@ -333,10 +521,33 @@ def _stage_task_base(task: dict[str, str], dst: Path) -> None:
         if pc.is_file():
             pct = re.sub(
                 r"(export const PRODUCT_PROFILE_ID\s*:\s*ProductProfileId\s*=\s*)'[^']+';",
-                r"\1'first_version';",
+                r"\1'later_ref';",
                 pc.read_text(encoding="utf-8"),
             )
             pc.write_text(pct, encoding="utf-8")
+
+    for rel in TASK_TARGET_CORE_FILES.get(tid, []):
+        _strip_core_module_to_stub(dst / rel)
+
+    if tid == "v740_to_v830_rich_media_and_stickers":
+        inc_p = dst / "entry/src/main/ets/platform/IncomingMessages.ets"
+        if inc_p.is_file():
+            inc_txt = inc_p.read_text(encoding="utf-8")
+            inc_txt = inc_txt.replace(
+                "function readAttachment(data: ContentReader, portableAudio: boolean): SignalAttachmentPointer {",
+                "function readAttachment(data: ContentReader, portableAudio: boolean): SignalAttachmentPointer { portableAudio = false;",
+            )
+            inc_p.write_text(inc_txt, encoding="utf-8")
+        out_p = dst / "entry/src/main/ets/platform/OutgoingSessions.ets"
+        if out_p.is_file():
+            out_txt = out_p.read_text(encoding="utf-8")
+            out_txt = re.sub(
+                r"(export function messageContent\([^)]*\):\s*Uint8Array\s*\{)",
+                r"\1 portableAudio = false;",
+                out_txt,
+                count=1,
+            )
+            out_p.write_text(out_txt, encoding="utf-8")
 
     inputs = dst / "_benchmark_inputs"
     inputs.mkdir(parents=True, exist_ok=True)
@@ -346,9 +557,11 @@ def _stage_task_base(task: dict[str, str], dst: Path) -> None:
         f"Implement `{tid}` end-to-end in this full `{proj}` HarmonyOS ArkTS client.\n\n"
         "1. Read `_benchmark_inputs/requirement.md` carefully for the full product specification.\n"
         "2. Implement all required core logic, local persistence, and authentic ArkUI screens integrated into the app's real navigation "
-        "(do not merely flip existing profile/feature flags, no Migration Bench panels, no stub shortcuts).\n"
-        "3. Work strictly inside this workspace.\n"
-        f"4. Verify compilation with `\"{HVIGOR}\" assembleHap --no-daemon` before finishing.\n"
+        "(no Migration Bench panels, no stub shortcuts).\n"
+        "3. Preserve backward compatibility with existing exported classes, method signatures, and navigation entrypoints in the repository; "
+        "implement the required behavior in place inside existing modules rather than deleting or renaming existing exported symbols.\n"
+        "4. Work strictly inside this workspace.\n"
+        f"5. Verify compilation with `\"{HVIGOR}\" assembleHap --no-daemon` before finishing.\n"
     )
     (inputs / "prompt.md").write_text(prompt, encoding="utf-8")
 
@@ -482,8 +695,12 @@ def main() -> int:
                 (out_dir / "codex-events.jsonl").write_text(out_text + "\n" + err_text, encoding="utf-8")
             duration = round(time.monotonic() - t0, 2)
 
-            subprocess.run(["git", "add", "-N", "entry/src", "AppScope"], cwd=cand_dir, capture_output=True)
-            patch_proc = subprocess.run(["git", "diff", "--binary", "--", "entry/src", "AppScope"], cwd=cand_dir, capture_output=True)
+            patch_scopes = [
+                p for p in ("entry/src", "AppScope", "build-profile.json5", "entry/build-profile.json5", "oh-package.json5", "entry/oh-package.json5")
+                if (cand_dir / p).exists()
+            ]
+            subprocess.run(["git", "add", "-N", *patch_scopes], cwd=cand_dir, capture_output=True)
+            patch_proc = subprocess.run(["git", "diff", "--binary", "--", *patch_scopes], cwd=cand_dir, capture_output=True)
             (out_dir / "arkts-agent.patch").write_bytes(patch_proc.stdout)
 
             changed_files, changed_test_files = _split_changed_files(cand_dir)

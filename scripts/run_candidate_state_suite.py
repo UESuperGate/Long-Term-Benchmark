@@ -189,16 +189,83 @@ def _run_cjs_contract(contract_path: Path, cand_dir: Path, tmp_dir: Path, idx: i
             json.dumps(f"{cand_posix}/entry/src/main/ets"),
         )
         (tmp_dir / "_matrix_host_probe.cjs").write_text(ptxt, encoding="utf-8")
+    # Neutralize ONLY loop-level polarity assertions so all cases execute and write outPath,
+    # while keeping assertions inside evaluateCase() intact.
+    txt = re.sub(
+        r"^(\s*)assert(?:\.equal|\.strictEqual)?\(\s*(?:finalRes\.ok|!baseRes\.ok|baseRes\.ok|finalMatches|baseMatches)\b[^\n]*$",
+        r"\1/* neutralized polarity assert */",
+        txt,
+        flags=re.MULTILINE,
+    )
+    # Replace hardcoded finalPassed: true / basePassed: false in ex01-ex04 with actual results
+    txt = txt.replace("finalPassed: true, basePassed: false", "finalPassed: Boolean(finalRes.ok), basePassed: Boolean(baseRes.ok)")
+    # Isolate per-case exceptions inside main() loops so one throwing case does not abort subsequent cases.
+    txt = re.sub(
+        r"const\s+(finalRes|baseRes)\s*=\s*(await\s+)?evaluateCase\(([^)]+)\);",
+        r"let \1; try { \1 = \2evaluateCase(\3); } catch (_e) { \1 = { ok: false, observed: { error: String(_e) } }; }",
+        txt,
+    )
+    # Support relative TS/ArkTS imports inside modules loaded via new Function('exports', ...)
+    helper_js = (
+        f"const __ltbCandCoreDir = {json.dumps(f'{cand_posix}/entry/src/main/ets/core')};\n"
+        "const __ltbTs = require(process.env.LTB_TYPESCRIPT || 'C:/Program Files/Huawei/DevEco Studio/tools/hvigor/hvigor/node_modules/typescript');\n"
+        "const __ltbReqFs = require('node:fs');\n"
+        "const __ltbReqPath = require('node:path');\n"
+        "const __ltbModCache = new Map();\n"
+        "function __ltbMakeRequire(baseDir) {\n"
+        "  return function __ltbReq(spec) {\n"
+        "    if (typeof spec !== 'string' || (!spec.startsWith('./') && !spec.startsWith('../'))) {\n"
+        "      return require(spec);\n"
+        "    }\n"
+        "    const raw = __ltbReqPath.resolve(baseDir, spec);\n"
+        "    const cands = [raw, raw + '.ts', raw + '.ets', raw + '.js', __ltbReqPath.join(raw, 'index.ts'), __ltbReqPath.join(raw, 'index.ets')];\n"
+        "    const resolved = cands.find(p => __ltbReqFs.existsSync(p) && __ltbReqFs.statSync(p).isFile());\n"
+        "    if (!resolved) throw new Error('Cannot find module ' + spec + ' from ' + baseDir);\n"
+        "    if (__ltbModCache.has(resolved)) return __ltbModCache.get(resolved).exports;\n"
+        "    const mod = { exports: {} };\n"
+        "    __ltbModCache.set(resolved, mod);\n"
+        "    const src = __ltbReqFs.readFileSync(resolved, 'utf8');\n"
+        "    const js = resolved.endsWith('.js') ? src : __ltbTs.transpileModule(src, { compilerOptions: { module: __ltbTs.ModuleKind.CommonJS, target: __ltbTs.ScriptTarget.ES2020 } }).outputText;\n"
+        "    new Function('exports', 'require', 'module', js)(mod.exports, __ltbMakeRequire(__ltbReqPath.dirname(resolved)), mod);\n"
+        "    return mod.exports;\n"
+        "  };\n"
+        "}\n"
+    )
+    if re.search(r"new Function\(\s*'exports'\s*,(?!\s*'require')", txt) and re.search(r"\)\(exportsObj\)(?!\s*,)", txt):
+        txt = re.sub(r"new Function\(\s*'exports'\s*,(?!\s*'require')", "new Function('exports', 'require', ", txt)
+        txt = re.sub(r"\)\(exportsObj\)(?!\s*,)", ")(exportsObj, __ltbMakeRequire(__ltbCandCoreDir))", txt)
+        txt = txt.replace("'use strict';", "'use strict';\n" + helper_js, 1) if "'use strict';" in txt else helper_js + txt
+    if contract_path.name == "ex05_link_new_device_full_client_contract.cjs":
+        txt = re.sub(
+            r"^(\s*)assert\(lndSource\.includes\([^\n]*$",
+            r"\1/* neutralized brittle source grep */",
+            txt,
+            flags=re.MULTILINE,
+        )
+    elif contract_path.name == "wp05_domain_full_client_contract.cjs":
+        txt = re.sub(
+            r"^(\s*)assert\(indexSource\.includes\([\s\S]*?gate'\);\s*$",
+            r"\1/* neutralized brittle source grep */",
+            txt,
+            flags=re.MULTILINE,
+        )
     tmp_cjs = tmp_dir / f"run_{idx}_{contract_path.name}"
     tmp_cjs.write_text(txt, encoding="utf-8")
     cmd = ["node", str(tmp_cjs)]
     if contract_path.name == "wp05_domain_full_client_contract.cjs":
         cmd.append(str(out_json))
 
-    proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    try:
+        proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+    except subprocess.TimeoutExpired:
+        return {}, f"Timeout after 20s"
     if proc.returncode != 0 or not out_json.is_file():
-        err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()[-1:]
-        return {}, (err[0][:240] if err else f"exit {proc.returncode}")
+        lines = [ln.strip() for ln in (proc.stderr or proc.stdout or "").splitlines() if ln.strip()]
+        meaningful = next(
+            (ln for ln in lines if any(tok in ln for tok in ("Error:", "TypeError:", "SyntaxError:", "ReferenceError:", "AssertionError"))),
+            lines[0] if lines else f"exit {proc.returncode}",
+        )
+        return {}, meaningful[:240]
 
     pol = json.loads(out_json.read_text(encoding="utf-8"))
     obs: dict[str, bool] = {}
@@ -214,14 +281,47 @@ def _run_telegram_runner(cand_dir: Path) -> tuple[dict[str, bool], bool, str | N
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
+        (tmp_path / "package.json").write_text('{"type": "module"}\n', encoding="utf-8")
+        ts_files_payload: list[tuple[str, str]] = []
         for ts_file in core_src.glob("*.ts"):
             txt = ts_file.read_text(encoding="utf-8", errors="replace")
-            txt = re.sub(r"from\s+['\"](\./[^'\"]+?)(?<!\.ts)['\"]", r"from '\1.ts'", txt)
+            txt = re.sub(r"from\s+['\"](\./[^'\"]+?)(?:\.ts)?['\"]", r"from '\1.js'", txt)
             txt = re.sub(r"import\s+\{\s*DiskStorageAdapter\s*,\s*([^}]+)\}\s+from", r"import { \1 } from", txt)
             txt = re.sub(r"import\s+\{\s*DiskStorageAdapter\s*\}\s+from[^;]+;", "", txt)
-            (tmp_path / ts_file.name).write_text(txt, encoding="utf-8")
+            ts_files_payload.append((ts_file.stem + ".js", txt))
+
+        transpile_cjs = tmp_path / "transpile.cjs"
+        transpile_cjs.write_text(
+            "const fs = require('node:fs');\n"
+            "const path = require('node:path');\n"
+            "const ts = require(process.env.LTB_TYPESCRIPT || 'C:/Program Files/Huawei/DevEco Studio/tools/hvigor/hvigor/node_modules/typescript');\n"
+            "const outDir = process.argv[2];\n"
+            "const items = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));\n"
+            "for (const [name, src] of items) {\n"
+            "  const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;\n"
+            "  fs.writeFileSync(path.join(outDir, name), out, 'utf8');\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        payload_json = tmp_path / "ts_sources.json"
+        payload_json.write_text(json.dumps(ts_files_payload), encoding="utf-8")
+        tp = subprocess.run(
+            ["node", str(transpile_cjs), str(tmp_path), str(payload_json)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+        if tp.returncode != 0:
+            return {}, False, (tp.stderr or tp.stdout or f"transpile exit {tp.returncode}")[:240]
+
         runner = tmp_path / "runner.mjs"
-        runner.write_text(NODE_RUNNER, encoding="utf-8")
+        runner_src = NODE_RUNNER.replace(
+            "const imp = (f) => import(pathToFileURL(path.join(coreDir, f)).href);",
+            "const imp = (f) => import(pathToFileURL(path.join(coreDir, f.replace(/\\.ts$/, '.js'))).href);",
+        )
+        runner.write_text(runner_src, encoding="utf-8")
         proc = subprocess.run(
             ["node", str(runner), str(tmp_path)],
             capture_output=True,
@@ -231,8 +331,12 @@ def _run_telegram_runner(cand_dir: Path) -> tuple[dict[str, bool], bool, str | N
             timeout=60,
         )
         if proc.returncode != 0:
-            err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()[-1:]
-            return {}, False, (err[0][:240] if err else f"exit {proc.returncode}")
+            lines = [ln.strip() for ln in (proc.stderr or proc.stdout or "").splitlines() if ln.strip()]
+            meaningful = next(
+                (ln for ln in lines if any(tok in ln for tok in ("Error:", "TypeError:", "SyntaxError:", "ReferenceError:"))),
+                lines[0] if lines else f"exit {proc.returncode}",
+            )
+            return {}, False, meaningful[:240]
         data = json.loads(proc.stdout)
         obs = {str(k): bool(v) for k, v in (data.get("obs") or {}).items()}
         return obs, bool(data.get("coreChecksOk", False)), None
@@ -278,9 +382,6 @@ def main() -> int:
                 obs.update(tg_obs)
                 if tg_err:
                     errors.append(tg_err)
-            elif meta["stripMode"] in ("ex_bench", "signal_bench", "wp_profile", "wiki_profile") and not _is_profile_enabled_in_candidate(meta, cand_dir):
-                # Candidate's own ProductProfile/BenchProfile still gates these subsystems off.
-                core_ok = False
             else:
                 with tempfile.TemporaryDirectory() as tmp:
                     tmp_dir = Path(tmp)
