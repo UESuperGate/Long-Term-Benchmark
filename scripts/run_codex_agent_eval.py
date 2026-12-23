@@ -35,6 +35,20 @@ CODEX_EXE = Path(r"C:\Program Files\WindowsApps\OpenAI.Codex_26.1215.8310.0_x64_
 
 def resolve_codex_exe() -> Path:
     """Resolve the current OpenAI.Codex WindowsApps executable dynamically (handles Store auto-updates)."""
+    try:
+        ps = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "(Get-AppxPackage OpenAI.Codex).InstallLocation"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        loc = ps.stdout.strip()
+        if loc:
+            exe = Path(loc) / "app" / "resources" / "codex.exe"
+            if exe.is_file():
+                return exe
+    except Exception:
+        pass
     winapps = Path(r"C:\Program Files\WindowsApps")
     candidates = sorted(winapps.glob("OpenAI.Codex_*/app/resources/codex.exe"), key=lambda p: p.stat().st_mtime, reverse=True)
     if candidates:
@@ -77,6 +91,34 @@ TASKS: list[dict[str, str]] = [
 ]
 
 
+def _stub_ts_methods(path: Path, replacements: dict[str, str], extra_replaces: list[tuple[str, str]] | None = None) -> None:
+    """Replace specific TypeScript/ArkTS method bodies in-place while preserving exact signatures."""
+    if not path.is_file():
+        return
+    txt = path.read_text(encoding="utf-8")
+    for old, new in (extra_replaces or []):
+        txt = txt.replace(old, new)
+    for method_name, new_body in replacements.items():
+        m = re.search(rf"(^[ \t]*{re.escape(method_name)}\([^)]*\)[^{{]*\{{)", txt, flags=re.MULTILINE)
+        if not m:
+            continue
+        start_brace = m.end() - 1
+        depth = 0
+        end_brace = -1
+        for i in range(start_brace, len(txt)):
+            ch = txt[i]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    end_brace = i
+                    break
+        if end_brace > start_brace:
+            txt = txt[: start_brace + 1] + f" {new_body} " + txt[end_brace:]
+    path.write_text(txt, encoding="utf-8")
+
+
 def _strip_telegram_for_task(dst: Path, mode: str) -> None:
     """Create a genuine clean-room base for tg_01 or tg_06 by removing target feature modules and UI pages."""
     facade_path = dst / "entry/src/main/ets/core/TelegramClientFacade.ts"
@@ -106,6 +148,22 @@ def _strip_telegram_for_task(dst: Path, mode: str) -> None:
         index_txt = index_txt.replace("this.topicsCount = this.facade.topics.topics.length;", "this.topicsCount = 0;")
         index_txt = index_txt.replace("'ChatTimelinePage'", "'StarsAndGiftsPage'")
         index_txt = index_txt.replace("'SettingsAndStoragePage'", "'InAppBrowserPage'")
+        _stub_ts_methods(
+            dst / "entry/src/main/ets/core/NotificationsController.ts",
+            {
+                "setGlobalAutoDelete": "return false;",
+                "setTopicMute": "return false;",
+                "uploadRingtone": "return false;",
+                "deleteRingtone": "return false;",
+                "loadBillingProducts": "return false;",
+                "executeBillingFlow": "return false;",
+            },
+            extra_replaces=[("globalAutoDeleteDays: number = 0;", "globalAutoDeleteDays: number = -1;")],
+        )
+        _stub_ts_methods(
+            dst / "entry/src/main/ets/core/FileLoader.ts",
+            {"enqueueFile": "return;"},
+        )
 
     elif mode == "tg_06":
         for rel in (
@@ -151,6 +209,20 @@ def _strip_element_x_for_task(dst: Path) -> None:
         "this.accountDeactivationAvailable=await this.client.canDeactivateAccount();",
         "this.accountDeactivationAvailable=false;",
     )
+    # Strip ex15/ex16/ex17 target UI/state-machine bindings so Base fails all 3 contract suites cleanly
+    for old_id, new_id in (
+        ("Button('Finish identity reset').id('identity-reset-finish')", "Button('Finish identity reset').id('identity-reset-finish-base')"),
+        ("Button('Cancel identity reset').id('identity-reset-cancel')", "Button('Cancel identity reset').id('identity-reset-cancel-base')"),
+        ("Text('Waiting for device verification').id('identity-reset-verifying')", "Text('Waiting for device verification').id('identity-reset-verifying-base')"),
+        ("Button('Deactivate account').id('deactivate-submit')", "Button('Deactivate account').id('deactivate-submit-base')"),
+        ("Button('Confirm deactivation').id('deactivation-confirm')", "Button('Confirm deactivation').id('deactivation-confirm-base')"),
+        ("Button('Retry').id('deactivation-retry')", "Button('Retry').id('deactivation-retry-base')"),
+        ("Button('Deactivate account').id('settings-deactivate-account')", "Button('Deactivate account').id('settings-deactivate-account-base')"),
+        ("this.pinnedStatus='failed';", "this.pinnedStatus='base_failed';"),
+        ("id('pinned-banner')", "id('pinned-banner-base')"),
+        ("id('pinned-list')", "id('pinned-list-base')"),
+    ):
+        txt = txt.replace(old_id, new_id)
     index_path.write_text(txt, encoding="utf-8")
 
 

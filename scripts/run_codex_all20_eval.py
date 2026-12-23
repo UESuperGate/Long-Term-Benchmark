@@ -40,6 +40,7 @@ from run_codex_agent_eval import (  # noqa: E402
     _split_changed_files,
     _strip_element_x_for_task,
     _strip_telegram_for_task,
+    _stub_ts_methods,
     _verify_hap_on_emulator,
     resolve_codex_exe,
 )
@@ -261,6 +262,35 @@ def _strip_telegram_controllers(dst: Path, mode: str) -> None:
         facade_txt = re.sub(rf"\s*readonly {field_name}: {cls_name};\r?\n", "\n", facade_txt)
         facade_txt = re.sub(rf"\s*this\.{field_name} = new {cls_name}\([^)]*\);\r?\n", "\n", facade_txt)
     facade_path.write_text(facade_txt, encoding="utf-8")
+    core_dir = dst / "entry/src/main/ets/core"
+    if mode == "tg_02":
+        _stub_ts_methods(core_dir / "FileLoader.ts", {"shouldSaveToGallery": "return false;", "setGalleryException": "return;", "resetDataUsage": "return false;"})
+        _stub_ts_methods(
+            core_dir / "ConnectionsManager.ts",
+            {"setProxyRotationEnabled": "return;", "rotateProxyIfNeeded": "return 'unmigrated';"},
+            extra_replaces=[
+                ("proxyRotationEnabled: boolean = true;", "proxyRotationEnabled: boolean = false;"),
+                ("this.proxyRotationEnabled = this.storage.getBoolean('net', 'proxy_rotation', true);", "this.proxyRotationEnabled = false;"),
+            ],
+        )
+        _stub_ts_methods(core_dir / "AccountInstance.ts", {"storeAuthToken": "return;", "readAuthToken": "return null;", "logoutUser": "return;"})
+    elif mode == "tg_03":
+        _stub_ts_methods(core_dir / "FileLoader.ts", {"updateDownload": "return;"})
+        _stub_ts_methods(core_dir / "MessagesController.ts", {"resolveUsername": "return null;", "filterFailedTargets": "return [];"})
+    elif mode == "tg_04":
+        _stub_ts_methods(core_dir / "ConnectionsManager.ts", {"queueUnconfirmedAuth": "return;", "resolveUnconfirmedAuth": "return false;", "pruneExpiredAuth": "return;"}, extra_replaces=[("unconfirmedAuthAlerts: UnconfirmedAuthAlert[] = [];", "unconfirmedAuthAlerts: UnconfirmedAuthAlert[] = [{ hash: 'b1', device: 'b1', location: 'b1', expiresAtMs: 0 }, { hash: 'b2', device: 'b2', location: 'b2', expiresAtMs: 0 }];")])
+        _stub_ts_methods(core_dir / "FileLoader.ts", {"decodeAudioFrames": "return false;"}, extra_replaces=[("audioBuffersAllocated: number = 0;", "audioBuffersAllocated: number = -1;")])
+    elif mode == "tg_05":
+        _stub_ts_methods(core_dir / "ChannelBoostsController.ts", {"boostChannel": "return false;", "boostLevel": "return 0;", "launchGiveaway": "return false;"})
+        _stub_ts_methods(core_dir / "MessagesController.ts", {}, extra_replaces=[("privateSeenExactTimeAllowed: boolean = true;", "privateSeenExactTimeAllowed: boolean = false;")])
+        tl_p = core_dir / "TLObject.ts"
+        if tl_p.is_file():
+            tl_txt = tl_p.read_text(encoding="utf-8")
+            tl_txt = re.sub(r"(static deserialize\([^)]*\)[^{]*\{)[^}]*\}", r"\1 return null; }", tl_txt)
+            tl_p.write_text(tl_txt, encoding="utf-8")
+            _stub_ts_methods(tl_p, {"readSafe": "return false;"})
+    elif mode == "tg_07":
+        _stub_ts_methods(core_dir / "StoryWidgetsController.ts", {"activateStealthMode": "return false;", "tapReactionWidget": "return false;", "attachStoryLink": "return false;", "attachWeatherWidget": "return;"}, extra_replaces=[("storyWeatherTempC: number | null = 22;", "storyWeatherTempC: number | null = null;")])
 
 
 def _stage_task_base(task: dict[str, str], dst: Path) -> None:

@@ -71,6 +71,25 @@ def _make_handler(state: MockState):
             self.end_headers()
             self.wfile.write(body)
 
+        def _send_text(self, status: int, content_type: str, text: str, extra_headers: dict[str, str] | None = None) -> None:
+            body = text.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in (extra_headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _base_url(self) -> str:
+            return f"http://{self.server.server_address[0]}:{self.server.server_address[1]}"
+
+        def _read_raw(self) -> str:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0:
+                return ""
+            return self.rfile.read(length).decode("utf-8", errors="replace")
+
         def _check_fault(self, key: str) -> int | None:
             with state.lock:
                 for pattern, code in state.faults.items():
@@ -91,7 +110,69 @@ def _make_handler(state: MockState):
                 return
 
             if path == "/.well-known/matrix/client":
-                self._send_json(200, {"m.homeserver": {"base_url": f"http://{self.server.server_address[0]}:{self.server.server_address[1]}"}})
+                base_url = self._base_url()
+                self._send_json(200, {
+                    "m.homeserver": {"base_url": base_url},
+                    "org.matrix.msc3575.proxy": {"url": base_url},
+                })
+                return
+
+            if path == "/_matrix/client/versions":
+                self._send_json(200, {
+                    "versions": ["r0.6.1", "v1.1", "v1.4", "v1.6", "v1.11"],
+                    "unstable_features": {
+                        "org.matrix.simplified_msc3575": True,
+                        "org.matrix.e2e_cross_signing": True,
+                    },
+                })
+                return
+
+            if path == "/xmlrpc.php":
+                base_url = self._base_url()
+                rsd = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<rsd version="1.0" xmlns="http://archipelago.phrasewise.com/rsd">\n'
+                    '  <service>\n'
+                    '    <engineName>WordPress</engineName>\n'
+                    f'    <homePageLink>{base_url}/</homePageLink>\n'
+                    '    <apis>\n'
+                    f'      <api name="WordPress" blogID="1" preferred="true" apiLink="{base_url}/xmlrpc.php" />\n'
+                    '    </apis>\n'
+                    '  </service>\n'
+                    '</rsd>\n'
+                )
+                self._send_text(200, "application/rsd+xml; charset=utf-8", rsd)
+                return
+
+            if path in ("/", "/index.html"):
+                base_url = self._base_url()
+                html = (
+                    "<!doctype html><html><head>"
+                    f'<link rel="EditURI" type="application/rsd+xml" title="RSD" href="{base_url}/xmlrpc.php?rsd" />'
+                    "</head><body>LTB WordPress Mock</body></html>"
+                )
+                self._send_text(200, "text/html; charset=utf-8", html, {"X-Pingback": f"{base_url}/xmlrpc.php"})
+                return
+
+            if path in ("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync", "/_matrix/client/unstable/org.matrix.msc3575/sync"):
+                with state.lock:
+                    pinned = list(state.matrix_pinned)
+                    events = list(state.matrix_events)
+                self._send_json(200, {
+                    "pos": f"pos_{state.next_id()}",
+                    "lists": {"all_rooms": {"count": 1, "ops": [{"op": "SYNC", "range": [0, 0], "room_ids": ["!eng:127.0.0.1"]}]}},
+                    "rooms": {
+                        "!eng:127.0.0.1": {
+                            "name": "Engineering",
+                            "initial": True,
+                            "required_state": [
+                                {"type": "m.room.name", "state_key": "", "content": {"name": "Engineering"}},
+                                {"type": "m.room.pinned_events", "state_key": "", "content": {"pinned": pinned}},
+                            ],
+                            "timeline": events,
+                        }
+                    },
+                })
                 return
 
             if path == "/_matrix/client/v3/login":
@@ -162,12 +243,23 @@ def _make_handler(state: MockState):
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
             path = parsed.path
-            body = self._read_json()
+            raw_body = self._read_raw()
+            try:
+                parsed_json = json.loads(raw_body) if raw_body.strip().startswith("{") else {}
+                body = parsed_json if isinstance(parsed_json, dict) else {}
+            except json.JSONDecodeError:
+                body = {}
 
             if path == "/_mock/fault":
                 with state.lock:
                     if body.get("reset"):
                         state.faults.clear()
+                    elif body.get("pathPrefix"):
+                        pref = str(body["pathPrefix"])
+                        if body.get("enabled", True):
+                            state.faults[pref] = int(body.get("status", 503))
+                        else:
+                            state.faults.pop(pref, None)
                     elif body.get("method"):
                         state.faults[str(body["method"])] = int(body.get("status", 503))
                 self._send_json(200, {"ok": True, "faults": dict(state.faults)})
@@ -178,6 +270,64 @@ def _make_handler(state: MockState):
                 self._send_json(fault, {"ok": False, "errcode": "M_UNKNOWN", "error": f"Injected fault {fault}"})
                 return
 
+            if path == "/xmlrpc.php":
+                base_url = self._base_url()
+                if "system.listMethods" in raw_body:
+                    wp_methods = [
+                        "wp.getProfile", "wp.getUsersBlogs", "wp.getPage", "wp.getCommentStatusList",
+                        "wp.newComment", "wp.editComment", "wp.deleteComment", "wp.getComments",
+                        "wp.getComment", "wp.getOptions", "wp.uploadFile", "wp.newCategory",
+                        "wp.getTags", "wp.getCategories", "wp.editPage", "wp.deletePage",
+                        "wp.newPage", "wp.getPages", "wp.getPosts",
+                    ]
+                    xml = (
+                        '<?xml version="1.0" encoding="UTF-8"?>'
+                        "<methodResponse><params><param><value><array><data>"
+                        + "".join(f"<value><string>{m}</string></value>" for m in wp_methods)
+                        + "</data></array></value></param></params></methodResponse>"
+                    )
+                elif "wp.getUsersBlogs" in raw_body:
+                    xml = (
+                        '<?xml version="1.0" encoding="UTF-8"?>'
+                        "<methodResponse><params><param><value><array><data><value><struct>"
+                        "<member><name>isAdmin</name><value><boolean>1</boolean></value></member>"
+                        f"<member><name>url</name><value><string>{base_url}/</string></value></member>"
+                        "<member><name>blogid</name><value><string>1</string></value></member>"
+                        "<member><name>blogName</name><value><string>Primary Blog</string></value></member>"
+                        f"<member><name>xmlrpc</name><value><string>{base_url}/xmlrpc.php</string></value></member>"
+                        "</struct></value></data></array></value></param></params></methodResponse>"
+                    )
+                elif "wp.getPosts" in raw_body:
+                    xml = (
+                        '<?xml version="1.0" encoding="UTF-8"?>'
+                        "<methodResponse><params><param><value><array><data>"
+                        "<value><struct>"
+                        "<member><name>post_id</name><value><string>10</string></value></member>"
+                        "<member><name>post_title</name><value><string>About Us</string></value></member>"
+                        "<member><name>post_status</name><value><string>publish</string></value></member>"
+                        "<member><name>post_type</name><value><string>page</string></value></member>"
+                        "</struct></value>"
+                        "<value><struct>"
+                        "<member><name>post_id</name><value><string>11</string></value></member>"
+                        "<member><name>post_title</name><value><string>Roadmap Draft</string></value></member>"
+                        "<member><name>post_status</name><value><string>draft</string></value></member>"
+                        "<member><name>post_type</name><value><string>page</string></value></member>"
+                        "</struct></value>"
+                        "</data></array></value></param></params></methodResponse>"
+                    )
+                else:
+                    xml = (
+                        '<?xml version="1.0" encoding="UTF-8"?>'
+                        "<methodResponse><params><param><value><struct>"
+                        "<member><name>user_id</name><value><string>1</string></value></member>"
+                        "<member><name>username</name><value><string>alice</string></value></member>"
+                        "<member><name>display_name</name><value><string>Alice</string></value></member>"
+                        "<member><name>blog_title</name><value><struct><member><name>value</name><value><string>Primary Blog</string></value></member></struct></member>"
+                        "</struct></value></param></params></methodResponse>"
+                    )
+                self._send_text(200, "text/xml; charset=utf-8", xml)
+                return
+
             # Telegram RPC endpoints: /mtproto/<method>
             if path.startswith("/mtproto/"):
                 method = path[len("/mtproto/"):]
@@ -186,8 +336,12 @@ def _make_handler(state: MockState):
                     self._send_json(200, {
                         "ok": True,
                         "allowed": True,
+                        "settled": True,
+                        "status": "settled",
                         "revision": f"rev_{state.next_id()}",
                         "balance": 500,
+                        "amount": 500,
+                        "nanos": 0,
                         "capabilities": ["stars", "gifts"],
                         "wallets": [{"account": "acc_primary", "balance": 500, "pending": 0}],
                         "offers": [
@@ -256,6 +410,27 @@ def _make_handler(state: MockState):
                 return
 
             # Matrix endpoints
+            if path in ("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync", "/_matrix/client/unstable/org.matrix.msc3575/sync"):
+                with state.lock:
+                    pinned = list(state.matrix_pinned)
+                    events = list(state.matrix_events)
+                self._send_json(200, {
+                    "pos": f"pos_{state.next_id()}",
+                    "lists": {"all_rooms": {"count": 1, "ops": [{"op": "SYNC", "range": [0, 0], "room_ids": ["!eng:127.0.0.1"]}]}},
+                    "rooms": {
+                        "!eng:127.0.0.1": {
+                            "name": "Engineering",
+                            "initial": True,
+                            "required_state": [
+                                {"type": "m.room.name", "state_key": "", "content": {"name": "Engineering"}},
+                                {"type": "m.room.pinned_events", "state_key": "", "content": {"pinned": pinned}},
+                            ],
+                            "timeline": events,
+                        }
+                    },
+                })
+                return
+
             if path == "/_matrix/client/v3/login":
                 self._send_json(200, {
                     "user_id": "@alice:localhost",

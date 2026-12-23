@@ -22,8 +22,8 @@ def wait_emulator_ready(hdc: str, endpoint: str = "127.0.0.1:15555", timeout_s: 
     while time.monotonic() < deadline:
         subprocess.run([hdc, "tconn", endpoint], capture_output=True, text=True)
         targets = hdc_targets(hdc)
-        if targets:
-            serial = targets[0]
+        if endpoint in targets or (not endpoint and targets):
+            serial = endpoint if endpoint in targets else targets[0]
             try:
                 probe = subprocess.run(
                     [hdc, "-t", serial, "shell", "uitest", "dumpLayout"],
@@ -149,6 +149,19 @@ class HarmonyUiDriver:
             raise RuntimeError(res.stdout + res.stderr)
         return res.stdout
 
+    def dismiss_system_popups(self, rows: list[dict[str, Any]] | None = None, tag: str = "_popup") -> bool:
+        """Dismiss HarmonyOS system IME/permission modals (e.g. 小艺输入法) if present."""
+        cur = rows if rows is not None else self.dump(f"{tag}_probe")
+        txt = all_visible_text(cur)
+        has_ime = "小艺输入法" in txt or "隐私" in txt
+        pt = center_of_id(cur, "Paf.Permission.button_confirm")
+        if pt is None and has_ime:
+            pt = center_of_text(cur, "同意", exact=True) or center_of_id(cur, "Paf.Permission.button_cancel") or center_of_text(cur, "取消", exact=True)
+        if pt is not None:
+            self.tap(pt, wait_s=0.6)
+            return True
+        return False
+
     def ensure_unlocked(self) -> None:
         subprocess.run([self.hdc, "-t", self.serial, "shell", "power-shell", "wakeup"], capture_output=True, text=True)
         time.sleep(0.5)
@@ -157,6 +170,8 @@ class HarmonyUiDriver:
         if "无服务" in txt or "星期" in txt or "滑动解锁" in txt:
             self.swipe_up()
             time.sleep(0.8)
+            rows = self.dump("_unlock_after")
+        self.dismiss_system_popups(rows, tag="_unlock_popup")
 
     def dump(self, name: str) -> list[dict[str, Any]]:
         safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("_") or "layout"
@@ -283,7 +298,10 @@ class HarmonyUiDriver:
         if pt is None:
             return False
         self.cmd("shell", "uitest", "uiInput", "click", str(pt[0]), str(pt[1]))
-        time.sleep(0.25)
+        time.sleep(0.3)
+        if self.dismiss_system_popups(tag=f"{tag}_ime"):
+            self.cmd("shell", "uitest", "uiInput", "click", str(pt[0]), str(pt[1]))
+            time.sleep(0.25)
         self.cmd("shell", "uitest", "uiInput", "inputText", str(pt[0]), str(pt[1]), text)
         time.sleep(wait_s)
         if hide_ime:
