@@ -59,6 +59,11 @@ def enable_golden_profiles(cand_dir: Path, proj: str) -> None:
             txt = p.read_text(encoding="utf-8")
             for flag in ("MODERN_PAGES_ENABLED", "UNIFIED_SUPPORT_ENABLED", "SITE_PICKER_V2_ENABLED", "NEW_STATS_ENABLED"):
                 txt = re.sub(rf"(export const {flag}\s*:\s*boolean\s*=\s*)false;", r"\1true;", txt)
+            txt = re.sub(
+                r"(export const ACCOUNT_DOMAIN_DIRECTORY_ROUTE\s*:\s*string\s*=\s*)''\s*;",
+                r"\1'http://127.0.0.1:18080/rest/v1.1/all-domains';",
+                txt,
+            )
             p.write_text(txt, encoding="utf-8")
     elif proj == "wikipedia-android":
         p = core_dir / "ProductProfile.ts"
