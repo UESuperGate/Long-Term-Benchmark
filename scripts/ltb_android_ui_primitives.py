@@ -78,10 +78,11 @@ def bounds_center(bounds: str) -> tuple[int, int] | None:
 
 
 class AndroidUiDriver:
-    def __init__(self, adb: str, serial: str, pkg: str, out_dir: Path, root: Path) -> None:
+    def __init__(self, adb: str, serial: str, pkg: str, out_dir: Path, root: Path, launch_activity: str | None = None) -> None:
         self.adb = adb
         self.serial = serial
         self.pkg = pkg
+        self.launch_activity = launch_activity
         self.out_dir = out_dir
         self.root = root
         self.out_dir.mkdir(parents=True, exist_ok=True)
@@ -98,12 +99,15 @@ class AndroidUiDriver:
 
     def install_apk(self, apk_path: Path) -> None:
         self.cmd("uninstall", self.pkg, timeout=30)
-        res = self.cmd("install", "-r", str(apk_path), timeout=120)
+        res = self.cmd("install", "-r", "-t", str(apk_path), timeout=120)
         if res.returncode != 0:
             raise RuntimeError(f"adb install failed for {apk_path}: {res.stdout} {res.stderr}")
 
     def launch_app(self, wait_s: float = 3.0) -> None:
-        self.cmd("shell", "monkey", "-p", self.pkg, "-c", "android.intent.category.LAUNCHER", "1", timeout=20)
+        if self.launch_activity:
+            self.cmd("shell", "am", "start", "-W", "-n", f"{self.pkg}/{self.launch_activity}", timeout=20)
+        else:
+            self.cmd("shell", "monkey", "-p", self.pkg, "-c", "android.intent.category.LAUNCHER", "1", timeout=20)
         time.sleep(wait_s)
 
     def cold_restart(self, wait_s: float = 3.0) -> list[dict[str, Any]]:

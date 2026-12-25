@@ -178,7 +178,14 @@ def _run_gradle_tests(proj: str, tid: str, cand_dir: Path, tasks_and_fqcns: dict
         cmd.append(gtask)
         for fq in fqcns:
             cmd.extend(["--tests", fq])
-    cmd.extend(["--no-daemon", "--continue"])
+    cmd.extend([
+        "--no-daemon",
+        "--continue",
+        "--build-cache",
+        "--parallel",
+        "--max-workers=8",
+        "-Dorg.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=768m",
+    ])
     if ver >= (7, 3):
         cmd.extend([
             f"-Dorg.gradle.java.installations.paths={jdk11},{jdk17},{jdk21}",
