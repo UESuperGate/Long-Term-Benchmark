@@ -9,7 +9,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 
 class MockState:
@@ -156,7 +156,7 @@ def _make_handler(state: MockState):
 
             if path in ("/_matrix/client/unstable/org.matrix.simplified_msc3575/sync", "/_matrix/client/unstable/org.matrix.msc3575/sync"):
                 is_initial = "pos=" not in parsed.query
-                conn_id = str(body.get("conn_id") or "")
+                conn_id = ""
                 if not is_initial:
                     time.sleep(0.4)
                     self._send_json(200, {"pos": f"pos_{state.next_id()}"})
@@ -168,6 +168,7 @@ def _make_handler(state: MockState):
                     })
                     return
                 with state.lock:
+                    pinned = list(state.matrix_pinned)
                     events = list(state.matrix_events)
                 self._send_json(200, {
                     "pos": f"pos_{state.next_id()}",
@@ -180,7 +181,8 @@ def _make_handler(state: MockState):
                             "required_state": [
                                 {"event_id": "$st1", "sender": "@alice:localhost", "origin_server_ts": 1700000000000, "type": "m.room.name", "state_key": "", "content": {"name": "Engineering"}},
                                 {"event_id": "$st2", "sender": "@alice:localhost", "origin_server_ts": 1700000000001, "type": "m.room.member", "state_key": "@alice:localhost", "content": {"membership": "join", "displayname": "Alice"}},
-                                {"event_id": "$st3", "sender": "@alice:localhost", "origin_server_ts": 1700000000002, "type": "m.room.power_levels", "state_key": "", "content": {"users_default": 50, "events": {"m.room.pinned_events": 50}}},
+                                {"event_id": "$st3", "sender": "@alice:localhost", "origin_server_ts": 1700000000002, "type": "m.room.power_levels", "state_key": "", "content": {"users_default": 50, "redact": 50, "events": {"m.room.pinned_events": 50, "m.room.redaction": 50}}},
+                                {"event_id": "$st4", "sender": "@alice:localhost", "origin_server_ts": 1700000000003, "type": "m.room.pinned_events", "state_key": "", "content": {"pinned": pinned}},
                             ],
                             "timeline": events,
                         }
@@ -221,11 +223,69 @@ def _make_handler(state: MockState):
                 self._send_json(200, {"start": "s1", "end": "e1", "chunk": events})
                 return
 
+            if path == "/_matrix/client/v3/capabilities":
+                self._send_json(200, {
+                    "capabilities": {
+                        "m.change_password": {"enabled": True},
+                        "m.room_versions": {"default": "10", "available": {"10": "stable"}},
+                        "m.set_displayname": {"enabled": True},
+                        "m.set_avatar_url": {"enabled": True},
+                        "m.3pid_changes": {"enabled": True},
+                    }
+                })
+                return
+
+            if path.startswith("/_matrix/client/v3/rooms/") and path.rstrip("/").endswith("/state/m.room.pinned_events"):
+                with state.lock:
+                    pinned = list(state.matrix_pinned)
+                self._send_json(200, {"pinned": pinned})
+                return
+
+            if path.startswith("/_matrix/client/v3/rooms/") and "/event/" in path:
+                eid = unquote(path.split("/event/", 1)[1].split("/", 1)[0])
+                with state.lock:
+                    ev = next((e for e in state.matrix_events if e.get("event_id") == eid), None)
+                if ev is None:
+                    self._send_json(404, {"errcode": "M_NOT_FOUND", "error": "Event not found"})
+                else:
+                    self._send_json(200, ev)
+                return
+
+            if path.startswith("/_matrix/client/v3/rooms/") and "/context/" in path:
+                eid = unquote(path.split("/context/", 1)[1].split("/", 1)[0])
+                with state.lock:
+                    ev = next((e for e in state.matrix_events if e.get("event_id") == eid), None)
+                if ev is None:
+                    self._send_json(404, {"errcode": "M_NOT_FOUND", "error": "Event not found"})
+                else:
+                    self._send_json(200, {"event": ev, "events_before": [], "events_after": [], "start": "s1", "end": "e1", "state": []})
+                return
+
             if path == "/_matrix/client/v3/account/whoami":
                 self._send_json(200, {"user_id": "@alice:localhost", "device_id": "LTBDEV1"})
                 return
 
-            if path == "/_matrix/client/v3/room_keys/version" or "/account_data/" in path:
+            if "/room_keys/" in path or "/account_data/" in path or "/state/m.room.encryption" in path:
+                self._send_json(404, {"errcode": "M_NOT_FOUND", "error": "Not found"})
+                return
+
+            if path.rstrip("/") == "/_matrix/client/v3/pushrules":
+                self._send_json(200, {"global": {"override": [], "content": [], "room": [], "sender": [], "underride": []}})
+                return
+
+            if path.startswith("/_matrix/client/v3/profile/"):
+                self._send_json(200, {"displayname": "Alice"})
+                return
+
+            if path == "/_matrix/client/v3/joined_rooms":
+                self._send_json(200, {"joined_rooms": ["!eng:localhost"]})
+                return
+
+            if path.startswith("/_matrix/client/v3/rooms/") and path.endswith("/members"):
+                self._send_json(200, {"chunk": [{"event_id": "$st2", "sender": "@alice:localhost", "origin_server_ts": 1700000000001, "type": "m.room.member", "state_key": "@alice:localhost", "content": {"membership": "join", "displayname": "Alice"}}]})
+                return
+
+            if path.startswith("/_matrix/"):
                 self._send_json(404, {"errcode": "M_NOT_FOUND", "error": "Not found"})
                 return
 
@@ -441,6 +501,7 @@ def _make_handler(state: MockState):
                     })
                     return
                 with state.lock:
+                    pinned = list(state.matrix_pinned)
                     events = list(state.matrix_events)
                 self._send_json(200, {
                     "pos": f"pos_{state.next_id()}",
@@ -453,7 +514,8 @@ def _make_handler(state: MockState):
                             "required_state": [
                                 {"event_id": "$st1", "sender": "@alice:localhost", "origin_server_ts": 1700000000000, "type": "m.room.name", "state_key": "", "content": {"name": "Engineering"}},
                                 {"event_id": "$st2", "sender": "@alice:localhost", "origin_server_ts": 1700000000001, "type": "m.room.member", "state_key": "@alice:localhost", "content": {"membership": "join", "displayname": "Alice"}},
-                                {"event_id": "$st3", "sender": "@alice:localhost", "origin_server_ts": 1700000000002, "type": "m.room.power_levels", "state_key": "", "content": {"users_default": 50, "events": {"m.room.pinned_events": 50}}},
+                                {"event_id": "$st3", "sender": "@alice:localhost", "origin_server_ts": 1700000000002, "type": "m.room.power_levels", "state_key": "", "content": {"users_default": 50, "redact": 50, "events": {"m.room.pinned_events": 50, "m.room.redaction": 50}}},
+                                {"event_id": "$st4", "sender": "@alice:localhost", "origin_server_ts": 1700000000003, "type": "m.room.pinned_events", "state_key": "", "content": {"pinned": pinned}},
                             ],
                             "timeline": events,
                         }
@@ -482,15 +544,57 @@ def _make_handler(state: MockState):
                         "session": "ltb_uia_deactivate",
                     })
                     return
+                if auth.get("password") not in (None, "", "ltbpass123"):
+                    self._send_json(401, {
+                        "errcode": "M_FORBIDDEN",
+                        "error": "Invalid password",
+                        "flows": [{"stages": ["m.login.password"]}],
+                        "params": {},
+                        "session": "ltb_uia_deactivate",
+                    })
+                    return
                 with state.lock:
                     state.deactivated = True
                 self._send_json(200, {"id_server_unbind_result": "success"})
                 return
 
-            if path in ("/_matrix/client/v3/keys/device_signing/upload", "/_matrix/client/v3/keys/query"):
+            if path == "/_matrix/client/v3/keys/device_signing/upload":
+                auth = body.get("auth") or {}
+                if not auth:
+                    self._send_json(401, {
+                        "flows": [{"stages": ["m.login.password"]}],
+                        "params": {},
+                        "session": "ltb_uia_reset",
+                    })
+                    return
+                if auth.get("password") not in (None, "", "ltbpass123"):
+                    self._send_json(401, {
+                        "errcode": "M_FORBIDDEN",
+                        "error": "Invalid password",
+                        "flows": [{"stages": ["m.login.password"]}],
+                        "params": {},
+                        "session": "ltb_uia_reset",
+                    })
+                    return
                 with state.lock:
                     state.identity_reset_count += 1
                 self._send_json(200, {"master_key": {}, "device_keys": {}})
+                return
+
+            if path == "/_matrix/client/v3/keys/query":
+                self._send_json(200, {"master_key": {}, "device_keys": {}})
+                return
+
+            if path == "/_matrix/client/v3/keys/upload":
+                self._send_json(200, {"one_time_key_counts": {"signed_curve25519": 50}})
+                return
+
+            if path == "/_matrix/client/v3/keys/claim":
+                self._send_json(200, {"one_time_keys": {}, "failures": {}})
+                return
+
+            if path == "/_matrix/client/v3/keys/signatures/upload":
+                self._send_json(200, {"failures": {}})
                 return
 
             if path.endswith("/send/m.room.message"):
@@ -526,6 +630,10 @@ def _make_handler(state: MockState):
             fault = self._check_fault(path)
             if fault is not None:
                 self._send_json(fault, {"errcode": "M_UNKNOWN", "error": f"Injected fault {fault}"})
+                return
+
+            if "/sendToDevice/" in path:
+                self._send_json(200, {})
                 return
 
             if "/state/m.room.pinned_events" in path:

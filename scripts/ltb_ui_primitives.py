@@ -247,13 +247,13 @@ class HarmonyUiDriver:
         _rows, pt = self.scroll_until_visible(lambda r: center_of_text(r, needle, exact=exact), tag)
         return self.tap(pt, wait_s)
 
-    def click_any_text_scrolling(self, candidates: list[str], tag: str, wait_s: float = 0.8, exact: bool = False) -> str | None:
+    def click_any_text_scrolling(self, candidates: list[str], tag: str, wait_s: float = 0.8, exact: bool = False, max_scrolls: int = 3) -> str | None:
         rows = self.dump(f"{tag}_0")
         for cand in candidates:
             pt = center_of_text(rows, cand, exact=exact)
             if pt is not None and self.tap(pt, wait_s):
                 return cand
-        for idx in range(1, 3):
+        for idx in range(1, max_scrolls + 1):
             self.swipe_up()
             rows = self.dump(f"{tag}_up{idx}")
             for cand in candidates:
@@ -266,13 +266,13 @@ class HarmonyUiDriver:
         _rows, pt = self.scroll_until_visible(lambda r: center_of_id(r, id_key), tag)
         return self.tap(pt, wait_s)
 
-    def click_any_id_scrolling(self, id_keys: list[str], tag: str, wait_s: float = 0.8) -> str | None:
+    def click_any_id_scrolling(self, id_keys: list[str], tag: str, wait_s: float = 0.8, max_scrolls: int = 3) -> str | None:
         rows = self.dump(f"{tag}_0")
         for k in id_keys:
             pt = center_of_id(rows, k)
             if pt is not None and self.tap(pt, wait_s):
                 return k
-        for idx in range(1, 3):
+        for idx in range(1, max_scrolls + 1):
             self.swipe_up()
             rows = self.dump(f"{tag}_up{idx}")
             for k in id_keys:
@@ -301,7 +301,7 @@ class HarmonyUiDriver:
         wait_s: float = 0.5,
         hide_ime: bool = True,
     ) -> bool:
-        _rows, pt = self.scroll_until_visible(lambda r: center_of_hint(r, hint_needle), tag)
+        _rows, pt = self.scroll_until_visible(lambda r: center_of_id(r, hint_needle) or center_of_hint(r, hint_needle), tag)
         if pt is None:
             return False
         self.cmd("shell", "uitest", "uiInput", "click", str(pt[0]), str(pt[1]))
@@ -309,7 +309,9 @@ class HarmonyUiDriver:
         if self.dismiss_system_popups(tag=f"{tag}_ime"):
             self.cmd("shell", "uitest", "uiInput", "click", str(pt[0]), str(pt[1]))
             time.sleep(0.25)
-        self.cmd("shell", "uitest", "uiInput", "inputText", str(pt[0]), str(pt[1]), text)
+        rows2 = self.dump(f"{tag}_postclick")
+        pt2 = center_of_id(rows2, hint_needle) or center_of_hint(rows2, hint_needle) or pt
+        self.cmd("shell", "uitest", "uiInput", "inputText", str(pt2[0]), str(pt2[1]), text)
         time.sleep(wait_s)
         if hide_ime:
             self.hide_keyboard()

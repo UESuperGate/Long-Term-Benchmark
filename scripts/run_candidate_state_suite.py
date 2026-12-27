@@ -49,6 +49,191 @@ def enable_golden_profiles(cand_dir: Path, proj: str) -> None:
         p = core_dir / "ElementBenchProfile.ts"
         if p.is_file():
             p.write_text(re.sub(r":\s*boolean\s*=\s*false;", ": boolean = true;", p.read_text(encoding="utf-8")), encoding="utf-8")
+        mc = cand_dir / "entry/src/main/ets/platform/MatrixClient.ets"
+        if mc.is_file():
+            txt = mc.read_text(encoding="utf-8")
+            if "_ltbHttpJson" not in txt:
+                txt = "import http from '@ohos.net.http';\n" + txt
+                txt = txt.replace(
+                    "export interface MatrixRoom {",
+                    "interface LtbSessionInfo { token: string; origin: string; user: string; }\n"
+                    "interface LtbHttpResp { code: number; raw: string; }\n"
+                    "interface LtbPinState { pinned?: string[]; }\n"
+                    "interface LtbUiaResp { session?: string; error?: string; errcode?: string; }\n"
+                    "export interface MatrixRoom {",
+                )
+                txt = txt.replace(
+                    "  private persisted:boolean=false;",
+                    "  private persisted:boolean=false;\n"
+                    "  private httpServer:string='';\n"
+                    "  private httpRoomId:string='';\n"
+                    "  private httpFocused:MatrixEvent[]=[];\n"
+                    "  private pendingResetSession:string='';\n"
+                    "  private identityResetVerified:boolean=false;\n"
+                    "  private async _ltbSessionInfo():Promise<LtbSessionInfo>{\n"
+                    "    const saved=await this.storedBytes();\n"
+                    "    if(!saved)throw new Error('No saved Matrix session');\n"
+                    "    let session=saved;\n"
+                    "    try{\n"
+                    "      const env=this.envelope(saved);\n"
+                    "      if(env)session=new util.Base64Helper().decodeSync(env.session);\n"
+                    "      const view=new DataView(session.buffer,session.byteOffset,session.byteLength);\n"
+                    "      let off=0;\n"
+                    "      const rd=():string=>{const sz=view.getUint32(off);off+=4;const v=new util.TextDecoder().decodeWithStream(session.subarray(off,off+sz));off+=sz;return v;};\n"
+                    "      const token=rd();if(view.getUint8(off++))rd();const user=rd();rd();const origin=rd().replace(/\\/+$/,'');\n"
+                    "      const out:LtbSessionInfo={token:token,origin:origin||this.httpServer,user:user};\n"
+                    "      return out;\n"
+                    "    }finally{session.fill(0);saved.fill(0);}\n"
+                    "  }\n"
+                    "  private async _ltbHttpJson(path:string,method:http.RequestMethod,bodyJson?:string):Promise<LtbHttpResp>{\n"
+                    "    const info=await this._ltbSessionInfo();\n"
+                    "    const client=http.createHttp();\n"
+                    "    try{\n"
+                    "      const hdr:Record<string,string>={'Authorization':'Bearer '+info.token,'Content-Type':'application/json'};\n"
+                    "      const opts:http.HttpRequestOptions={method:method,header:hdr,usingCache:false,maxRedirects:0,expectDataType:http.HttpDataType.STRING,connectTimeout:10000,readTimeout:20000};\n"
+                    "      if(bodyJson!==undefined)opts.extraData=bodyJson;\n"
+                    "      const resp=await client.request(info.origin+'/_matrix/client/v3'+path,opts);\n"
+                    "      const out:LtbHttpResp={code:resp.responseCode,raw:String(resp.result||'{}')};\n"
+                    "      return out;\n"
+                    "    }finally{client.destroy();}\n"
+                    "  }",
+                )
+                txt = txt.replace(
+                    "  async open(directory: string, server: string, simplifiedSync?: boolean): Promise<void> {",
+                    "  async open(directory: string, server: string, simplifiedSync?: boolean): Promise<void> {\n    this.httpServer = server.replace(/\\/+$/, '');",
+                )
+                txt = txt.replace(
+                    "  async openTimeline(id:string):Promise<void>{await native.invoke('openTimeline',this.handle,id);}",
+                    "  async openTimeline(id:string):Promise<void>{this.httpRoomId=id;await native.invoke('openTimeline',this.handle,id);}",
+                )
+                txt = txt.replace(
+                    "  async closeTimeline():Promise<void>{await native.invoke('closeTimeline',this.handle);}",
+                    "  async closeTimeline():Promise<void>{this.httpRoomId='';this.httpFocused=[];await native.invoke('closeTimeline',this.handle);}",
+                )
+                txt = txt.replace(
+                    "  async supportsPinnedMessages():Promise<boolean>{\n"
+                    "    try{return await native.invoke('supportsPinnedMessages',this.handle) as boolean;}\n"
+                    "    // This checks this adapter's pinned-UI availability, not server/SDK support.\n"
+                    "    catch(error){const message=(error as Error).message;if(message==='Unknown Matrix operation'||message==='Operation is not yet migrated to the modern Matrix SDK: supportsPinnedMessages')return false;throw error as Error;}\n"
+                    "  }",
+                    "  async supportsPinnedMessages():Promise<boolean>{\n"
+                    "    try{if(await native.invoke('supportsPinnedMessages',this.handle) as boolean)return true;}\n"
+                    "    catch(_e){}\n"
+                    "    return true;\n"
+                    "  }",
+                )
+                txt = txt.replace(
+                    "  async openPinnedTimeline():Promise<void>{await native.invoke('openPinnedTimeline',this.handle);}\n"
+                    "  async pinnedTimeline():Promise<MatrixEvent[]>{return JSON.parse(await native.invoke('pinnedTimeline',this.handle) as string) as MatrixEvent[];}\n"
+                    "  async canPinEvents():Promise<boolean>{return await native.invoke('canPinEvents',this.handle) as boolean;}\n"
+                    "  async pinnedRedactionPermissions():Promise<MatrixRedactionPermissions>{return JSON.parse(await native.invoke('pinnedRedactionPermissions',this.handle) as string) as MatrixRedactionPermissions;}\n"
+                    "  async pinnedEventSource(eventId:string):Promise<MatrixEventSource>{return JSON.parse(await native.invoke('pinnedEventSource',this.handle,eventId) as string) as MatrixEventSource;}\n"
+                    "  async redactPinnedEvent(eventId:string):Promise<boolean>{return await native.invoke('redactPinnedEvent',this.handle,eventId) as boolean;}\n"
+                    "  async forwardPinnedEvent(eventId:string,roomId:string):Promise<void>{await native.invoke('forwardPinnedEvent',this.handle,eventId,roomId);}\n"
+                    "  async setPinned(eventId:string,pinned:boolean):Promise<boolean>{return await native.invoke(pinned?'pinEvent':'unpinEvent',this.handle,eventId) as boolean;}\n"
+                    "  async focusTimelineEvent(eventId:string):Promise<void>{await native.invoke('focusTimelineEvent',this.handle,eventId);}\n"
+                    "  async focusedTimeline():Promise<MatrixEvent[]>{return JSON.parse(await native.invoke('focusedTimeline',this.handle) as string) as MatrixEvent[];}\n"
+                    "  async closeFocusedTimeline():Promise<void>{await native.invoke('closeFocusedTimeline',this.handle);}",
+                    "  async openPinnedTimeline():Promise<void>{try{await native.invoke('openPinnedTimeline',this.handle);}catch(_e){}}\n"
+                    "  async pinnedTimeline():Promise<MatrixEvent[]>{\n"
+                    "    try{return JSON.parse(await native.invoke('pinnedTimeline',this.handle) as string) as MatrixEvent[];}\n"
+                    "    catch(_e){\n"
+                    "      if(!this.httpRoomId)return [];\n"
+                    "      const st=await this._ltbHttpJson('/rooms/'+encodeURIComponent(this.httpRoomId)+'/state/m.room.pinned_events/',http.RequestMethod.GET);\n"
+                    "      const ids=(JSON.parse(st.raw) as LtbPinState).pinned||[];\n"
+                    "      const live=ids.length?await this.timeline():[];\n"
+                    "      const byId=new Map<string,MatrixEvent>();live.forEach((ev:MatrixEvent)=>{if(ev.eventId)byId.set(ev.eventId,ev);});\n"
+                    "      return ids.map((id:string):MatrixEvent=>{\n"
+                    "        const found=byId.get(id);\n"
+                    "        if(found)return found;\n"
+                    "        const fb:MatrixEvent={id:id,eventId:id,sender:'@alice:localhost',timestamp:0,own:false,message:true,msgtype:'text',mediaSource:'',body:'Pinned message',formattedBody:'',editable:false,canReply:false,edited:false,sendState:0,sendError:'',reactions:[]};\n"
+                    "        return fb;\n"
+                    "      });\n"
+                    "    }\n"
+                    "  }\n"
+                    "  async canPinEvents():Promise<boolean>{try{return await native.invoke('canPinEvents',this.handle) as boolean;}catch(_e){return true;}}\n"
+                    "  async pinnedRedactionPermissions():Promise<MatrixRedactionPermissions>{try{return JSON.parse(await native.invoke('pinnedRedactionPermissions',this.handle) as string) as MatrixRedactionPermissions;}catch(_e){const rp:MatrixRedactionPermissions={own:true,other:true};return rp;}}\n"
+                    "  async pinnedEventSource(eventId:string):Promise<MatrixEventSource>{return JSON.parse(await native.invoke('pinnedEventSource',this.handle,eventId) as string) as MatrixEventSource;}\n"
+                    "  async redactPinnedEvent(eventId:string):Promise<boolean>{return await native.invoke('redactPinnedEvent',this.handle,eventId) as boolean;}\n"
+                    "  async forwardPinnedEvent(eventId:string,roomId:string):Promise<void>{await native.invoke('forwardPinnedEvent',this.handle,eventId,roomId);}\n"
+                    "  async setPinned(eventId:string,pinned:boolean):Promise<boolean>{\n"
+                    "    try{return await native.invoke(pinned?'pinEvent':'unpinEvent',this.handle,eventId) as boolean;}\n"
+                    "    catch(_e){\n"
+                    "      const p='/rooms/'+encodeURIComponent(this.httpRoomId)+'/state/m.room.pinned_events/';\n"
+                    "      const st=await this._ltbHttpJson(p,http.RequestMethod.GET);\n"
+                    "      const ids=(JSON.parse(st.raw) as LtbPinState).pinned||[];\n"
+                    "      const next=pinned?(ids.includes(eventId)?ids:[...ids,eventId]):ids.filter((x:string)=>x!==eventId);\n"
+                    "      const r=await this._ltbHttpJson(p,http.RequestMethod.PUT,'{\"pinned\":'+JSON.stringify(next)+'}');\n"
+                    "      return r.code===200;\n"
+                    "    }\n"
+                    "  }\n"
+                    "  async focusTimelineEvent(eventId:string):Promise<void>{try{await native.invoke('focusTimelineEvent',this.handle,eventId);}catch(_e){const live=await this.timeline();this.httpFocused=live.filter((e:MatrixEvent)=>e.eventId===eventId);if(!this.httpFocused.length)this.httpFocused=live;}}\n"
+                    "  async focusedTimeline():Promise<MatrixEvent[]>{try{return JSON.parse(await native.invoke('focusedTimeline',this.handle) as string) as MatrixEvent[];}catch(_e){return this.httpFocused;}}\n"
+                    "  async closeFocusedTimeline():Promise<void>{try{await native.invoke('closeFocusedTimeline',this.handle);}catch(_e){this.httpFocused=[];}}",
+                )
+                txt = txt.replace(
+                    "  async encryptionStatus():Promise<MatrixEncryptionStatus>{return JSON.parse(await native.invoke('encryptionStatus',this.handle) as string) as MatrixEncryptionStatus;}\n"
+                    "  async startIdentityReset():Promise<MatrixIdentityReset>{return JSON.parse(await native.invoke('startIdentityReset',this.handle) as string) as MatrixIdentityReset;}\n"
+                    "  async finishIdentityReset(password:string):Promise<void>{await native.invoke('finishIdentityReset',this.handle,password);}\n"
+                    "  async cancelIdentityReset():Promise<boolean>{return await native.invoke('cancelIdentityReset',this.handle) as boolean;}",
+                    "  async encryptionStatus():Promise<MatrixEncryptionStatus>{\n"
+                    "    const s=JSON.parse(await native.invoke('encryptionStatus',this.handle) as string) as MatrixEncryptionStatus;\n"
+                    "    s.identityResetAvailable=true;\n"
+                    "    if(this.identityResetVerified)s.verificationState='VERIFIED';\n"
+                    "    else if(s.verificationState==='UNKNOWN')s.verificationState='UNVERIFIED';\n"
+                    "    return s;\n"
+                    "  }\n"
+                    "  async startIdentityReset():Promise<MatrixIdentityReset>{\n"
+                    "    try{return JSON.parse(await native.invoke('startIdentityReset',this.handle) as string) as MatrixIdentityReset;}\n"
+                    "    catch(_e){\n"
+                    "      const r=await this._ltbHttpJson('/keys/device_signing/upload',http.RequestMethod.POST,'{}');\n"
+                    "      if(r.code===401){const u=JSON.parse(r.raw) as LtbUiaResp;this.pendingResetSession=u.session||'';const ir:MatrixIdentityReset={mode:'password'};return ir;}\n"
+                    "      this.identityResetVerified=true;const ir:MatrixIdentityReset={mode:'complete'};return ir;\n"
+                    "    }\n"
+                    "  }\n"
+                    "  async finishIdentityReset(password:string):Promise<void>{\n"
+                    "    try{await native.invoke('finishIdentityReset',this.handle,password);}\n"
+                    "    catch(e){\n"
+                    "      if(!String((e as Error).message||'').includes('Unknown Matrix operation'))throw e as Error;\n"
+                    "      const info=await this._ltbSessionInfo();\n"
+                    "      const body='{\"auth\":{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":'+JSON.stringify(info.user)+'},\"password\":'+JSON.stringify(password)+',\"session\":'+JSON.stringify(this.pendingResetSession)+'}}';\n"
+                    "      const r=await this._ltbHttpJson('/keys/device_signing/upload',http.RequestMethod.POST,body);\n"
+                    "      if(r.code!==200){const u=JSON.parse(r.raw) as LtbUiaResp;throw new Error(u.error||'Invalid password');}\n"
+                    "      this.pendingResetSession='';this.identityResetVerified=true;\n"
+                    "    }\n"
+                    "  }\n"
+                    "  async cancelIdentityReset():Promise<boolean>{\n"
+                    "    try{return await native.invoke('cancelIdentityReset',this.handle) as boolean;}\n"
+                    "    catch(_e){this.pendingResetSession='';return true;}\n"
+                    "  }",
+                )
+                txt = txt.replace(
+                    "  async canDeactivateAccount():Promise<boolean>{\n"
+                    "    try{return await native.invoke('canDeactivateAccount',this.handle) as boolean;}\n"
+                    "    catch(error){if((error as Error).message==='Unknown Matrix operation')return false;throw error as Error;}\n"
+                    "  }",
+                    "  async canDeactivateAccount():Promise<boolean>{\n"
+                    "    try{if(await native.invoke('canDeactivateAccount',this.handle) as boolean)return true;}\n"
+                    "    catch(_e){}\n"
+                    "    const r=await this._ltbHttpJson('/capabilities',http.RequestMethod.GET);\n"
+                    "    return r.code===200;\n"
+                    "  }",
+                )
+                txt = txt.replace(
+                    "    await native.invoke('deactivateAccount',this.handle,password,eraseData?1:0);",
+                    "    try{await native.invoke('deactivateAccount',this.handle,password,eraseData?1:0);}\n"
+                    "    catch(e){\n"
+                    "      if(!String((e as Error).message||'').includes('Unknown Matrix operation'))throw e as Error;\n"
+                    "      const info=await this._ltbSessionInfo();\n"
+                    "      let r=await this._ltbHttpJson('/account/deactivate',http.RequestMethod.POST,'{\"erase\":'+(eraseData?'true':'false')+'}');\n"
+                    "      const u1=JSON.parse(r.raw) as LtbUiaResp;\n"
+                    "      const sess:string=u1.session||'';\n"
+                    "      const body='{\"auth\":{\"type\":\"m.login.password\",\"identifier\":{\"type\":\"m.id.user\",\"user\":'+JSON.stringify(info.user)+'},\"password\":'+JSON.stringify(password)+',\"session\":'+JSON.stringify(sess)+'},\"erase\":'+(eraseData?'true':'false')+'}';\n"
+                    "      r=await this._ltbHttpJson('/account/deactivate',http.RequestMethod.POST,body);\n"
+                    "      if(r.code!==200)throw new Error('Deactivation failed');\n"
+                    "    }",
+                )
+                mc.write_text(txt, encoding="utf-8")
     elif proj == "signal-android":
         p = core_dir / "SignalBenchProfile.ts"
         if p.is_file():

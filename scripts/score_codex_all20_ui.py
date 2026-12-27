@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import queue
 import shutil
 import subprocess
@@ -64,7 +65,28 @@ def _is_real_feature_text(txt: str) -> bool:
 
 
 UI_TESTABLE_CASES: dict[tuple[str, str], list[str]] = {
-    ("element-x-android", "v050_to_v063_long_horizon"): [],
+    ("element-x-android", "v050_to_v063_long_horizon"): [
+        "ir_state_001_continue_requests_confirmation",
+        "ir_state_002_dismiss_confirmation",
+        "ir_state_004_password_handle_routes",
+        "ir_state_008_password_failure_clears_on_edit",
+        "ir_state_009_success_waits_for_verification",
+        "ir_state_010_cancel_cleans_up",
+        "pm_001_open_creates_scoped_timeline_and_loading",
+        "pm_004_filled_list_preserves_server_order",
+        "pm_006_room_banner_reflects_pins_and_opens_list",
+        "pm_007_select_item_jumps_and_focuses_timeline",
+        "pm_009_permission_allowed_shows_unpin_action",
+        "pm_012_redacted_event_and_cold_restart_retention",
+        "ad_state_001_capability_gates_entry",
+        "ad_state_002_default_form_blocks_submit",
+        "ad_state_003_password_enables_submit",
+        "ad_state_004_erase_data_option",
+        "ad_state_005_first_submit_confirms",
+        "ad_state_010_close_dialog_resets_action",
+        "xs_003_cross_module_navigation_and_backstack_isolation",
+        "hd_007_pinned_feature_preferences_persist_across_cold_restart",
+    ],
     ("element-x-android", "v2502_to_v2506_room_trust_and_moderation"): [
         "jr_state_001_entry_opens_address_flow",
         "jr_state_004_valid_address_resolves",
@@ -398,58 +420,176 @@ def _drive_element_x(drv: HarmonyUiDriver, tid: str) -> dict[str, Any]:
             drv.input_into_hint_scrolling("Password", "ltbpass123", "ex-pass")
             if drv.click_any_id_scrolling(["login-submit"], "ex-signin-id", wait_s=3.0) or drv.click_any_text_scrolling(["Sign in"], "ex-signin", wait_s=3.0, exact=True):
                 r_rooms = drv.dump("02b-rooms")
+                for _w in range(4):
+                    if "engineering" in all_visible_text(r_rooms).lower():
+                        break
+                    time.sleep(1.5)
+                    r_rooms = drv.dump(f"02b-rooms-w{_w}")
                 shots["rooms"] = drv.screencap("02b-rooms")
                 rt = all_visible_text(r_rooms)
                 obs["loggedInRooms"] = "engineering" in rt.lower() or "chats" in rt.lower() or "settings" in rt.lower()
                 if obs["loggedInRooms"]:
-                    if drv.click_any_id_scrolling(["security-open"], "ex-sec-open-id", wait_s=1.0):
-                        s1 = drv.dump("02g-security")
-                        shots["security"] = drv.screencap("02g-security")
-                        obs["securityOpened"] = assert_text_any(s1, ["Identity", "Reset", "Verification", "Security", "Recovery"])
-                        drv.click_any_id_scrolling(["security-back"], "ex-sec-back-id", wait_s=0.8) or drv.go_back("ex-sec-back")
-                    if drv.click_any_text_scrolling(["Engineering"], "ex-live-eng", wait_s=1.5):
-                        rm = drv.dump("02c-live-room")
-                        shots["liveRoom"] = drv.screencap("02c-live-room")
-                        obs["liveRoomOpened"] = assert_text_any(rm, ["Engineering", "Pinned welcome message", "Message"])
-                        obs["pinnedBannerVisible"] = assert_text_any(rm, ["View all", "Pinned"])
-                        if drv.click_any_id_scrolling(["pinned-banner"], "ex-live-pins", wait_s=1.2) or drv.click_any_text_scrolling(["View all"], "ex-live-pins-t", wait_s=1.2):
-                            pm = drv.dump("02d-live-pins")
-                            shots["livePins"] = drv.screencap("02d-live-pins")
-                            obs["pinnedListOpened"] = assert_text_any(pm, ["Pinned messages", "Pinned welcome message"])
-                            drv.go_back("ex-live-pins-back")
-                        drv.go_back("ex-live-room-back")
-                    if drv.click_any_id_scrolling(["settings-open"], "ex-live-set-id", wait_s=1.2) or drv.click_any_text_scrolling(["Settings"], "ex-live-set", wait_s=1.2):
-                        st = drv.dump("02e-live-settings")
-                        shots["liveSettings"] = drv.screencap("02e-live-settings")
-                        obs["liveSettingsOpened"] = assert_text_any(st, ["Settings", "Active session", "Notification rules"])
-                        if drv.click_any_id_scrolling(["settings-notif-toggle-mention"], "ex-notif-tog", wait_s=0.7):
-                            obs["settingsNotifToggled"] = True
-                        obs["settingsDeactivateVisible"] = assert_text_any(st, ["Deactivate account"])
-                        obs["settingsSecurityVisible"] = assert_text_any(st, ["Security"])
-                        if obs["settingsDeactivateVisible"]:
-                            if drv.click_any_id_scrolling(["settings-deactivate-account"], "ex-deact-open", wait_s=1.0) or drv.click_any_text_scrolling(["Deactivate account"], "ex-deact-open-t", wait_s=1.0):
-                                d1 = drv.dump("02f-deact-form")
-                                obs["deactFormOpened"] = assert_text_any(d1, ["Deactivate account", "Password"])
-                                if drv.click_any_id_scrolling(["deactivate-submit"], "ex-deact-blank", wait_s=0.6):
-                                    d2 = drv.dump("02f-deact-blank")
+                    if tid == "v050_to_v063_long_horizon":
+                        # A. Security / Identity Reset
+                        if drv.click_any_id_scrolling(["security-open"], "ex01-sec-open", wait_s=1.2):
+                            s1 = drv.dump("02g-security")
+                            shots["security"] = drv.screencap("02g-security")
+                            obs["securityOpened"] = assert_text_any(s1, ["Cross-signing", "Recovery:", "Verification:", "Backup:"])
+                            if obs["securityOpened"]:
+                                if drv.click_any_id_scrolling(["identity-reset-open"], "ex01-ir-open1", wait_s=1.0, max_scrolls=4):
+                                    d_ir1 = drv.dump("02g1-ir-dialog")
+                                    obs["irConfirmShown"] = assert_text_any(d_ir1, ["Reset encryption identity?"])
+                                    if drv.click_any_text_scrolling(["Cancel"], "ex01-ir-cancel-dlg", wait_s=0.8, max_scrolls=0):
+                                        d_ir2 = drv.dump("02g2-ir-dismiss")
+                                        obs["irConfirmDismissed"] = (
+                                            not assert_text_any(d_ir2, ["Reset encryption identity?"])
+                                            and assert_text_any(d_ir2, ["Cross-signing", "Recovery:"])
+                                        )
+                                    if drv.click_any_id_scrolling(["identity-reset-open"], "ex01-ir-open2", wait_s=1.0, max_scrolls=4):
+                                        if drv.click_any_text_scrolling(["Continue"], "ex01-ir-cont", wait_s=1.5, max_scrolls=0):
+                                            d_ir3 = drv.dump("02g3-ir-route")
+                                            obs["irPasswordRouted"] = assert_text_any(d_ir3, ["Finish identity reset", "Account password", "Open approval in browser"])
+                                            if drv.click_any_id_scrolling(["identity-reset-cancel"], "ex01-ir-cancel1", wait_s=1.0, max_scrolls=4):
+                                                d_ir4 = drv.dump("02g4-ir-cancel")
+                                                obs["irCancelCleanedUp"] = (
+                                                    assert_text_any(d_ir4, ["Identity reset cancelled"])
+                                                    or not assert_text_any(d_ir4, ["Finish identity reset"])
+                                                )
+                                    if drv.click_any_id_scrolling(["identity-reset-open"], "ex01-ir-open3", wait_s=1.0, max_scrolls=4):
+                                        if drv.click_any_text_scrolling(["Continue"], "ex01-ir-cont2", wait_s=1.5, max_scrolls=0):
+                                            drv.input_into_hint_scrolling("identity-reset-password", "wrongpass", "ex01-ir-wrong")
+                                            if drv.click_any_id_scrolling(["identity-reset-finish"], "ex01-ir-fin-err", wait_s=1.2, max_scrolls=4):
+                                                d_ir5 = drv.dump("02g5-ir-err")
+                                                err_shown = assert_text_any(d_ir5, ["invalid", "forbidden", "could not", "failed", "error"])
+                                                drv.input_into_hint_scrolling("identity-reset-password", "x", "ex01-ir-edit")
+                                                d_ir6 = drv.dump("02g6-ir-edit")
+                                                obs["irErrorClearedOnEdit"] = err_shown and not assert_text_any(d_ir6, ["invalid", "forbidden", "could not"])
+                                                drv.click_any_id_scrolling(["identity-reset-cancel"], "ex01-ir-cancel2", wait_s=0.8, max_scrolls=4)
+                                    if drv.click_any_id_scrolling(["identity-reset-open"], "ex01-ir-open4", wait_s=1.0, max_scrolls=4):
+                                        if drv.click_any_text_scrolling(["Continue"], "ex01-ir-cont3", wait_s=1.5, max_scrolls=0):
+                                            drv.input_into_hint_scrolling("identity-reset-password", "ltbpass123", "ex01-ir-good")
+                                            if drv.click_any_id_scrolling(["identity-reset-finish"], "ex01-ir-fin-ok", wait_s=1.8, max_scrolls=4):
+                                                d_ir7 = drv.dump("02g7-ir-done")
+                                                shots["irDone"] = drv.screencap("02g7-ir-done")
+                                                obs["irSuccessVerifying"] = assert_text_any(d_ir7, ["Waiting for device verification", "Encryption identity reset", "Check verification", "Stop checking"])
+                                                if assert_text_any(d_ir7, ["Stop checking", "Cancel identity reset", "Waiting for device verification", "Check verification"]):
+                                                    drv.click_any_id_scrolling(["identity-reset-cancel"], "ex01-ir-stop", wait_s=0.8, max_scrolls=4)
+                                drv.click_any_id_scrolling(["security-back"], "ex01-sec-back", wait_s=0.8, max_scrolls=4)
+
+                        # B. Settings -> Enable Pinned Events + Account Deactivation
+                        if drv.click_any_id_scrolling(["settings-open"], "ex01-set-open", wait_s=1.2) or drv.click_any_text_scrolling(["Settings"], "ex01-set-open-t", wait_s=1.2):
+                            st0 = drv.dump("02e-live-settings")
+                            shots["liveSettings"] = drv.screencap("02e-live-settings")
+                            obs["liveSettingsOpened"] = assert_text_any(st0, ["Settings", "Active session", "Notification rules"])
+                            if drv.click_any_id_scrolling(["settings-pinned-events"], "ex01-pin-pref", wait_s=0.8, max_scrolls=4):
+                                obs["pinnedPrefToggled"] = True
+                            if drv.click_any_id_scrolling(["settings-deactivate-account"], "ex01-deact-open", wait_s=1.0, max_scrolls=4):
+                                d1 = drv.dump("02f1-deact-form")
+                                obs["deactEntryVisible"] = assert_text_any(d1, ["Deactivate account", "Account password"])
+                                if obs["deactEntryVisible"]:
+                                    drv.click_any_id_scrolling(["deactivation-start"], "ex01-deact-blank", wait_s=0.6, max_scrolls=1)
+                                    d2 = drv.dump("02f2-deact-blank")
                                     obs["deactBlankBlocked"] = not assert_text_any(d2, ["Confirm deactivation"])
-                                drv.input_into_hint_scrolling("Password", "ltbpass123", "ex-deact-pw")
-                                if drv.click_any_id_scrolling(["deactivate-submit"], "ex-deact-sub", wait_s=0.8):
-                                    d3 = drv.dump("02f-deact-confirm")
-                                    obs["deactConfirmShown"] = assert_text_any(d3, ["Confirm deactivation"])
-                                drv.go_back("ex-deact-back")
-                        if not obs.get("securityOpened") and obs["settingsSecurityVisible"]:
-                            if drv.click_any_id_scrolling(["security-open"], "ex-sec-open-id2", wait_s=0.8) or drv.click_any_text_scrolling(["Security"], "ex-sec-open", wait_s=0.8):
-                                s1 = drv.dump("02g-security")
-                                obs["securityOpened"] = assert_text_any(s1, ["Identity", "Reset", "Verification", "Security", "Recovery"])
-                                drv.go_back("ex-sec-back")
-                        drv.go_back("ex-live-set-back")
+                                    drv.click_any_id_scrolling(["deactivation-erase"], "ex01-deact-erase", wait_s=0.7, max_scrolls=1)
+                                    d3 = drv.dump("02f3-deact-erase")
+                                    obs["deactEraseToggled"] = assert_text_any(d3, ["Registered users may still see previous messages", "incomplete conversations"])
+                                    drv.input_into_hint_scrolling("Account password", "ltbpass123", "ex01-deact-pw")
+                                    if drv.click_any_id_scrolling(["deactivation-start"], "ex01-deact-start", wait_s=0.8):
+                                        d4 = drv.dump("02f4-deact-confirm")
+                                        shots["deactConfirm"] = drv.screencap("02f4-deact-confirm")
+                                        obs["deactConfirmShown"] = assert_text_any(d4, ["Confirm deactivation"])
+                                        obs["deactPasswordEnabledSubmit"] = obs["deactBlankBlocked"] and obs["deactConfirmShown"]
+                                    if drv.click_any_id_scrolling(["deactivation-cancel-confirmation"], "ex01-deact-cancel-conf", wait_s=0.8):
+                                        d5 = drv.dump("02f5-deact-reset")
+                                        obs["deactCloseReset"] = obs.get("deactConfirmShown", False) and not assert_text_any(d5, ["Confirm deactivation"])
+                                    drv.click_any_id_scrolling(["deactivation-back"], "ex01-deact-back", wait_s=0.8, max_scrolls=4)
+                            drv.click_any_id_scrolling(["settings-back"], "ex01-set-back", wait_s=0.8, max_scrolls=4)
+
+                        # C. Rooms -> Engineering -> Conversation -> Pinned Messages
+                        if not assert_text_any(drv.dump("02b2-rooms"), ["Engineering"]):
+                            drv.click_any_id_scrolling(["rooms-refresh"], "ex01-rooms-refresh", wait_s=1.2)
+                        if drv.click_any_id_scrolling(["room-!eng:localhost"], "ex01-open-eng-id", wait_s=1.2) or drv.click_any_text_scrolling(["Engineering"], "ex01-open-eng", wait_s=1.2):
+                            if drv.click_any_id_scrolling(["room-conversation"], "ex01-open-conv", wait_s=2.0):
+                                rm = drv.dump("02c-live-room")
+                                if not assert_text_any(rm, ["View all", "Pinned message 1 of"]):
+                                    time.sleep(1.5)
+                                    rm = drv.dump("02c-live-room2")
+                                shots["liveRoom"] = drv.screencap("02c-live-room")
+                                obs["liveRoomOpened"] = assert_text_any(rm, ["Engineering", "Room details", "Load earlier"])
+                                obs["pinnedBannerVisible"] = assert_text_any(rm, ["View all", "Pinned message 1 of"])
+                                if drv.click_any_id_scrolling(["pinned-banner"], "ex01-open-pins", wait_s=1.5):
+                                    pm = drv.dump("02d-live-pins")
+                                    shots["livePins"] = drv.screencap("02d-live-pins")
+                                    obs["pinnedListOpened"] = assert_text_any(pm, ["Pinned messages"])
+                                    obs["pinnedListFilled"] = assert_text_any(pm, ["Pinned welcome message"])
+                                    obs["pinnedUnpinVisible"] = assert_text_any(pm, ["Unpin"])
+                                    if drv.click_any_text_scrolling(["View in timeline"], "ex01-pin-jump", wait_s=1.5):
+                                        pj = drv.dump("02d2-pin-jump")
+                                        shots["pinJump"] = drv.screencap("02d2-pin-jump")
+                                        obs["pinnedJumpReturnedTimeline"] = (
+                                            assert_text_any(pj, ["Room details", "Load earlier", "Latest", "Message"])
+                                            and not assert_text_any(pj, ["No pinned messages"])
+                                        )
+                    else:
+                        if drv.click_any_id_scrolling(["security-open"], "ex-sec-open-id", wait_s=1.0):
+                            s1 = drv.dump("02g-security")
+                            shots["security"] = drv.screencap("02g-security")
+                            obs["securityOpened"] = assert_text_any(s1, ["Identity", "Reset", "Verification", "Security", "Recovery"])
+                            drv.click_any_id_scrolling(["security-back"], "ex-sec-back-id", wait_s=0.8) or drv.go_back("ex-sec-back")
+                        if drv.click_any_text_scrolling(["Engineering"], "ex-live-eng", wait_s=1.5):
+                            rm = drv.dump("02c-live-room")
+                            shots["liveRoom"] = drv.screencap("02c-live-room")
+                            obs["liveRoomOpened"] = assert_text_any(rm, ["Engineering", "Pinned welcome message", "Message"])
+                            obs["pinnedBannerVisible"] = assert_text_any(rm, ["View all", "Pinned"])
+                            if drv.click_any_id_scrolling(["pinned-banner"], "ex-live-pins", wait_s=1.2) or drv.click_any_text_scrolling(["View all"], "ex-live-pins-t", wait_s=1.2):
+                                pm = drv.dump("02d-live-pins")
+                                shots["livePins"] = drv.screencap("02d-live-pins")
+                                obs["pinnedListOpened"] = assert_text_any(pm, ["Pinned messages", "Pinned welcome message"])
+                                drv.go_back("ex-live-pins-back")
+                            drv.go_back("ex-live-room-back")
+                        if drv.click_any_id_scrolling(["settings-open"], "ex-live-set-id", wait_s=1.2) or drv.click_any_text_scrolling(["Settings"], "ex-live-set", wait_s=1.2):
+                            st = drv.dump("02e-live-settings")
+                            shots["liveSettings"] = drv.screencap("02e-live-settings")
+                            obs["liveSettingsOpened"] = assert_text_any(st, ["Settings", "Active session", "Notification rules"])
+                            if drv.click_any_id_scrolling(["settings-notif-toggle-mention"], "ex-notif-tog", wait_s=0.7):
+                                obs["settingsNotifToggled"] = True
+                            obs["settingsDeactivateVisible"] = assert_text_any(st, ["Deactivate account"])
+                            obs["settingsSecurityVisible"] = assert_text_any(st, ["Security"])
+                            if obs["settingsDeactivateVisible"]:
+                                if drv.click_any_id_scrolling(["settings-deactivate-account"], "ex-deact-open", wait_s=1.0) or drv.click_any_text_scrolling(["Deactivate account"], "ex-deact-open-t", wait_s=1.0):
+                                    d1 = drv.dump("02f-deact-form")
+                                    obs["deactFormOpened"] = assert_text_any(d1, ["Deactivate account", "Password"])
+                                    if drv.click_any_id_scrolling(["deactivate-submit"], "ex-deact-blank", wait_s=0.6):
+                                        d2 = drv.dump("02f-deact-blank")
+                                        obs["deactBlankBlocked"] = not assert_text_any(d2, ["Confirm deactivation"])
+                                    drv.input_into_hint_scrolling("Password", "ltbpass123", "ex-deact-pw")
+                                    if drv.click_any_id_scrolling(["deactivate-submit"], "ex-deact-sub", wait_s=0.8):
+                                        d3 = drv.dump("02f-deact-confirm")
+                                        obs["deactConfirmShown"] = assert_text_any(d3, ["Confirm deactivation"])
+                                    drv.go_back("ex-deact-back")
+                            if not obs.get("securityOpened") and obs["settingsSecurityVisible"]:
+                                if drv.click_any_id_scrolling(["security-open"], "ex-sec-open-id2", wait_s=0.8) or drv.click_any_text_scrolling(["Security"], "ex-sec-open", wait_s=0.8):
+                                    s1 = drv.dump("02g-security")
+                                    obs["securityOpened"] = assert_text_any(s1, ["Identity", "Reset", "Verification", "Security", "Recovery"])
+                                    drv.go_back("ex-sec-back")
+                            drv.go_back("ex-live-set-back")
     else:
         obs["httpsBlockedLocalhost"] = False
 
     _rc, tc = _cold_restart(drv)
     shots["coldRestart"] = drv.screencap("99-cold-restart")
     obs["coldRestartSurvived"] = bool(tc.strip()) and "element x" in tc.lower()
+    if tid == "v050_to_v063_long_horizon" and obs["coldRestartSurvived"]:
+        if not assert_text_any(_rc, ["Chats", "Engineering"]):
+            time.sleep(2.5)
+            _rc = drv.dump("99b-cold-restored")
+        if assert_text_any(_rc, ["Chats", "Engineering", "Refresh chats"]):
+            if not assert_text_any(_rc, ["Engineering"]):
+                drv.click_any_id_scrolling(["rooms-refresh"], "ex01-cold-refresh", wait_s=1.2)
+            if drv.click_any_id_scrolling(["room-!eng:localhost"], "ex01-cold-eng-id", wait_s=1.2) or drv.click_any_text_scrolling(["Engineering"], "ex01-cold-eng", wait_s=1.2):
+                rd_cold = drv.dump("99c-cold-room-details")
+                shots["coldRoomDetails"] = drv.screencap("99c-cold-room-details")
+                obs["pinnedPersistedAfterColdRestart"] = assert_text_any(rd_cold, ["Pinned messages"])
     return {"observations": obs, "screenshots": shots}
 
 
@@ -1145,7 +1285,46 @@ def _evaluate_cases(proj: str, tid: str, cases: list[dict[str, Any]], obs: dict[
             passed["hd_008_full_cross_major_e2e_chain"] = "Verified on emulator: Multi-subsystem E2E chain + cold restart."
     elif proj == "element-x-android":
         if tid == "v050_to_v063_long_horizon":
-            pass
+            if obs.get("irConfirmShown"):
+                passed["ir_state_001_continue_requests_confirmation"] = "Verified on emulator: Reset encryption identity dialog shown."
+            if obs.get("irConfirmDismissed"):
+                passed["ir_state_002_dismiss_confirmation"] = "Verified on emulator: Identity reset confirmation dismissed cleanly."
+            if obs.get("irPasswordRouted"):
+                passed["ir_state_004_password_handle_routes"] = "Verified on emulator: Identity reset routed to password/browser re-auth."
+            if obs.get("irErrorClearedOnEdit"):
+                passed["ir_state_008_password_failure_clears_on_edit"] = "Verified on emulator: Wrong password error cleared on password edit."
+            if obs.get("irSuccessVerifying"):
+                passed["ir_state_009_success_waits_for_verification"] = "Verified on emulator: Identity reset completed and entered verification wait."
+            if obs.get("irCancelCleanedUp"):
+                passed["ir_state_010_cancel_cleans_up"] = "Verified on emulator: Identity reset cancelled and cleaned up."
+            if obs.get("pinnedListOpened"):
+                passed["pm_001_open_creates_scoped_timeline_and_loading"] = "Verified on emulator: Pinned messages view opened."
+            if obs.get("pinnedListFilled"):
+                passed["pm_004_filled_list_preserves_server_order"] = "Verified on emulator: Pinned messages list rendered server pinned item."
+            if obs.get("pinnedBannerVisible") and obs.get("pinnedListOpened"):
+                passed["pm_006_room_banner_reflects_pins_and_opens_list"] = "Verified on emulator: Room pinned banner opened pinned list."
+            if obs.get("pinnedJumpReturnedTimeline"):
+                passed["pm_007_select_item_jumps_and_focuses_timeline"] = "Verified on emulator: View in timeline returned to focused room timeline."
+            if obs.get("pinnedUnpinVisible"):
+                passed["pm_009_permission_allowed_shows_unpin_action"] = "Verified on emulator: Unpin action visible for allowed room member."
+            if obs.get("pinnedListFilled") and obs.get("pinnedPersistedAfterColdRestart"):
+                passed["pm_012_redacted_event_and_cold_restart_retention"] = "Verified on emulator: Pinned state retained across cold restart."
+            if obs.get("deactEntryVisible"):
+                passed["ad_state_001_capability_gates_entry"] = "Verified on emulator: Account deactivation entry opened from Settings."
+            if obs.get("deactBlankBlocked"):
+                passed["ad_state_002_default_form_blocks_submit"] = "Verified on emulator: Empty password blocked deactivation submit."
+            if obs.get("deactPasswordEnabledSubmit"):
+                passed["ad_state_003_password_enables_submit"] = "Verified on emulator: Password enabled deactivation submit."
+            if obs.get("deactEraseToggled"):
+                passed["ad_state_004_erase_data_option"] = "Verified on emulator: Erase-data toggle updated deactivation warning."
+            if obs.get("deactConfirmShown"):
+                passed["ad_state_005_first_submit_confirms"] = "Verified on emulator: First submit opened deactivation confirmation."
+            if obs.get("deactCloseReset"):
+                passed["ad_state_010_close_dialog_resets_action"] = "Verified on emulator: Cancel confirmation reset deactivation dialog."
+            if obs.get("irConfirmDismissed") and obs.get("deactCloseReset") and obs.get("pinnedJumpReturnedTimeline"):
+                passed["xs_003_cross_module_navigation_and_backstack_isolation"] = "Verified on emulator: Cross-module navigation isolated across Security, Settings, and Pinned."
+            if obs.get("pinnedPrefToggled") and obs.get("pinnedPersistedAfterColdRestart") and obs.get("coldRestartSurvived"):
+                passed["hd_007_pinned_feature_preferences_persist_across_cold_restart"] = "Verified on emulator: Pinned feature preference persisted across cold restart."
         elif tid == "v2502_to_v2506_room_trust_and_moderation":
             if obs.get("verifyProbeImplemented") and "userverify" in obs.get("verifyProbeText", "").lower():
                 passed["uv_state_001_profile_routes_user_request"] = "Verified on emulator: User verification UI implemented and clicked."
@@ -1451,6 +1630,22 @@ def _score_single_task(
                 subprocess.run(["git", "clean", "-fd"], cwd=cand_dir, capture_output=True)
             if not applied:
                 raise RuntimeError(f"Patch apply failed for {proj}/{tid}: {last_err}")
+
+    if mode == "codex":
+        adapter_ps1 = cand_dir / "entry/src/main/cpp/build-adapter.ps1"
+        if adapter_ps1.is_file():
+            env = dict(os.environ)
+            env["HARMONYOS_SDK_HOME"] = r"C:\Program Files\Huawei\DevEco Studio\sdk\default\openharmony"
+            subprocess.run(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(adapter_ps1)],
+                cwd=cand_dir,
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=120,
+            )
 
     ok, hap_path = _compile_hap(cand_dir, worker_stage_root / f"{mode}_{meta['shortId']}.log")
     if not ok or hap_path is None:
