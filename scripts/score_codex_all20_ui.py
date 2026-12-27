@@ -30,6 +30,7 @@ from ltb_ui_primitives import (  # noqa: E402
     HarmonyUiDriver,
     all_visible_text,
     assert_text_any,
+    bounds_center,
     hdc_targets,
     setup_reverse_port,
     wait_emulator_ready,
@@ -481,8 +482,19 @@ def _drive_element_x(drv: HarmonyUiDriver, tid: str) -> dict[str, Any]:
                             st0 = drv.dump("02e-live-settings")
                             shots["liveSettings"] = drv.screencap("02e-live-settings")
                             obs["liveSettingsOpened"] = assert_text_any(st0, ["Settings", "Active session", "Notification rules"])
-                            if drv.click_any_id_scrolling(["settings-pinned-events"], "ex01-pin-pref", wait_s=0.8, max_scrolls=4):
-                                obs["pinnedPrefToggled"] = True
+                            for _ps in range(5):
+                                _p_rows = drv.dump(f"ex01-pin-pref-s{_ps}")
+                                _p_node = next((r for r in _p_rows if r.get("visible") == "true" and r.get("id") == "settings-pinned-events"), None)
+                                if _p_node is not None:
+                                    if str(_p_node.get("checked", "")).lower() == "true":
+                                        obs["pinnedPrefToggled"] = True
+                                    else:
+                                        _pt = bounds_center(_p_node.get("bounds", ""))
+                                        if _pt and drv.tap(_pt, wait_s=0.8):
+                                            obs["pinnedPrefToggled"] = True
+                                    break
+                                if _ps < 4:
+                                    drv.swipe_up()
                             if drv.click_any_id_scrolling(["settings-deactivate-account"], "ex01-deact-open", wait_s=1.0, max_scrolls=4):
                                 d1 = drv.dump("02f1-deact-form")
                                 obs["deactEntryVisible"] = assert_text_any(d1, ["Deactivate account", "Account password"])

@@ -367,6 +367,14 @@ def _assemble_android_apks(
             "-Dorg.gradle.java.installations.auto-download=false",
         ])
 
+    if proj == "telegram-android":
+        for _mod in ("TMessagesProj", "TMessagesProj_App"):
+            _inter = cand_dir / _mod / "build" / "intermediates"
+            for _sub in ("merged_native_libs", "stripped_native_libs", "library_jni", "merged_jni_libs", "cmake", "cxx"):
+                _p = _inter / _sub
+                if _p.exists():
+                    rmtree_force(_p)
+
     for old_apk in cand_dir.rglob("*.apk"):
         old_apk.unlink(missing_ok=True)
 

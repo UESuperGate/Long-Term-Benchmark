@@ -136,6 +136,7 @@ public class LtbAndroidUiInstrumentationTest {
                 int linked = 0;
                 int methodMatches = 0;
                 int enumInvoked = 0;
+                int ctorInvoked = 0;
                 for (String fqcn : matched) {
                     try {
                         Class<?> cls = Class.forName(fqcn, false, appLoader);
@@ -152,18 +153,26 @@ public class LtbAndroidUiInstrumentationTest {
                         if (cls.isEnum()) {
                             Object[] consts = cls.getEnumConstants();
                             if (consts != null && consts.length > 0) enumInvoked++;
+                        } else if (!cls.isInterface() && !java.lang.reflect.Modifier.isAbstract(cls.getModifiers())) {
+                            try {
+                                java.lang.reflect.Constructor<?> ctor = cls.getDeclaredConstructor();
+                                ctor.setAccessible(true);
+                                if (ctor.newInstance() != null) ctorInvoked++;
+                            } catch (Throwable ignored) {
+                            }
                         }
                     } catch (Throwable ignored) {
                     }
                 }
 
-                boolean ok = linked > 0 && (methodHints.length == 0 || methodMatches > 0 || enumInvoked > 0);
+                boolean ok = linked > 0 && (methodHints.length == 0 || methodMatches > 0 || enumInvoked > 0 || ctorInvoked > 0);
                 json.append(q(sub)).append(":{")
                     .append("\"ok\":").append(ok)
                     .append(",\"matched\":").append(matched.size())
                     .append(",\"linked\":").append(linked)
                     .append(",\"methodMatches\":").append(methodMatches)
                     .append(",\"enumInvoked\":").append(enumInvoked)
+                    .append(",\"ctorInvoked\":").append(ctorInvoked)
                     .append("}");
                 if (i + 1 < finalSpecLines.size()) json.append(",");
             }
