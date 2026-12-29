@@ -315,6 +315,8 @@ def _stage_candidate(proj: str, tid: str, mode: str, item: dict[str, Any] | None
     if mode == "codex":
         assert item is not None
         patch_path = ROOT / item["artifactsDir"] / "arkts-agent.patch"
+        if not patch_path.is_file() or not patch_path.read_bytes().strip():
+            return
         applied = False
         last_err = ""
         for extra_flags in (

@@ -6,11 +6,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import queue
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -596,6 +599,12 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--resume-from", type=Path, default=None)
     parser.add_argument("--tasks", default="", help="Optional comma-separated shortIds or taskIds to run")
+    parser.add_argument("--workers", type=int, default=1, help="Concurrent Codex+hvigor workers (1..3)")
+    parser.add_argument("--skip-emu-smoke", action="store_true", help="Skip per-task emulator smoke during generation")
+    parser.add_argument("--provider-name", default="", help="Optional custom model_provider name")
+    parser.add_argument("--provider-base-url", default="", help="Optional custom model_provider base_url")
+    parser.add_argument("--provider-env-key", default="", help="Optional custom model_provider env_key")
+    parser.add_argument("--provider-wire-api", default="responses", help="Optional custom model_provider wire_api")
     parser.add_argument("--preflight-only", action="store_true")
     parser.add_argument(
         "--output",
@@ -604,7 +613,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    run_id = f"codex_all20_{args.model.replace('.', '_')}_{args.effort}_{datetime.now():%Y%m%d_%H%M%S}"
+    model_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", args.model).strip("_")
+    run_id = f"codex_all20_{model_slug}_{args.effort}_{datetime.now():%Y%m%d_%H%M%S}"
     stage_root = Path(r"D:\ltb_eval") / ("a20_pre" if args.preflight_only else f"a20_{datetime.now():%H%M%S}")
     eval_root = ROOT / "eval_runs" / run_id
 
@@ -647,112 +657,152 @@ def main() -> int:
 
     hdc = str(hdc_bin())
     started_emu = False
-    try:
-        for task in pending:
-            tid = task["taskId"]
-            proj = task["projectId"]
-            cand_dir = stage_root / task["shortId"]
-            out_dir = eval_root / proj / tid
-            out_dir.mkdir(parents=True, exist_ok=True)
+    workers = max(1, min(3, int(args.workers)))
+    task_q: queue.Queue[dict[str, str]] = queue.Queue()
+    for t in pending:
+        task_q.put(t)
+    total_expected = len(done_keys) + len(pending)
+    lock = threading.Lock()
+    emu_lock = threading.Lock()
 
-            _stage_task_base(task, cand_dir)
-            pre_ok, _ = _compile_hap(cand_dir, out_dir / "preflight_base_build.log")
-            if not pre_ok:
-                raise RuntimeError(f"Clean-room base failed preflight build for {proj}/{tid}")
-            _git_init_clean_base(cand_dir)
-
-            prompt_txt = (cand_dir / "_benchmark_inputs/prompt.md").read_text(encoding="utf-8")
-            codex_cmd = [
-                str(resolve_codex_exe()),
-                "exec",
-                "-m", args.model,
-                "-c", f'model_reasoning_effort="{args.effort}"',
-                "-s", args.sandbox,
-                "-C", str(cand_dir),
-                "--json",
-                "-o", str(out_dir / "last_message.txt"),
-                "-",
-            ]
-            t0 = time.monotonic()
-            timed_out = False
+    def _run_one(worker_idx: int) -> None:
+        nonlocal started_emu
+        w_stage = stage_root / f"w{worker_idx}"
+        w_stage.mkdir(parents=True, exist_ok=True)
+        while True:
             try:
-                proc = subprocess.run(
-                    codex_cmd,
-                    input=prompt_txt,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=args.timeout,
-                )
-                agent_exit = proc.returncode
-                (out_dir / "codex-events.jsonl").write_text(proc.stdout + "\n" + proc.stderr, encoding="utf-8")
-            except subprocess.TimeoutExpired as exc:
-                timed_out = True
-                agent_exit = -1
-                out_text = (exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or ""))
-                err_text = (exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or ""))
-                (out_dir / "codex-events.jsonl").write_text(out_text + "\n" + err_text, encoding="utf-8")
-            duration = round(time.monotonic() - t0, 2)
+                task = task_q.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                tid = task["taskId"]
+                proj = task["projectId"]
+                cand_dir = w_stage / task["shortId"]
+                out_dir = eval_root / proj / tid
+                out_dir.mkdir(parents=True, exist_ok=True)
 
-            patch_scopes = [
-                p for p in ("entry/src", "AppScope", "build-profile.json5", "entry/build-profile.json5", "oh-package.json5", "entry/oh-package.json5")
-                if (cand_dir / p).exists()
-            ]
-            subprocess.run(["git", "add", "-N", *patch_scopes], cwd=cand_dir, capture_output=True)
-            patch_proc = subprocess.run(["git", "diff", "--binary", "--", *patch_scopes], cwd=cand_dir, capture_output=True)
-            (out_dir / "arkts-agent.patch").write_bytes(patch_proc.stdout)
+                _stage_task_base(task, cand_dir)
+                pre_ok, _ = _compile_hap(cand_dir, out_dir / "preflight_base_build.log")
+                if not pre_ok:
+                    raise RuntimeError(f"Clean-room base failed preflight build for {proj}/{tid}")
+                _git_init_clean_base(cand_dir)
 
-            changed_files, changed_test_files = _split_changed_files(cand_dir)
-            gen_audit = audit_generated_production(cand_dir, changed_files)
+                prompt_txt = (cand_dir / "_benchmark_inputs/prompt.md").read_text(encoding="utf-8")
+                codex_cmd = [
+                    str(resolve_codex_exe()),
+                    "exec",
+                    "-m", args.model,
+                ]
+                if args.effort and args.effort.lower() != "none":
+                    codex_cmd.extend(["-c", f'model_reasoning_effort="{args.effort}"'])
+                if args.provider_name:
+                    codex_cmd.extend([
+                        "-c", f'model_provider="{args.provider_name}"',
+                        "-c", f'model_providers.{args.provider_name}.name="{args.provider_name}"',
+                        "-c", f'model_providers.{args.provider_name}.base_url="{args.provider_base_url}"',
+                        "-c", f'model_providers.{args.provider_name}.env_key="{args.provider_env_key}"',
+                        "-c", f'model_providers.{args.provider_name}.wire_api="{args.provider_wire_api}"',
+                    ])
+                codex_cmd.extend([
+                    "-s", args.sandbox,
+                    "-C", str(cand_dir),
+                    "--json",
+                    "-o", str(out_dir / "last_message.txt"),
+                    "-",
+                ])
+                t0 = time.monotonic()
+                timed_out = False
+                try:
+                    proc = subprocess.run(
+                        codex_cmd,
+                        input=prompt_txt,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=args.timeout,
+                    )
+                    agent_exit = proc.returncode
+                    (out_dir / "codex-events.jsonl").write_text(proc.stdout + "\n" + proc.stderr, encoding="utf-8")
+                except subprocess.TimeoutExpired as exc:
+                    timed_out = True
+                    agent_exit = -1
+                    out_text = (exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or ""))
+                    err_text = (exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or ""))
+                    (out_dir / "codex-events.jsonl").write_text(out_text + "\n" + err_text, encoding="utf-8")
+                duration = round(time.monotonic() - t0, 2)
 
-            l1_ok, hap_path = _compile_hap(cand_dir, out_dir / "final_build.log")
-            hap_sha = hashlib.sha256(hap_path.read_bytes()).hexdigest() if hap_path else None
-            l2_ok = bool(changed_files) and bool(gen_audit["passed"])
+                patch_scopes = [
+                    p for p in ("entry/src", "AppScope", "build-profile.json5", "entry/build-profile.json5", "oh-package.json5", "entry/oh-package.json5")
+                    if (cand_dir / p).exists()
+                ]
+                subprocess.run(["git", "add", "-N", *patch_scopes], cwd=cand_dir, capture_output=True)
+                patch_proc = subprocess.run(["git", "diff", "--binary", "--", *patch_scopes], cwd=cand_dir, capture_output=True)
+                (out_dir / "arkts-agent.patch").write_bytes(patch_proc.stdout)
 
-            emu_res: dict[str, Any] = {"skipped": True, "reason": "L1 compile failed"}
-            if l1_ok and hap_path is not None:
-                with MockServerHandle("127.0.0.1", 18080):
-                    targets = _hdc_targets(hdc)
-                    if not targets:
-                        subprocess.Popen(
-                            [str(EMU_EXE), "-start", AVD_NAME, "-instancePath", str(INSTANCES_DIR), "-bootmode", "snapshot", "-hdcPort", "15555"],
-                            stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL,
-                        )
-                        started_emu = True
-                        serial = wait_emulator_ready(hdc, timeout_s=150)
-                    else:
-                        serial = targets[0]
-                    setup_reverse_port(hdc, serial, 18080)
-                    emu_res = _verify_hap_on_emulator(hdc, serial, hap_path, _bundle_name(cand_dir), out_dir)
+                changed_files, changed_test_files = _split_changed_files(cand_dir)
+                gen_audit = audit_generated_production(cand_dir, changed_files)
 
-            results.append({
-                "projectId": proj,
-                "taskId": tid,
-                "model": args.model,
-                "reasoningEffort": args.effort,
-                "agentExit": agent_exit,
-                "timedOut": timed_out,
-                "durationSeconds": duration,
-                "changedProductionFiles": changed_files,
-                "changedCount": len(changed_files),
-                "changedTestFiles": changed_test_files,
-                "changedTestCount": len(changed_test_files),
-                "L1_buildPassed": l1_ok,
-                "hapSha256": hap_sha,
-                "L2_codeIntegrationPassed": l2_ok,
-                "L2_auditIssues": gen_audit["issues"],
-                "emulatorSmoke": emu_res,
-                "artifactsDir": str(out_dir.relative_to(ROOT)).replace("\\", "/"),
-            })
-            _write_summary(args.output, run_id, args.model, args.effort, results)
-            print(
-                f"[{len(results)}/20] {proj}/{tid}: L1={l1_ok} L2={l2_ok} emu={emu_res.get('coldRestartSurvived')} dur={duration}s",
-                flush=True,
-            )
-            if cand_dir.exists():
-                rmtree_force(cand_dir)
+                l1_ok, hap_path = _compile_hap(cand_dir, out_dir / "final_build.log")
+                hap_sha = hashlib.sha256(hap_path.read_bytes()).hexdigest() if hap_path else None
+                l2_ok = bool(changed_files) and bool(gen_audit["passed"])
+
+                if args.skip_emu_smoke:
+                    emu_res: dict[str, Any] = {"skipped": True, "reason": "skip-emu-smoke"}
+                elif not (l1_ok and hap_path is not None):
+                    emu_res = {"skipped": True, "reason": "L1 compile failed"}
+                else:
+                    with emu_lock:
+                        with MockServerHandle("127.0.0.1", 18080):
+                            targets = _hdc_targets(hdc)
+                            if not targets:
+                                subprocess.Popen(
+                                    [str(EMU_EXE), "-start", AVD_NAME, "-instancePath", str(INSTANCES_DIR), "-bootmode", "snapshot", "-hdcPort", "15555"],
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                )
+                                started_emu = True
+                                serial = wait_emulator_ready(hdc, timeout_s=150)
+                            else:
+                                serial = targets[0]
+                            setup_reverse_port(hdc, serial, 18080)
+                            emu_res = _verify_hap_on_emulator(hdc, serial, hap_path, _bundle_name(cand_dir), out_dir)
+
+                with lock:
+                    results.append({
+                        "projectId": proj,
+                        "taskId": tid,
+                        "model": args.model,
+                        "reasoningEffort": args.effort,
+                        "agentExit": agent_exit,
+                        "timedOut": timed_out,
+                        "durationSeconds": duration,
+                        "changedProductionFiles": changed_files,
+                        "changedCount": len(changed_files),
+                        "changedTestFiles": changed_test_files,
+                        "changedTestCount": len(changed_test_files),
+                        "L1_buildPassed": l1_ok,
+                        "hapSha256": hap_sha,
+                        "L2_codeIntegrationPassed": l2_ok,
+                        "L2_auditIssues": gen_audit["issues"],
+                        "emulatorSmoke": emu_res,
+                        "artifactsDir": str(out_dir.relative_to(ROOT)).replace("\\", "/"),
+                    })
+                    _write_summary(args.output, run_id, args.model, args.effort, results)
+                    print(
+                        f"[w{worker_idx} {len(results)}/{total_expected}] {proj}/{tid}: L1={l1_ok} L2={l2_ok} emu={emu_res.get('coldRestartSurvived')} dur={duration}s",
+                        flush=True,
+                    )
+                if cand_dir.exists():
+                    rmtree_force(cand_dir)
+            finally:
+                task_q.task_done()
+
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futs = [pool.submit(_run_one, idx) for idx in range(workers)]
+            for fut in futs:
+                fut.result()
 
         summary = _write_summary(args.output, run_id, args.model, args.effort, results)
         print(json.dumps({

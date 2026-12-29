@@ -1619,27 +1619,28 @@ def _score_single_task(
         _git_init_clean_base(cand_dir)
         if mode == "codex":
             patch_path = ROOT / item["artifactsDir"] / "arkts-agent.patch"
-            applied = False
+            applied = (not patch_path.is_file()) or (not patch_path.read_bytes().strip())
             last_err = ""
-            for extra_flags in (
-                [],
-                ["-C1", "--recount"],
-                ["-C1", "--recount", "--exclude=entry/src/main/cpp/matrix_bridge.cpp"],
-            ):
-                ap = subprocess.run(
-                    ["git", "apply", *extra_flags, str(patch_path)],
-                    cwd=cand_dir,
-                    capture_output=True,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                )
-                if ap.returncode == 0:
-                    applied = True
-                    break
-                last_err = ap.stderr
-                subprocess.run(["git", "checkout", "--", "."], cwd=cand_dir, capture_output=True)
-                subprocess.run(["git", "clean", "-fd"], cwd=cand_dir, capture_output=True)
+            if not applied:
+                for extra_flags in (
+                    [],
+                    ["-C1", "--recount"],
+                    ["-C1", "--recount", "--exclude=entry/src/main/cpp/matrix_bridge.cpp"],
+                ):
+                    ap = subprocess.run(
+                        ["git", "apply", *extra_flags, str(patch_path)],
+                        cwd=cand_dir,
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                    )
+                    if ap.returncode == 0:
+                        applied = True
+                        break
+                    last_err = ap.stderr
+                    subprocess.run(["git", "checkout", "--", "."], cwd=cand_dir, capture_output=True)
+                    subprocess.run(["git", "clean", "-fd"], cwd=cand_dir, capture_output=True)
             if not applied:
                 raise RuntimeError(f"Patch apply failed for {proj}/{tid}: {last_err}")
 

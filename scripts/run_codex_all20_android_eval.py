@@ -102,7 +102,13 @@ def _select_build_spec(proj: str, tid: str, cand_dir: Path) -> tuple[dict[str, s
     jdk17 = _find_jdk("temurin17")
     jdk21 = _find_jdk("temurin21")
 
-    if proj == "telegram-android" and ver < (7, 3):
+    tg_agp8 = False
+    if proj == "telegram-android":
+        bg = cand_dir / "build.gradle"
+        bg_txt = bg.read_text(encoding="utf-8", errors="replace") if bg.is_file() else ""
+        tg_agp8 = "com.android.tools.build:gradle:8." in bg_txt
+
+    if proj == "telegram-android" and ver < (7, 3) and not tg_agp8:
         jdk = jdk11
     elif ver >= (9, 0) or (proj == "element-x-android" and tid != "v050_to_v063_long_horizon"):
         jdk = jdk21
@@ -125,8 +131,14 @@ def _select_build_spec(proj: str, tid: str, cand_dir: Path) -> tuple[dict[str, s
     elif proj == "signal-android":
         cmd = [str(gradlew), ":Signal-Android:compilePlayProdDebugKotlin", "--no-daemon"]
     elif proj == "telegram-android":
-        gradle_bin = GRADLE_702 if ver < (7, 3) else (gradlew if gradlew.is_file() else GRADLE_821)
-        cmd = [str(gradle_bin), ":TMessagesProj:compileAfatDebugJavaWithJavac", "--no-daemon"]
+        sg = (cand_dir / "settings.gradle").read_text(encoding="utf-8", errors="replace") if (cand_dir / "settings.gradle").is_file() else ""
+        tg_task = ":TMessagesProj_App:compileAfatDebugJavaWithJavac" if "TMessagesProj_App" in sg else ":TMessagesProj:compileAfatDebugJavaWithJavac"
+        gradle_89 = GRADLE_CACHE / "wrapper/dists/gradle-8.9-bin/90cnw93cvbtalezasaz0blq0a/gradle-8.9/bin/gradle.bat"
+        if tg_agp8 and ver < (8, 6):
+            gradle_bin = gradle_89 if gradle_89.is_file() else (gradlew if gradlew.is_file() else GRADLE_821)
+        else:
+            gradle_bin = GRADLE_702 if ver < (7, 3) else (gradlew if gradlew.is_file() else GRADLE_821)
+        cmd = [str(gradle_bin), tg_task, "--no-daemon"]
     elif proj == "wikipedia-android":
         cmd = [str(gradlew if gradlew.is_file() else GRADLE_821), ":app:compileAlphaDebugKotlin", "--no-daemon"]
     elif proj == "wordpress-android":
@@ -272,6 +284,10 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=1, help="Concurrent Codex+Gradle workers (1 or 2)")
     parser.add_argument("--resume-from", type=Path, default=None)
     parser.add_argument("--only", default="", help="Optional comma-separated shortIds or taskIds")
+    parser.add_argument("--provider-name", default="", help="Optional custom model_provider name")
+    parser.add_argument("--provider-base-url", default="", help="Optional custom model_provider base_url")
+    parser.add_argument("--provider-env-key", default="", help="Optional custom model_provider env_key")
+    parser.add_argument("--provider-wire-api", default="responses", help="Optional custom model_provider wire_api")
     parser.add_argument(
         "--output",
         type=Path,
@@ -279,7 +295,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    run_id = f"codex_android_all20_{args.model.replace('.', '_')}_{args.effort}_{datetime.now():%Y%m%d_%H%M%S}"
+    model_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", args.model).strip("_")
+    run_id = f"codex_android_all20_{model_slug}_{args.effort}_{datetime.now():%Y%m%d_%H%M%S}"
     stage_root = Path(r"D:\ltb_android_eval") / f"a20_{datetime.now():%H%M%S}"
     eval_root = ROOT / "eval_runs" / run_id
 
@@ -329,13 +346,24 @@ def main() -> int:
                     str(resolve_codex_exe()),
                     "exec",
                     "-m", args.model,
-                    "-c", f'model_reasoning_effort="{args.effort}"',
+                ]
+                if args.effort and args.effort.lower() != "none":
+                    codex_cmd.extend(["-c", f'model_reasoning_effort="{args.effort}"'])
+                if args.provider_name:
+                    codex_cmd.extend([
+                        "-c", f'model_provider="{args.provider_name}"',
+                        "-c", f'model_providers.{args.provider_name}.name="{args.provider_name}"',
+                        "-c", f'model_providers.{args.provider_name}.base_url="{args.provider_base_url}"',
+                        "-c", f'model_providers.{args.provider_name}.env_key="{args.provider_env_key}"',
+                        "-c", f'model_providers.{args.provider_name}.wire_api="{args.provider_wire_api}"',
+                    ])
+                codex_cmd.extend([
                     "-s", args.sandbox,
                     "-C", str(cand_dir),
                     "--json",
                     "-o", str(out_dir / "last_message.txt"),
                     "-",
-                ]
+                ])
                 t0 = time.monotonic()
                 timed_out = False
                 try:
@@ -394,7 +422,10 @@ def main() -> int:
                         flush=True,
                     )
                 if cand_dir.exists():
-                    rmtree_force(cand_dir)
+                    try:
+                        rmtree_force(cand_dir)
+                    except PermissionError:
+                        pass
             finally:
                 task_q.task_done()
 
@@ -414,7 +445,10 @@ def main() -> int:
         return 0
     finally:
         if stage_root.exists():
-            rmtree_force(stage_root)
+            try:
+                rmtree_force(stage_root)
+            except PermissionError:
+                pass
         ltb_eval = Path(r"D:\ltb_android_eval")
         if ltb_eval.exists() and not any(ltb_eval.iterdir()):
             ltb_eval.rmdir()

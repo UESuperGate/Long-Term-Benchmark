@@ -474,7 +474,7 @@ def _drive_wikipedia_android(drv: AndroidUiDriver, tid: str) -> dict[str, Any]:
             obs["challengeVisible"] = (
                 "reading challenge" in obs.get("activityText", "").lower()
                 or "games" in obs["moreText"].lower()
-                or "challenge" in obs["activityText"].lower()
+                or "challenge" in obs.get("activityText", "").lower()
             )
     elif tid == "r50600_to_r50605_reading_lists_account_donations":
         if drv.click_any_id_scrolling(["nav_tab_reading_lists"], "wk-saved", wait_s=1.0, max_scrolls=0) or drv.click_any_text_scrolling(["Saved"], "wk-saved-t", wait_s=1.0, max_scrolls=0):
@@ -907,6 +907,10 @@ def main() -> int:
                 results_codex.append(_record_zero("codex", it, "0 UI-testable cases"))
                 _save_codex_progress()
                 print(f"[fast-path] {sid} (codex): UI=0/0", flush=True)
+        elif args.mode == "codex" and need_primary and it.get("L1_buildPassed") is False and proj != "telegram-android":
+            results.append(_record_zero("codex", it, "Skipped APK assemble: L1 compile failed during generation", l1_ok=False))
+            _save_progress()
+            print(f"[fast-path] {sid} (codex): L1=False -> UI=0/{len(UI_TESTABLE_CASES[(proj, tid)])}", flush=True)
         else:
             work_items.append((it, need_primary, need_codex))
 
@@ -979,7 +983,9 @@ def main() -> int:
                     def _run_guarded() -> tuple[Path, Path | None]:
                         try:
                             return _do_build(clean=False)
-                        except Exception:
+                        except Exception as exc:
+                            if args.mode == "codex" and "APK assemble failed" in str(exc):
+                                raise
                             if cand_dir.exists():
                                 try:
                                     rmtree_force(cand_dir)
@@ -993,11 +999,18 @@ def main() -> int:
                                 built_apk, built_test_apk = _run_guarded()
                         else:
                             built_apk, built_test_apk = _run_guarded()
-                    except Exception:
+                    except Exception as exc:
                         if log_file.is_file():
                             err_dst = ROOT / it["artifactsDir"] / f"android_ui_{args.mode}_build.log"
                             err_dst.parent.mkdir(parents=True, exist_ok=True)
                             shutil.copy2(log_file, err_dst)
+                        if args.mode == "codex":
+                            with codex_lock:
+                                results.append(_record_zero("codex", it, f"Codex APK build failed: {exc}", l1_ok=False))
+                                _save_progress()
+                            with print_lock:
+                                print(f"[Phase A w{wid}] FAILED {sid} (codex): {exc}", flush=True)
+                            return out_entries
                         raise
 
                     if args.mode == "base":
