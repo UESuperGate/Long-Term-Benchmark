@@ -1,3 +1,4 @@
+import { MediaPanel } from '../components/MediaPanel';
 import { common } from '@kit.AbilityKit';
 import picker from '@ohos.file.picker';
 import fileUri from '@ohos.file.fileuri';
@@ -17,6 +18,8 @@ import { signalVoiceRecorder } from '../platform/SignalVoiceRecorder';
 
 @Component
 export struct Conversations {
+  @Prop initialDestination: string = '';
+  @Prop expectedAccount: string = '';
   onBack: () => void = () => {};
   @State private rows: HistoryThread[] = [];
   @State private messages: HistoryMessage[] = [];
@@ -24,23 +27,34 @@ export struct Conversations {
   @State private recipient: string = '';
   @State private pendingFile: string = '';
   @State private query: string = '';
+  @State private keyboard: boolean = false;
   @State private draft: string = '';
   @State private archived: boolean = false;
   @State private busy: boolean = false;
   @State private error: string = '';
   @State private recording: boolean = false;
+  @State private paused: boolean = false;
+  @State private peaks: number[] = [];
+  @State private elapsed: number = 0;
   private saved: RegistrationState | null = null;
   private repository: ConversationHistoryRepository | null = null;
   private snapshot: ConversationHistorySnapshot = { messages: [], preferences: [], attachments: {} };
 
   aboutToAppear(): void {
+    signalVoiceRecorder.meter = (peaks: number[], elapsed: number, paused: boolean) => {
+      this.peaks = peaks; this.elapsed = elapsed; this.paused = paused;
+    };
     signalVoiceRecorder.changed = (recording: boolean) => { this.recording = recording; };
     signalVoiceRecorder.failed = (message: string) => { this.error = message; };
-    this.run(async () => this.reload());
+    this.run(async () => {
+      await this.reload();
+      if (this.initialDestination) await this.open(this.initialDestination);
+    });
   }
 
   aboutToDisappear(): void {
     signalVoiceRecorder.cancel().catch(() => {});
+    signalVoiceRecorder.meter = () => {};
     signalVoiceRecorder.changed = () => {};
     signalVoiceRecorder.failed = () => {};
   }
@@ -58,6 +72,7 @@ export struct Conversations {
   private async reload(): Promise<void> {
     const state = await new RegistrationStateStore(CONTROLLED_REGISTRATION_ORIGIN).read();
     if (!state?.account) throw new Error('Finish registration to open your chats');
+    if (this.expectedAccount && this.expectedAccount !== state.account.uuid) throw new Error('Registered account changed');
     this.saved = state;
     this.repository = new ConversationHistoryRepository(this.directory(), state.account.uuid);
     this.snapshot = await this.repository.read();
@@ -72,7 +87,9 @@ export struct Conversations {
   }
 
   private async open(destination: string): Promise<void> {
-    this.selected = sessionDestination(destination);
+    const nextDestination = sessionDestination(destination);
+    if (this.selected !== nextDestination) this.draft = '';
+    this.selected = nextDestination;
     this.pendingFile = '';
     this.updateRows();
     const row = historyThreads(this.snapshot.messages, this.snapshot.preferences, '', this.archived)
@@ -87,7 +104,7 @@ export struct Conversations {
     }
   }
 
-  private async chooseAttachment(): Promise<void> {
+  private async chooseAttachment(localUri: string = ''): Promise<void> {
     const state = this.saved;
     const destination = this.selected;
     if (!state?.account || !destination) return;
@@ -96,7 +113,7 @@ export struct Conversations {
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
     const options = new picker.DocumentSelectOptions();
     options.maxSelectNumber = 1;
-    const documents = await new picker.DocumentViewPicker(context).select(options);
+    const documents = localUri ? [localUri] : await new picker.DocumentViewPicker(context).select(options);
     if (!documents.length) return;
     if (destination !== this.selected || this.saved?.account?.uuid !== state.account.uuid) throw new Error('The selected chat changed');
     const name = new fileUri.FileUri(documents[0]).name;
@@ -196,82 +213,106 @@ export struct Conversations {
   }
 
   build() {
-    Column({ space: 12 }) {
-      Row({ space: 12 }) {
-        Button('Back').id('signal-chats-back').enabled(!this.busy).onClick(() => {
-          signalVoiceRecorder.cancel().catch(() => {});
-          if (this.selected) { this.selected = ''; this.updateRows(); } else this.onBack();
-        })
-        Text(this.selected ? this.selected : 'Chats').fontSize(22).layoutWeight(1)
-        Button('Refresh').id('signal-chats-refresh').enabled(!this.busy && !this.recording).onClick(() => this.run(async () => this.sync()))
-      }.width('100%')
-      if (this.error) { Text(this.error).id('signal-chats-error').fontColor('#A02020') }
-      if (!this.selected) {
-        TextInput({ placeholder: 'Search messages', text: this.query }).id('signal-chats-search')
-          .onChange(value => { this.query = value; this.updateRows(); })
-        Button(this.archived ? 'Show chats' : 'Archived chats').id('signal-chats-archived')
-          .onClick(() => { this.archived = !this.archived; this.updateRows(); })
-        Row({ space: 8 }) {
-          TextInput({ placeholder: 'Recipient', text: this.recipient }).id('signal-chats-recipient').layoutWeight(1)
-            .onChange(value => this.recipient = value)
-          Button('New chat').id('signal-chats-new').enabled(!this.busy)
-            .onClick(() => this.run(async () => this.open(this.recipient.trim())))
+    if (this.keyboard) {
+      MediaPanel({
+        onBack: () => { this.keyboard = false; },
+        onPick: (emoji: string, uri: string) => {
+          if (!this.keyboard || this.busy || !this.selected) return;
+          this.keyboard = false;
+          if (uri) this.run(async () => this.chooseAttachment(uri));
+          this.draft += emoji;
+        }
+      })
+    } else {
+      Column({ space: 12 }) {
+        Row({ space: 12 }) {
+          Button('Back').id('signal-chats-back').enabled(!this.busy).onClick(() => {
+            signalVoiceRecorder.cancel().catch(() => {});
+            if (this.selected) { this.draft = ''; this.selected = ''; this.updateRows(); } else this.onBack();
+          })
+          Text(this.selected ? this.selected : 'Chats').fontSize(22).layoutWeight(1)
+          Button('Refresh').id('signal-chats-refresh').enabled(!this.busy && !this.recording).onClick(() => this.run(async () => this.sync()))
         }.width('100%')
-        if (!this.rows.length && !this.busy) { Text('No conversations').id('signal-chats-empty') }
-        List() {
-          ForEach(this.rows, (row: HistoryThread) => {
-            ListItem() {
-              Column({ space: 4 }) {
-                Text((row.pinned ? 'Pinned · ' : '') + row.title).fontWeight(FontWeight.Medium)
-                Text(row.snippet).maxLines(2)
-                if (row.unread) { Text(String(row.unread) + ' unread') }
-              }.alignItems(HorizontalAlign.Start).padding(12).width('100%')
-                .onClick(() => this.run(async () => this.open(row.destination)))
-            }
-          }, (row: HistoryThread) => row.destination)
-        }.layoutWeight(1).width('100%').id('signal-chats-list')
-      } else {
-        Row({ space: 8 }) {
-          Button('Pin / unpin').id('signal-chat-pin').enabled(!this.busy && !this.recording)
-            .onClick(() => this.run(async () => this.changePreference(true)))
-          Button('Archive / unarchive').id('signal-chat-archive').enabled(!this.busy && !this.recording)
-            .onClick(() => this.run(async () => this.changePreference(false)))
-        }
-        List() {
-          ForEach(this.messages, (message: HistoryMessage) => {
-            ListItem() {
-              Column({ space: 4 }) {
-                Text(message.text || message.attachmentNames.join(', ')).id('signal-chat-message-' + message.id)
-                ForEach(this.snapshot.attachments[message.id] ?? [], (pointer: SignalAttachmentPointer, index: number) => {
-                  MessageAttachment({pointer, owner: this.saved?.account?.uuid ?? '',
-                    controlId: 'signal-chat-attachment-' + message.id + '-' + String(index)})
-                }, (pointer: SignalAttachmentPointer, index: number) => pointer.remoteId + ':' + String(index))
-                Text(message.outgoing ? message.deliveryStatus ?? (message.pending ? 'Sending…' : 'Sent') : 'Received')
-                  .fontSize(12).id('signal-chat-message-status-' + message.id)
-              }.width('100%').padding(12).alignItems(message.outgoing ? HorizontalAlign.End : HorizontalAlign.Start)
-            }
-          }, (message: HistoryMessage) => message.id)
-        }.layoutWeight(1).width('100%').id('signal-chat-messages')
-        TextInput({ placeholder: 'Message', text: this.draft }).id('signal-chat-compose').enabled(!this.busy && !this.recording)
-          .onChange(value => this.draft = value)
-        if (this.pendingFile) {
-          Text(this.pendingFile).id('signal-chat-pending-file')
-          Button('Discard file').id('signal-chat-discard-file').enabled(!this.busy)
-            .onClick(() => this.run(async () => this.discardAttachment()))
-        }
-        Button('Attach file').id('signal-chat-attach').enabled(!this.busy && !this.pendingFile && !this.recording)
-          .onClick(() => this.run(async () => this.chooseAttachment()))
-        if (this.recording) {
-          Button('Finish recording').id('signal-chat-record-finish').enabled(!this.busy)
-            .onClick(() => this.run(async () => this.finishRecording()))
-          Button('Cancel recording').id('signal-chat-record-cancel').enabled(!this.busy)
-            .onClick(() => this.run(async () => signalVoiceRecorder.cancel()))
+        if (this.error) { Text(this.error).id('signal-chats-error').fontColor('#A02020') }
+        if (!this.selected) {
+          TextInput({ placeholder: 'Search messages', text: this.query }).id('signal-chats-search')
+            .onChange(value => { this.query = value; this.updateRows(); })
+          Button(this.archived ? 'Show chats' : 'Archived chats').id('signal-chats-archived')
+            .onClick(() => { this.archived = !this.archived; this.updateRows(); })
+          Row({ space: 8 }) {
+            TextInput({ placeholder: 'Recipient', text: this.recipient }).id('signal-chats-recipient').layoutWeight(1)
+              .onChange(value => this.recipient = value)
+            Button('New chat').id('signal-chats-new').enabled(!this.busy)
+              .onClick(() => this.run(async () => this.open(this.recipient.trim())))
+          }.width('100%')
+          if (!this.rows.length && !this.busy) { Text('No conversations').id('signal-chats-empty') }
+          List() {
+            ForEach(this.rows, (row: HistoryThread) => {
+              ListItem() {
+                Column({ space: 4 }) {
+                  Text((row.pinned ? 'Pinned · ' : '') + row.title).fontWeight(FontWeight.Medium)
+                  Text(row.snippet).maxLines(2)
+                  if (row.unread) { Text(String(row.unread) + ' unread') }
+                }.alignItems(HorizontalAlign.Start).padding(12).width('100%')
+                  .onClick(() => this.run(async () => this.open(row.destination)))
+              }
+            }, (row: HistoryThread) => row.destination)
+          }.layoutWeight(1).width('100%').id('signal-chats-list')
         } else {
-          Button('Record voice message').id('signal-chat-record').enabled(!this.busy && !this.pendingFile)
-            .onClick(() => this.run(async () => this.startRecording()))
+          Row({ space: 8 }) {
+            Button('Pin / unpin').id('signal-chat-pin').enabled(!this.busy && !this.recording)
+              .onClick(() => this.run(async () => this.changePreference(true)))
+            Button('Archive / unarchive').id('signal-chat-archive').enabled(!this.busy && !this.recording)
+              .onClick(() => this.run(async () => this.changePreference(false)))
+          }
+          List() {
+            ForEach(this.messages, (message: HistoryMessage) => {
+              ListItem() {
+                Column({ space: 4 }) {
+                  Text(message.text || message.attachmentNames.join(', ')).id('signal-chat-message-' + message.id)
+                  ForEach(this.snapshot.attachments[message.id] ?? [], (pointer: SignalAttachmentPointer, index: number) => {
+                    MessageAttachment({pointer, owner: this.saved?.account?.uuid ?? '',
+                      controlId: 'signal-chat-attachment-' + message.id + '-' + String(index)})
+                  }, (pointer: SignalAttachmentPointer, index: number) => pointer.remoteId + ':' + String(index))
+                  Text(message.outgoing ? message.deliveryStatus ?? (message.pending ? 'Sending…' : 'Sent') : 'Received')
+                    .fontSize(12).id('signal-chat-message-status-' + message.id)
+                }.width('100%').padding(12).alignItems(message.outgoing ? HorizontalAlign.End : HorizontalAlign.Start)
+              }
+            }, (message: HistoryMessage) => message.id)
+          }.layoutWeight(1).width('100%').id('signal-chat-messages')
+          TextInput({ placeholder: 'Message', text: this.draft }).id('signal-chat-compose').enabled(!this.busy && !this.recording)
+            .onChange(value => this.draft = value)
+          if (this.pendingFile) {
+            Text(this.pendingFile).id('signal-chat-pending-file')
+            Button('Discard file').id('signal-chat-discard-file').enabled(!this.busy)
+              .onClick(() => this.run(async () => this.discardAttachment()))
+          }
+          Button('Media keyboard').enabled(!this.busy && !this.pendingFile && !this.recording)
+            .onClick(() => { this.keyboard = true; })
+          Button('Attach file').id('signal-chat-attach').enabled(!this.busy && !this.pendingFile && !this.recording)
+            .onClick(() => this.run(async () => this.chooseAttachment()))
+          if (this.recording) {
+            Row({ space: 6 }) {
+              Text((this.elapsed / 1000).toFixed(1) + ' s').fontSize(13)
+              Row({ space: 1 }) {
+                ForEach(this.peaks, (value: number) => {
+                  Row().width(2).height(2 + value * 0.26).backgroundColor('#2558C4')
+                }, (value: number, index: number) => index + '-' + value)
+              }.height(32)
+              Button(this.paused ? 'Resume' : 'Pause').enabled(!this.busy).fontSize(13)
+                .onClick(() => this.run(async () => signalVoiceRecorder.setPaused(!this.paused)))
+            }
+            Button('Finish recording').id('signal-chat-record-finish').enabled(!this.busy)
+              .onClick(() => this.run(async () => this.finishRecording()))
+            Button('Cancel recording').id('signal-chat-record-cancel').enabled(!this.busy)
+              .onClick(() => this.run(async () => signalVoiceRecorder.cancel()))
+          } else {
+            Button('Record voice message').id('signal-chat-record').enabled(!this.busy && !this.pendingFile)
+              .onClick(() => this.run(async () => this.startRecording()))
+          }
+          Button('Send / retry').id('signal-chat-send').enabled(!this.busy && !this.recording).onClick(() => this.run(async () => this.send()))
         }
-        Button('Send / retry').id('signal-chat-send').enabled(!this.busy && !this.recording).onClick(() => this.run(async () => this.send()))
-      }
-    }.padding(16).width('100%').height('100%')
+      }.padding(16).width('100%').height('100%')
+    }
   }
 }

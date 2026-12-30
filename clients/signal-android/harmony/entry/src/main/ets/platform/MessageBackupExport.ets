@@ -78,7 +78,9 @@ export async function exportSignalMessageBackup(key: Uint8Array, aci: Uint8Array
               compressedBytes: compressor.schedule.compressedBytesBeforePadding,
               paddingBytes: compressor.schedule.paddingBytes };
           } catch (error) {
-            try { await compressor.abort(); } catch (_) { /* Keep the original export failure. */ }
+            try { await compressor.abort(); } catch (_) {
+              // Keep the original export failure.
+            }
             throw error as Error;
           }
         } finally { iv.fill(0); if (prefix !== null) prefix.fill(0); }

@@ -1,3 +1,9 @@
+import { ClientShell } from './ClientShell';
+import { DeviceIdentityVault } from '../platform/IdentityVault';
+import { ControlledAccountAuthority } from '../platform/AccountAuthority';
+import { confirmDevice } from '../platform/DeviceConfirmation';
+import { IdentityPanel } from '../components/IdentityPanel';
+import { Welcome } from './Welcome';
 import { SignalProbe, SignalProbeStatus } from '../platform/SignalProbe';
 import { LocalIdentity, PublicSignedPreKey } from '../platform/LocalIdentity';
 import { common } from '@kit.AbilityKit';
@@ -6,11 +12,10 @@ import util from '@ohos.util';
 import { CONTROLLED_REGISTRATION_ORIGIN } from '../platform/RegistrationProfile';
 import { ControlledRegistration } from './ControlledRegistration';
 import { Conversations } from './Conversations';
-import { SignalChatView, SignalNumberlessRegView, SignalSettingsView } from './SignalWorkspaceViews';
+import { SignalChatView, SignalSettingsView } from './SignalWorkspaceViews';
 import { defaultWindowSecurityPolicy } from '../core/SignalAppAndCore';
 import { SignalKeyValueStore } from '../core/SignalStorageAndDatabase';
-import { NotificationDisplayPrivacy, defaultSignalBadges, formatNotificationPreview } from '../core/SignalNotificationsAndPayments';
-import { ConversationThreadRecord, filterConversations } from '../core/SignalConversationsAndMessaging';
+import { NotificationDisplayPrivacy, defaultSignalBadges } from '../core/SignalNotificationsAndPayments';
 
 async function kyberFingerprint(key: PublicSignedPreKey | null): Promise<string> {
   if (!key) return '';
@@ -45,15 +50,40 @@ struct Index {
   @State identityBusy: boolean = true;
   @State registrationOpen: boolean = false;
   @State chatsOpen: boolean = false;
-  @State activeView: string = 'home';
+  @State activeView: string = CONTROLLED_REGISTRATION_ORIGIN ? 'client' : 'welcome';
   @State selectedContact: string = 'Note to Self';
   private kvStore: SignalKeyValueStore = new SignalKeyValueStore();
   @State privacyMode: NotificationDisplayPrivacy = 'NAME_AND_MESSAGE';
-  @State conversations: ConversationThreadRecord[] = [];
+  @State localThreads: string[] = ['Note to Self', 'Saved media'];
+  private readEpoch: number = 0;
+  private accountAuthority: ControlledAccountAuthority = new ControlledAccountAuthority();
+
+  private openWorkspace(): void {
+    this.activeView = 'client';
+    const ticket = ++this.readEpoch;
+    new DeviceIdentityVault().read().then(record => {
+      if (ticket === this.readEpoch) this.localThreads = ['Note to Self', 'Saved media'].concat(record.contacts);
+    }).catch(() => {
+      if (ticket === this.readEpoch) this.localThreads = ['Note to Self', 'Saved media'];
+    });
+  }
 
   aboutToAppear(): void {
+    this.restoreAccount();
     this.runProbe();
     this.readIdentity(false);
+  }
+
+  private async restoreAccount(): Promise<void> {
+    try {
+      this.accountAuthority.confirmUser = confirmDevice;
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      await this.accountAuthority.initialize(context.filesDir);
+      const record = await new DeviceIdentityVault().read();
+      if (record.owner && record.owner === this.accountAuthority.currentAccount()) this.openWorkspace();
+    } catch (error) {
+      this.identityError = 'Account session could not be restored.';
+    }
   }
 
   private async readIdentity(create: boolean): Promise<void> {
@@ -96,29 +126,39 @@ struct Index {
   }
 
   build() {
-    if (this.chatsOpen) {
+    if (this.activeView === 'welcome') {
+      Welcome({ onNext: (route: string) => { this.activeView = route; } })
+    } else if (this.chatsOpen) {
       Conversations({ onBack: () => this.chatsOpen = false })
     } else if (this.registrationOpen) {
       ControlledRegistration({ onBack: () => {
         this.registrationOpen = false;
         this.readIdentity(false);
       } })
+    } else if (this.activeView === 'client') {
+      ClientShell({ authority: this.accountAuthority, summary: this.probeSummary, ok: this.probeOk,
+        probing: this.probeBusy, probe: () => { void this.runProbe(); },
+        phoneRegistration: () => { this.registrationOpen = true; }, register: () => { this.activeView = 'register'; } })
     } else if (this.activeView === 'chat') {
       SignalChatView({
         contactName: this.selectedContact,
-        onBack: () => { this.activeView = 'home'; },
+        onBack: () => { this.openWorkspace(); },
       })
     } else if (this.activeView === 'settings') {
       SignalSettingsView({
+        authority: this.accountAuthority,
         probeSummary: this.probeSummary,
         probeOk: this.probeOk,
         probeBusy: this.probeBusy,
         onRunProbe: () => { void this.runProbe(); },
-        onBack: () => { this.activeView = 'home'; },
+        onBack: () => { this.openWorkspace(); },
       })
-    } else if (this.activeView === 'register') {
-      SignalNumberlessRegView({
-        onBack: () => { this.activeView = 'home'; },
+    } else if (this.activeView === 'register' || this.activeView === 'recover') {
+      IdentityPanel({
+        mode: this.activeView,
+        authority: this.accountAuthority,
+        onLocal: () => { this.openWorkspace(); },
+        onBack: () => { this.activeView = this.accountAuthority.currentAccount() ? 'client' : (CONTROLLED_REGISTRATION_ORIGIN ? 'client' : 'welcome'); },
       })
     } else {
       Column() {
@@ -135,20 +175,20 @@ struct Index {
             .textAlign(TextAlign.Center)
             .onClick(() => { this.activeView = 'settings'; })
           Text('Signal')
-            .id('signal-brand')
+            .id('legacy-signal-brand')
             .fontSize(22)
             .fontWeight(FontWeight.Medium)
             .fontColor('#FFFFFF')
             .layoutWeight(1)
           Button('Register')
-            .id('sig-reg-open')
+            .id('legacy-sig-reg-open')
             .height(30)
             .fontSize(12)
             .fontColor('#FFFFFF')
             .backgroundColor('#2558C4')
             .onClick(() => { this.activeView = 'register'; })
           Button('Settings')
-            .id('sig-settings-open')
+            .id('legacy-sig-settings-open')
             .height(30)
             .fontSize(12)
             .fontColor('#FFFFFF')
@@ -157,80 +197,37 @@ struct Index {
         }
         .width('100%')
         .height(56)
+        .justifyContent(FlexAlign.Start)
         .padding({ left: 14, right: 14 })
         .backgroundColor('#3A76F0')
 
-        // Conversation Threads
-        Column() {
-          Row({ space: 12 }) {
-            Text('NS')
-              .width(46)
-              .height(46)
-              .borderRadius(23)
-              .backgroundColor('#3A76F0')
-              .fontColor('#FFFFFF')
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .textAlign(TextAlign.Center)
-            Column({ space: 3 }) {
-              Text('Note to Self')
-                .fontSize(16)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#1A1A1A')
-              Text('sunset_clip.mp4 · Voice note')
-                .fontSize(13)
-                .fontColor('#6D757E')
-            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            Text('10:15').fontSize(12).fontColor('#8E959E')
-          }
-          .id('sig-chat-note')
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-          .backgroundColor('#FFFFFF')
-          .onClick(() => {
-            this.selectedContact = 'Note to Self';
-            this.activeView = 'chat';
-          })
-
-          Divider().color('#F0F2F5').strokeWidth(1).padding({ left: 74 })
-
-          Row({ space: 12 }) {
-            Text('AL')
-              .width(46)
-              .height(46)
-              .borderRadius(23)
-              .backgroundColor('#2E8540')
-              .fontColor('#FFFFFF')
-              .fontSize(15)
-              .fontWeight(FontWeight.Bold)
-              .textAlign(TextAlign.Center)
-            Column({ space: 3 }) {
-              Text('Alice')
-                .fontSize(16)
-                .fontWeight(FontWeight.Medium)
-                .fontColor('#1A1A1A')
-              Text(formatNotificationPreview('Alice', 'Voice message (0:18)', this.privacyMode))
-                .fontSize(13)
-                .fontColor('#6D757E')
-            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-            Text('09:40').fontSize(12).fontColor('#8E959E')
-          }
-          .id('sig-chat-alice')
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-          .backgroundColor('#FFFFFF')
-          .onClick(() => {
-            this.selectedContact = 'Alice';
-            this.activeView = 'chat';
-          })
-        }
-        .width('100%')
+        List() {
+          ForEach(this.localThreads, (name: string, index: number) => {
+            ListItem() {
+              Row({ space: 12 }) {
+                Text(name.slice(0, 2).toUpperCase()).fontSize(15).fontWeight(FontWeight.Medium)
+                  .textAlign(TextAlign.Center).fontColor('#FFFFFF').backgroundColor('#2558C4')
+                  .width(44).height(44).borderRadius(22)
+                Column({ space: 4 }) {
+                  Text(name).fontSize(17).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+                  Text(index < 2 ? 'Private workspace on this device' : 'Saved username · local drafts only')
+                    .fontSize(13).fontColor('#545863')
+                }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+              }.width('100%').justifyContent(FlexAlign.Start).padding(14)
+              .id(index === 0 ? 'sig-chat-note' : 'local-thread-' + String(index))
+              .onClick(() => {
+                this.selectedContact = name;
+                this.activeView = 'chat';
+              })
+            }
+          }, (name: string) => name)
+        }.width('100%').layoutWeight(2).divider({ strokeWidth: 1, color: '#EDF0F6', startMargin: 70 })
 
         if (CONTROLLED_REGISTRATION_ORIGIN) {
           Row({ space: 8 }) {
-            Button('Open test registration').id('signal-registration-open').height(32).fontSize(12)
+            Button('Open test registration').id('legacy-signal-registration-open').height(32).fontSize(12)
               .onClick(() => this.registrationOpen = true)
-            Button('Chats').id('signal-chats-open').height(32).fontSize(12)
+            Button('Chats').id('legacy-signal-chats-open').height(32).fontSize(12)
               .onClick(() => this.chatsOpen = true)
           }.padding({ left: 16, right: 16, top: 10 })
         }
@@ -268,3 +265,4 @@ struct Index {
     }
   }
 }
+

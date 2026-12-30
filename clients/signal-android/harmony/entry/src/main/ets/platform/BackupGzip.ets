@@ -45,7 +45,9 @@ export class BackupGzip {
       try { await operation(); }
       catch (error) {
         this.stopped = true;
-        try { await this.release(); } catch (_) { /* Preserve the actual operation failure. */ }
+        try { await this.release(); } catch (_) {
+          // Preserve the actual operation failure.
+        }
         throw error as Error;
       } finally { this.active = null; }
     })();
@@ -146,7 +148,11 @@ export class BackupGzip {
   async abort(): Promise<void> {
     this.stopped = true;
     const pending = this.active;
-    if (pending !== null) { try { await pending; } catch (_) { /* Cancellation already rejects the owner. */ } }
+    if (pending !== null) {
+      try { await pending; } catch (_) {
+        // Cancellation already rejects the owner.
+      }
+    }
     await this.release();
   }
 }

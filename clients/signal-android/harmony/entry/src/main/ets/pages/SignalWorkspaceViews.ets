@@ -1,378 +1,139 @@
-import {
-  SignalBenchActionResult,
-  runMediaEditorBenchAction,
-  runMediaKeyboardBenchAction,
-  runNumberlessRegistrationBenchAction,
-  runPagedMediaViewerBenchAction,
-  runPasskey2faBenchAction,
-  runStickerManagementBenchAction,
-  runVoiceWaveformBenchAction,
-} from '../core/SignalBenchServices';
+import { common } from '@kit.AbilityKit'
+import { VoiceHistory, voiceScope, VOICE_GATEWAY_ORIGIN } from '../platform/VoiceHistory'
+import { VoiceMessage } from '../core/VoiceOutbox'
+import { MediaPanel } from '../components/MediaPanel'
+import { VoicePanel } from '../components/VoicePanel'
+import { MediaStudio } from '../components/MediaStudio'
+import { IdentityPanel } from '../components/IdentityPanel'
+import { AccountAuthority } from '../core/IdentityFlow'
 
 @Component
 export struct SignalChatView {
-  @Prop contactName: string = 'Note to Self';
-  onBack: () => void = (): void => {};
+  @Prop contactName: string = 'Note to Self'
+  onBack: () => void = () => {}
+  @State private tool: string = ''
+  @State private draft: string = ''
+  @State private attachment: string = ''
 
-  @State waveformSummary: string = 'Tap to decode voice waveform';
-  @State waveformDecoded: boolean = false;
-  @State viewerSummary: string = '';
-  @State viewerOpen: boolean = false;
-  @State keyboardOpen: boolean = false;
-  @State keyboardSummary: string = '';
-  @State editorSummary: string = '';
-  @State videoMuted: boolean = false;
+  @State private messages: VoiceMessage[] = []
+  @State private historyError: string = ''
+  @State private replay: string = ''
+
+  aboutToAppear(): void {
+    this.refreshVoice()
+  }
+
+  private async refreshVoice(): Promise<void> {
+    const name = this.contactName
+    try {
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+      const scope = await voiceScope(name)
+      if (name !== this.contactName) return
+      this.messages = new VoiceHistory(context.filesDir, scope).read()
+      this.historyError = ''
+    } catch {
+      this.historyError = 'Voice history unavailable'
+    }
+  }
 
   build() {
-    Column() {
-      // Signal Chat Top Bar
-      Row({ space: 10 }) {
-        Text('←')
-          .id('sig-chat-back')
-          .fontSize(22)
-          .fontColor('#FFFFFF')
-          .width(34)
-          .height(34)
-          .textAlign(TextAlign.Center)
-          .onClick(() => this.onBack())
-
-        Text(this.contactName.slice(0, 2).toUpperCase())
-          .width(36)
-          .height(36)
-          .borderRadius(18)
-          .backgroundColor('#2558C4')
-          .fontColor('#FFFFFF')
-          .fontSize(13)
-          .fontWeight(FontWeight.Bold)
-          .textAlign(TextAlign.Center)
-
-        Column({ space: 1 }) {
-          Text(this.contactName)
-            .fontSize(17)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#FFFFFF')
-          Text('Sealed Sender · Disappearing 4w')
-            .fontSize(11)
-            .fontColor('#DCE7FF')
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
-      }
-      .width('100%')
-      .height(56)
-      .padding({ left: 8, right: 12 })
-      .backgroundColor('#3A76F0')
-
-      Scroll() {
-        Column({ space: 12 }) {
-          // Incoming Voice Message with Waveform (sig07)
-          Column({ space: 6 }) {
-            Text('Alice')
-              .fontSize(12)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#3A76F0')
-            Row({ space: 8 }) {
-              Text('▶ 0:18')
-                .fontSize(12)
-                .fontColor('#FFFFFF')
-                .backgroundColor('#3A76F0')
-                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-                .borderRadius(12)
-              Text(this.waveformDecoded ? '▁▃▆█▅▇▃▁ · Decoded' : '▁▂▄▂▅▃▂▁ · Decode Waveform')
-                .id('sig07-waveform-btn')
-                .fontSize(12)
-                .fontColor('#1A1A1A')
-                .onClick(() => {
-                  const res: SignalBenchActionResult = runVoiceWaveformBenchAction();
-                  this.waveformDecoded = res.enabled;
-                  this.waveformSummary = res.summary;
-                })
+    if (this.tool === 'keyboard') {
+      MediaPanel({
+        onPick: (emoji: string, uri: string) => {
+          if (uri) this.attachment = uri
+          this.draft += emoji
+          this.tool = ''
+        },
+        onBack: () => { this.tool = '' }
+      })
+    } else if (this.tool === 'voice') {
+      VoicePanel({ conversation: this.contactName, replayId: this.replay, onBack: () => {
+        this.tool = ''
+        this.refreshVoice()
+      } })
+    } else if (this.tool === 'studio') {
+      MediaStudio({ conversation: this.contactName, onBack: () => { this.tool = '' } })
+    } else {
+      Column({ space: 16 }) {
+        Row({ space: 12 }) {
+          Button('Back').id('sig-chat-back').onClick(() => this.onBack())
+          Text(this.contactName).fontSize(21).fontWeight(FontWeight.Medium)
+        }.justifyContent(FlexAlign.Start).width('100%')
+        Text(VOICE_GATEWAY_ORIGIN ? 'Voice gateway enabled.' : 'Voice notes are delivered within this local workspace.')
+          .fontColor('#545863').fontSize(14)
+        Scroll() {
+          Column({ space: 14 }) {
+            Button('Conversation media and editor').id('sig09-viewer-open').width('100%')
+              .onClick(() => { this.tool = 'studio' })
+            Button('Record or review voice note').id('sig07-waveform-btn').width('100%')
+              .onClick(() => { this.replay = ''; this.tool = 'voice' })
+            if (this.historyError) {
+              Text(this.historyError)
             }
-            if (this.waveformDecoded) {
-              Text(this.waveformSummary)
-                .id('sig07-waveform-status')
-                .fontSize(11)
-                .fontColor('#1B7F4A')
+            ForEach(this.messages, (message: VoiceMessage) => {
+              Column({ space: 6 }) {
+                Text((message.envelope.durationMs / 1000).toFixed(1) + ' s · ' + message.status +
+                  (message.status === 'sent' ? ' · Play' : ' · Retry'))
+                Row({ space: 2 }) {
+                  ForEach(message.envelope.waveform, (peak: number) => {
+                    Row().height(3 + peak * 0.32).width(3).borderRadius(2).backgroundColor('#2754AD')
+                  }, (peak: number, index: number) => index.toString())
+                }.height(36)
+              }.padding(10).borderRadius(16).backgroundColor('#E5ECFF').onClick(() => {
+                this.replay = message.envelope.clientId
+                this.tool = 'voice'
+              })
+            }, (message: VoiceMessage) => message.envelope.clientId + message.status)
+            if (this.attachment) {
+              Image(this.attachment).width('100%').height(168).objectFit(ImageFit.Contain)
+              Button('Remove attachment').onClick(() => { this.attachment = '' })
             }
-          }
-          .padding(12)
-          .backgroundColor('#FFFFFF')
-          .borderRadius(12)
-          .alignItems(HorizontalAlign.Start)
-          .alignSelf(ItemAlign.Start)
-
-          // Outgoing Media Attachment -> Paged Media Viewer (sig09)
-          Column({ space: 6 }) {
-            Text('sunset_clip.mp4 · 1080p')
-              .fontSize(14)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#FFFFFF')
-            Row({ space: 8 }) {
-              Button(this.viewerOpen ? 'Viewer Open' : 'Open Media Viewer')
-                .id('sig09-viewer-open')
-                .height(30)
-                .fontSize(12)
-                .fontColor('#3A76F0')
-                .backgroundColor('#FFFFFF')
-                .onClick(() => {
-                  const res: SignalBenchActionResult = runPagedMediaViewerBenchAction();
-                  this.viewerOpen = true;
-                  this.viewerSummary = res.summary;
-                })
-              Button(this.videoMuted ? 'Muted ✓' : 'Mute Audio')
-                .id('sig03-editor-btn')
-                .height(30)
-                .fontSize(12)
-                .fontColor('#FFFFFF')
-                .backgroundColor('#2558C4')
-                .onClick(() => {
-                  const res: SignalBenchActionResult = runMediaEditorBenchAction();
-                  this.videoMuted = true;
-                  this.editorSummary = res.summary;
-                })
-            }
-            if (this.viewerSummary.length > 0) {
-              Text(this.viewerSummary)
-                .id('sig09-viewer-status')
-                .fontSize(11)
-                .fontColor('#EBF2FF')
-            }
-            if (this.editorSummary.length > 0) {
-              Text(this.editorSummary)
-                .id('sig03-editor-status')
-                .fontSize(11)
-                .fontColor('#EBF2FF')
-            }
-          }
-          .padding(12)
-          .backgroundColor('#3A76F0')
-          .borderRadius(12)
-          .alignItems(HorizontalAlign.Start)
-          .alignSelf(ItemAlign.End)
-        }
-        .width('100%')
-        .padding(14)
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .backgroundColor('#ECEFF4')
-
-      // Media Keyboard Drawer (sig01)
-      if (this.keyboardOpen) {
-        Column({ space: 6 }) {
-          Text('Media Keyboard · EMOJI | STICKER | GIF')
-            .fontSize(12)
-            .fontWeight(FontWeight.Medium)
-            .fontColor('#3A76F0')
-          Text(this.keyboardSummary)
-            .id('sig01-keyboard-status')
-            .fontSize(12)
-            .fontColor('#1A1A1A')
-        }
-        .width('100%')
-        .padding(12)
-        .backgroundColor('#FFFFFF')
-        .alignItems(HorizontalAlign.Start)
-      }
-
-      // Bottom Composer
-      Row({ space: 8 }) {
-        Button('Stickers / GIF')
-          .id('sig01-keyboard-btn')
-          .height(36)
-          .fontSize(12)
-          .fontColor('#3A76F0')
-          .backgroundColor('#E8EFFD')
-          .onClick(() => {
-            const res: SignalBenchActionResult = runMediaKeyboardBenchAction();
-            this.keyboardOpen = true;
-            this.keyboardSummary = res.summary;
-          })
-
-        Text('Signal message')
-          .fontSize(14)
-          .fontColor('#8E959E')
-          .backgroundColor('#F4F6F8')
-          .padding({ left: 14, right: 14, top: 9, bottom: 9 })
-          .borderRadius(18)
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-      .backgroundColor('#FFFFFF')
+          }.width('100%').alignItems(HorizontalAlign.Center)
+        }.width('100%').layoutWeight(1)
+        TextArea({ placeholder: 'Message draft', text: this.draft }).maxLines(4)
+          .onChange(value => { this.draft = value })
+        Button('Emoji, stickers and GIFs').id('sig01-keyboard-btn').width('100%')
+          .onClick(() => { this.tool = 'keyboard' })
+      }.width('100%').height('100%').alignItems(HorizontalAlign.Start).padding(16).backgroundColor('#FBFCFF')
     }
-    .width('100%')
-    .height('100%')
   }
 }
 
 @Component
 export struct SignalSettingsView {
-  @Prop probeSummary: string = '';
-  @Prop probeOk: boolean = false;
-  @Prop probeBusy: boolean = false;
-  onRunProbe: () => void = (): void => {};
-  onBack: () => void = (): void => {};
-
-  @State stickersSummary: string = 'Manage installed & available sticker packs';
-  @State passkeySummary: string = 'Protect your account with Passkey 2FA';
+  authority: AccountAuthority | null = null
+  @Prop probeSummary: string = ''
+  @Prop probeOk: boolean = false
+  @Prop probeBusy: boolean = false
+  onRunProbe: () => void = () => {}
+  onBack: () => void = () => {}
+  @State private tool: string = ''
 
   build() {
-    Column() {
-      Row({ space: 12 }) {
-        Text('←')
-          .id('sig-settings-back')
-          .fontSize(22)
-          .fontColor('#FFFFFF')
-          .width(34)
-          .height(34)
-          .textAlign(TextAlign.Center)
-          .onClick(() => this.onBack())
-        Text('Settings')
-          .fontSize(20)
-          .fontWeight(FontWeight.Medium)
-          .fontColor('#FFFFFF')
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .height(56)
-      .padding({ left: 10, right: 14 })
-      .backgroundColor('#3A76F0')
-
+    if (this.tool === 'packs') {
+      MediaPanel({ manageOnly: true, onBack: () => { this.tool = '' } })
+    } else if (this.tool) {
+      IdentityPanel({ mode: this.tool, authority: this.authority,
+        onBack: () => { this.tool = '' }, onLocal: () => this.onBack() })
+    } else {
       Scroll() {
-        Column({ space: 10 }) {
-          Column({ space: 4 }) {
-            Text('Chats & Stickers')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#3A76F0')
-            Row() {
-              Column({ space: 2 }) {
-                Text('Sticker Packs').fontSize(15).fontColor('#1A1A1A')
-                Text(this.stickersSummary).id('sig02-stickers-status').fontSize(12).fontColor('#555555')
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              Text('Manage ›').fontSize(13).fontColor('#3A76F0')
-            }
-            .id('sig02-stickers-btn')
-            .width('100%')
-            .padding(14)
-            .backgroundColor('#FFFFFF')
-            .borderRadius(8)
-            .onClick(() => {
-              const res: SignalBenchActionResult = runStickerManagementBenchAction();
-              this.stickersSummary = res.summary;
-            })
-          }.width('100%').alignItems(HorizontalAlign.Start)
-
-          Column({ space: 4 }) {
-            Text('Account & Security')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#3A76F0')
-            Row() {
-              Column({ space: 2 }) {
-                Text('Passkey 2FA').fontSize(15).fontColor('#1A1A1A')
-                Text(this.passkeySummary).id('sig08-passkey-status').fontSize(12).fontColor('#555555')
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              Text('Configure ›').fontSize(13).fontColor('#3A76F0')
-            }
-            .id('sig08-passkey-btn')
-            .width('100%')
-            .padding(14)
-            .backgroundColor('#FFFFFF')
-            .borderRadius(8)
-            .onClick(() => {
-              const res: SignalBenchActionResult = runPasskey2faBenchAction();
-              this.passkeySummary = res.summary;
-            })
-          }.width('100%').alignItems(HorizontalAlign.Start)
-
-          Column({ space: 6 }) {
-            Text('Native libsignal Diagnostics')
-              .fontSize(13)
-              .fontWeight(FontWeight.Medium)
-              .fontColor('#3A76F0')
-            Text(this.probeSummary)
-              .id('signal-probe-summary')
-              .fontSize(13)
-              .fontColor(this.probeOk ? '#1B7F4A' : '#8A1F11')
-            Button(this.probeBusy ? 'Probing…' : 'Re-run libsignal probe')
-              .id('signal-probe-run')
-              .height(34)
-              .enabled(!this.probeBusy)
-              .onClick(() => this.onRunProbe())
-          }
-          .width('100%')
-          .padding(14)
-          .backgroundColor('#FFFFFF')
-          .borderRadius(8)
-          .alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-        .padding(14)
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .backgroundColor('#F0F2F5')
+        Column({ space: 18 }) {
+          Row({ space: 12 }) {
+            Button('Back').id('sig-settings-back').onClick(() => this.onBack())
+            Text('Settings').fontSize(22).fontWeight(FontWeight.Medium)
+          }.width('100%').justifyContent(FlexAlign.Start)
+          Button('Sticker packs').id('sig02-stickers-btn').width('100%').onClick(() => { this.tool = 'packs' })
+          Button('Passkeys and two-step verification').id('sig08-passkey-btn').width('100%')
+            .onClick(() => { this.tool = 'security' })
+          Button('Find by username').width('100%').onClick(() => { this.tool = 'contacts' })
+          Divider()
+          Text('Native libsignal diagnostics').fontSize(17)
+          Text(this.probeSummary).id('signal-probe-summary').fontSize(14)
+            .fontColor(this.probeOk ? '#1B7F4A' : '#8A1F11')
+          Button(this.probeBusy ? 'Probing…' : 'Re-run libsignal probe').id('signal-probe-run')
+            .enabled(!this.probeBusy).onClick(() => this.onRunProbe())
+        }.padding(16).width('100%').alignItems(HorizontalAlign.Start)
+      }.width('100%').height('100%').backgroundColor('#FBFCFF')
     }
-    .width('100%')
-    .height('100%')
-  }
-}
-
-@Component
-export struct SignalNumberlessRegView {
-  onBack: () => void = (): void => {};
-  @State regSummary: string = 'Register using a username without sharing a phone number';
-
-  build() {
-    Column() {
-      Row({ space: 12 }) {
-        Text('←')
-          .id('sig-reg-back')
-          .fontSize(22)
-          .fontColor('#FFFFFF')
-          .width(34)
-          .height(34)
-          .textAlign(TextAlign.Center)
-          .onClick(() => this.onBack())
-        Text('Username Onboarding')
-          .fontSize(20)
-          .fontWeight(FontWeight.Medium)
-          .fontColor('#FFFFFF')
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .height(56)
-      .padding({ left: 10, right: 14 })
-      .backgroundColor('#3A76F0')
-
-      Column({ space: 12 }) {
-        Text('Numberless Registration')
-          .fontSize(20)
-          .fontWeight(FontWeight.Bold)
-          .fontColor('#1A1A1A')
-        Text(this.regSummary)
-          .id('sig06-reg-status')
-          .fontSize(13)
-          .fontColor('#444444')
-        Button('Complete Numberless Registration')
-          .id('sig06-reg-btn')
-          .width('100%')
-          .height(40)
-          .fontColor('#FFFFFF')
-          .backgroundColor('#3A76F0')
-          .onClick(() => {
-            const res: SignalBenchActionResult = runNumberlessRegistrationBenchAction();
-            this.regSummary = res.summary;
-          })
-      }
-      .width('100%')
-      .padding(16)
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .height('100%')
-    .backgroundColor('#FFFFFF')
   }
 }

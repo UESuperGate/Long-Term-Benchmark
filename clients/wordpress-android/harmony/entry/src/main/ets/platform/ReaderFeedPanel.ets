@@ -172,8 +172,8 @@ export struct ReaderFeedPanel {
         if(this.error){Text(this.error).id('reader-error');Button('Try again').id('reader-retry').enabled(!this.busy).onClick(()=>this.load('newer'))}
         Button('Refresh').id('reader-refresh').enabled(!this.busy).onClick(()=>this.load(this.tag.type===5?'refresh':'newer'))
         if(this.loaded&&!this.rows.length&&!this.error){Text('No posts yet').id('reader-empty')}
-        ForEach(this.rows,(row:NativeReaderFeedRow)=>{
-          ReaderFeedCard({row,busy:this.busy,savedList:this.tag.type===5,gapKey:this.gapKey,
+        ForEach(this.rows,(row:NativeReaderFeedRow,index:number)=>{
+          ReaderFeedCard({row:this.rows[index],busy:this.busy,savedList:this.tag.type===5,gapKey:this.gapKey,
             onOpen:(post:ReaderFeedPost):void=>{this.open(post);},
             onBookmark:(post:ReaderFeedPost,bookmarked:boolean):void=>{this.bookmark(post,bookmarked);},
             onGap:()=>{this.load('gap');}})

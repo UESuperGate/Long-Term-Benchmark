@@ -1,3 +1,5 @@
+import { CapturedLogin } from './CapturedLogin';
+import { CapturedHelp } from './CapturedHelp';
 import { StatsLatestPostShare } from '../core/StatsLatestPost';
 import { shareStatsPost } from '../platform/StatsSharing';
 import { Runtime } from '../app/Runtime';
@@ -31,24 +33,47 @@ import { PlanTierSummary, catalogPlans } from '../core/WordPressStatsAndPlans';
 import { WordPressAppPrefs, buildSupportTicket, defaultWordPressAppPrefs, validateAppPrefs } from '../core/WordPressPrefsAndSupport';
 import { NoteItem, filterNotes } from '../core/WordPressNotificationsAndPush';
 import { QuickStartTracker, appAboutMetadata } from '../core/WordPressSiteCreationAndOnboarding';
-import { ModernPagesListController, ModernPageRow, ModernPageTab } from '../core/ModernPagesList';
-import { UnifiedSupportController, SupportConversationRow } from '../core/UnifiedSupportStore';
-import { SitePickerController, SitePickerSection } from '../core/SitePickerStore';
-import { NewStatsController, MemoryNewStatsConfigPersistence, StatsMetricName, StatsPeriodPreset } from '../core/NewStatsStore';
-import { ModernPagesView, NewStatsView, SitePickerView, UnifiedSupportView } from './WordPressModernViews';
-import {
-  BenchModernPagesService,
-  BenchUnifiedSupportService,
-  BenchNewStatsService,
-  fetchBenchSiteSummaries,
-  createBenchSitePickerPersistence,
-  MemoryModernAuthorPrefPersistence,
-} from '../core/MigrationBenchServices';
+import { MigrationController } from '../core/MigrationController';
+import { createMigration } from '../platform/MigrationRuntime';
+import { MigrationWorkspace } from './MigrationWorkspace';
+import { FullController } from '../core/FullController';
+import { FullScope, sameFullScope, fullScopeKey } from '../core/FullContract';
+import { FullContentItem } from '../core/FullContentPort';
+import { FullPostsPort, createPostsPort } from '../core/FullPosts';
+import { FullMediaPort, createMediaPort } from '../core/FullMedia';
+import { FullCommentsPort, createCommentsPort } from '../core/FullComments';
+import { FullNotificationsPort, createNotificationsPort } from '../core/FullNotifications';
+import { FullMySitePort, createFullMySitePort } from '../core/FullMySite';
+import { FullAdminPort, createFullAdminPort } from '../core/FullAdmin';
+import { FullReaderPort, FullJetpackPort, createFullReaderPort, createFullJetpackPort } from '../core/FullReaderJetpack';
+import { FullEditorialPanel } from './FullEditorial';
+import { FullEngagementPanel } from './FullEngagement';
+import { FullSite } from './FullSite';
+import { FullAdmin } from './FullAdmin';
+import { FullReaderTools, FullJetpack } from './FullReaderJetpack';
+import { createFullController } from '../platform/FullRuntime';
+import { FullShell } from './FullShell';
 
 @Entry
 @Component
 struct Index {
-  @State @Watch('pageChanged') private page:string='login';
+  @State @Watch('pageChanged') private page:string='welcome';
+  private welcomeBack:(()=>boolean)|null=null;
+  private helpOrigin:string='welcome';
+  private showCapturedHelp():void {
+    this.helpOrigin=this.page;
+    this.page='captured-help';
+  }
+  private helpAction(key:string):void {
+    if(key==='forum'){
+      const context=getContext(this) as common.UIAbilityContext;
+      context.startAbility({action:'ohos.want.action.viewData',uri:'https://wordpress.org/support/forums/'}).catch(()=>{
+        this.getUIContext().getPromptAction().showToast({message:'Cannot open community forums'});
+      });
+      return;
+    }
+    void this.openMigration(key==='faq'?'faq':key==='logs'?'logs':'support');
+  }
   private pageScroller:Scroller=new Scroller();
   private flushBlockEditor:()=>Promise<void>=async()=>{throw new Error('The editor is still loading');};
   private async closeBlockEditor():Promise<void>{await this.flushBlockEditor();await Runtime.flushDraft();this.page='editor';}
@@ -133,139 +158,234 @@ struct Index {
   @State private supportEmail: string = '';
   @State private notesList: NoteItem[] = [];
   private quickStart: QuickStartTracker = new QuickStartTracker();
-  private modernPagesCtrl: ModernPagesListController | null = null;
-  private unifiedSupportCtrl: UnifiedSupportController | null = null;
-  private sitePickerCtrl: SitePickerController | null = null;
-  private newStatsCtrl: NewStatsController | null = null;
-  @State private wpModernTab: ModernPageTab = 'published';
-  @State private wpModernRowLabels: string[] = [];
-  @State private wpModernSurface: string = 'legacy_pages';
-  @State private wpModernFeedback: string = '';
-  @State private wpSupportRowLabels: string[] = [];
-  @State private wpSupportSurface: string = 'legacy_support';
-  @State private wpSupportReply: string = '';
-  @State private wpPickerSections: string[] = [];
-  @State private wpPickerRows: string[] = [];
-  @State private wpPickerPinnedText: string = '';
-  @State private wpStatsMetric: StatsMetricName = 'views';
-  @State private wpStatsPeriod: StatsPeriodPreset = 'last_7_days';
-  @State private wpStatsTotal: number = 0;
-  @State private wpStatsViews: number = 0;
-  @State private wpStatsChartState: string = 'idle';
-  @State private wpStatsLocationsText: string = '';
-  private async openModernPages(): Promise<void> {
-    this.page = 'wp-modern-pages';
-    if (!MODERN_PAGES_ENABLED) {
-      this.wpModernSurface = 'legacy_pages';
-      this.wpModernRowLabels = ['Home [publish]', 'Sample Page [publish]'];
-      this.wpModernFeedback = 'Legacy Pages List (26.8 baseline)';
+  private fullCtrl: FullController | null = null;
+  private postsPort: FullPostsPort | null = null;
+  private mediaPort: FullMediaPort | null = null;
+  private commentsPort: FullCommentsPort | null = null;
+  private notificationsPort: FullNotificationsPort | null = null;
+  private mySitePort: FullMySitePort | null = null;
+  private adminPort: FullAdminPort | null = null;
+  private readerPort: FullReaderPort | null = null;
+  private jetpackPort: FullJetpackPort | null = null;
+  @State private fullRevision: number = 0;
+  @State private fullFeatureKey: string = '';
+  @State private fullFeatureParams: string = '';
+  @State private fullTab: string = 'mysite';
+  private fullOrigin: string = 'welcome';
+  private ensureFullPorts(): void {
+    const controller = this.fullCtrl;
+    if (controller === null || this.postsPort !== null) return;
+    this.postsPort = createPostsPort(controller);
+    this.mediaPort = createMediaPort(controller);
+    this.commentsPort = createCommentsPort(controller);
+    this.notificationsPort = createNotificationsPort(controller);
+    this.mySitePort = createFullMySitePort(controller);
+    this.adminPort = createFullAdminPort(controller);
+    this.readerPort = createFullReaderPort(controller);
+    this.jetpackPort = createFullJetpackPort(controller);
+  }
+  private syncFullScope(): void {
+    if (this.fullCtrl === null || this.migrationCtrl === null) return;
+    const scope: FullScope | null = this.migrationCtrl.state().selected;
+    const unchanged = sameFullScope(this.fullCtrl.scope(), scope);
+    this.fullCtrl.open(scope);
+    const catalog = this.migrationCtrl.state().sites.data;
+    if (scope && catalog && this.fullCtrl.isControlledLocal()) {
+      for (const record of catalog) {
+        if (!sameFullScope(scope, record)) continue;
+        for (const key of ['posts', 'media', 'comments', 'mysite', 'admin', 'jetpack']) {
+          this.fullCtrl.setWritable(scope, key, record.accessible && record.capability.pagesWrite);
+        }
+      }
+    }
+    if (unchanged) return;
+    if (scope === null) {
+      this.postsPort?.dispose();
+      this.mediaPort?.dispose();
+      this.commentsPort?.dispose();
+      this.notificationsPort?.dispose();
+      this.mySitePort?.dispose();
+      this.adminPort?.dispose();
+      this.readerPort?.dispose();
+      this.jetpackPort?.dispose();
+      this.postsPort = null;
+      this.fullFeatureKey = '';
+      this.fullFeatureParams = '';
+      if (this.page === 'full-feature') this.page = 'full-shell';
+    }
+    this.ensureFullPorts();
+    const sites = this.migrationCtrl.state().sites.data;
+    if (this.mySitePort !== null) {
+      this.mySitePort.setCreationDefaults('', '', '');
+      if (sites !== null && scope !== null) {
+        for (const site of sites) {
+          if (sameFullScope(site, scope)) this.mySitePort.setCreationDefaults(site.design || '', site.purpose || '', site.host);
+        }
+      }
+    }
+    if (scope !== null) {
+      this.postsPort?.open(scope); this.mediaPort?.open(scope);
+      this.commentsPort?.open(scope); this.notificationsPort?.open(scope);
+      this.mySitePort?.open(scope); this.adminPort?.open(scope);
+      this.readerPort?.open(scope); this.jetpackPort?.open(scope);
+    }
+    this.fullRevision++;
+  }
+  private async createControlledSite(name: string, host: string, design: string, purpose: string): Promise<boolean> {
+    if (this.migrationCtrl === null || this.fullCtrl === null ||
+      (!this.fullCtrl.isControlledLocal() && !this.fullCtrl.isRemote()) ||
+      (this.fullCtrl.scope() !== null && !this.fullCtrl.canAction('mysite', 'provisionSite'))) {
+      this.error = 'Site provisioning requires a configured service.';
+      this.getUIContext().getPromptAction().showToast({message:this.error});
+      return false;
+    }
+    return this.migrationCtrl.registerLocalSite(name, host, design, purpose, this.fullCtrl.isRemote());
+  }
+  private async checkSiteDomain(host: string): Promise<string> {
+    if (!this.migrationCtrl || !this.fullCtrl) return 'Domain availability requires a provisioning service.';
+    const sites = this.migrationCtrl?.state().sites.data;
+    if (!sites) return 'Refresh Site Picker and try again.';
+    for (const site of sites) {
+      if (site.host.toLowerCase() === host.trim().toLowerCase()) return 'This address is already in Site Picker.';
+    }
+    try {
+      return await this.migrationCtrl.checkSiteAddress(host, this.fullCtrl.isRemote()) ? '' : 'This address is unavailable.';
+    } catch (error) { return (error as Error).message || 'Address check failed. Try again.'; }
+  }
+  private fullScopeToken(revision: number): string {
+    const scope = this.fullCtrl?.scope();
+    return scope ? fullScopeKey(scope) : '';
+  }
+  private dashboardSummary(revision: number): string {
+    return String(this.postsPort?.items().length || 0) + ' posts · ' +
+      String(this.mediaPort?.items().length || 0) + ' media · ' +
+      String(this.commentsPort?.items().length || 0) + ' comments';
+  }
+  private async likeFromNotice(articleId: string): Promise<boolean> {
+    const port = this.postsPort;
+    if (!port || !port.can('like') || !articleId) return false;
+    const item = port.items().find((row: FullContentItem) => row.id === articleId);
+    if (!item) return false;
+    const next = JSON.parse(JSON.stringify(item)) as FullContentItem;
+    next.liked = !item.liked;
+    next.likeCount = Math.max(0, (item.likeCount || 0) + (next.liked ? 1 : -1));
+    return port.put(next);
+  }
+  private async answerPrompt(title: string, body: string): Promise<boolean> {
+    const port = this.postsPort;
+    const scope = this.fullCtrl?.scope();
+    if (!port || !scope || port.state().busy || port.state().load.phase === 'loading') return false;
+    const draft = port.newDraft();
+    draft.title = title;
+    draft.body = body;
+    if (!await port.save(draft, 'draft') || !sameFullScope(scope, this.fullCtrl?.scope() || null)) return false;
+    this.openFeature('posts', draft.id);
+    return true;
+  }
+  private openConnected(key: string): void {
+    if (!Runtime.api || !Runtime.selected) return;
+    if (key === 'posts') this.action(async () => { this.type = 'post'; await this.loadPosts(); });
+    else if (key === 'media') this.action(async () => { this.mediaForPost = false; await this.loadMedia(); });
+    else if (key === 'comments') this.action(() => this.loadComments());
+    else this.page = 'dashboard';
+  }
+  private async openFullShell(): Promise<void> {
+    this.error = '';
+    try {
+      if (this.migrationCtrl === null) {
+        if (this.migrationOpening === null) {
+          this.migrationOpening = (async (): Promise<void> => {
+            const context = getContext(this) as common.UIAbilityContext;
+            const controller = createMigration(context, (): void => {
+              this.migrationRevision++;
+              this.syncFullScope();
+            });
+            await controller.initialize();
+            this.migrationCtrl = controller;
+            this.migrationReady = true;
+            this.migrationRevision++;
+          })();
+        }
+        await this.migrationOpening;
+      }
+      if (this.fullCtrl === null) {
+        this.fullCtrl = createFullController(getContext(this) as common.UIAbilityContext,
+          (): void => { this.fullRevision++; });
+      }
+      this.ensureFullPorts();
+      this.syncFullScope();
+      this.page = 'full-shell';
+    } catch (error) {
+      this.error = (error as Error).message || 'Could not open My Site';
+      this.page = 'full-shell';
+    } finally { this.migrationOpening = null; }
+  }
+  private openFeature(key: string, params: string = ''): void {
+    this.syncFullScope();
+    if (!this.fullCtrl?.scope() && !(key === 'mysite' && params === 'create')) {
+      this.getUIContext().getPromptAction().showToast({ message: 'Choose a site first' });
+      this.openLegacy('sites');
       return;
     }
-    this.modernPagesCtrl = new ModernPagesListController(true, new BenchModernPagesService(), new MemoryModernAuthorPrefPersistence());
-    const st = await this.modernPagesCtrl.openTab(this.wpModernTab);
-    this.wpModernSurface = st.surface;
-    this.wpModernRowLabels = st.rows.map((r: ModernPageRow) => (r.indent > 0 ? '  -> ' : '') + r.title + ' [' + r.statusLabel + ']');
-    this.wpModernFeedback = st.feedback || 'Modern Pages ready';
+    this.fullFeatureKey = key;
+    this.fullFeatureParams = params;
+    if (key === 'posts' && this.postsPort !== null && !params) void this.postsPort.retry();
+    this.page = 'full-feature';
   }
-  private async switchModernPagesTab(tab: ModernPageTab): Promise<void> {
-    this.wpModernTab = tab;
-    if (!this.modernPagesCtrl) {
-      await this.openModernPages();
-      return;
-    }
-    const st = await this.modernPagesCtrl.openTab(tab);
-    this.wpModernSurface = st.surface;
-    this.wpModernRowLabels = st.rows.map((r: ModernPageRow) => (r.indent > 0 ? '  -> ' : '') + r.title + ' [' + r.statusLabel + ']');
-    this.wpModernFeedback = st.feedback || ('Tab: ' + tab);
+  private openLegacy(section: string): void { void this.openMigration(section); }
+  private fullSiteName(): string {
+    if (this.migrationCtrl === null) return '';
+    const state = this.migrationCtrl.state();
+    if (state.selected === null || state.sites.data === null) return '';
+    for (const site of state.sites.data) if (site.localId === state.selected.localId) return site.name;
+    return '';
+  }  private fullSiteHost(): string {
+    if (this.migrationCtrl === null) return '';
+    const state = this.migrationCtrl.state();
+    if (state.selected === null || state.sites.data === null) return '';
+    for (const site of state.sites.data) if (site.localId === state.selected.localId) return site.host;
+    return '';
+  }  private openFullReader(): void { this.fullOrigin = 'full-shell'; this.page = 'reader'; }
+  private openFullAccount(): void {
+    this.fullOrigin = 'full-shell'; this.cloudForStats = false; this.page = 'cloud-account';
   }
-  private async openUnifiedSupport(): Promise<void> {
-    this.page = 'wp-unified-support';
-    if (!UNIFIED_SUPPORT_ENABLED) {
-      this.wpSupportSurface = 'legacy_support';
-      this.wpSupportRowLabels = [];
-      this.wpSupportReply = 'Legacy Zendesk Support Form (26.8 baseline)';
-      return;
-    }
-    this.unifiedSupportCtrl = new UnifiedSupportController(true, new BenchUnifiedSupportService());
-    const st = await this.unifiedSupportCtrl.openGetHelp();
-    this.wpSupportSurface = st.surface;
-    this.wpSupportRowLabels = st.rows.map((r: SupportConversationRow) => '#' + String(r.id) + ' ' + r.presentation + ' [' + r.status + ']');
-    this.wpSupportReply = 'Get Help loaded (' + String(st.rows.length) + ' conversations)';
+  private fullModeLabel(): string {
+    if (this.fullCtrl === null) return '';
+    if (this.fullCtrl.isRemote()) return 'Connected service';
+    if (this.fullCtrl.isControlledLocal()) return 'Local workspace · service actions are simulated';
+    return 'Full service unavailable';
   }
-  private async startUnifiedSupportBot(): Promise<void> {
-    if (!this.unifiedSupportCtrl || !UNIFIED_SUPPORT_ENABLED) return;
-    this.unifiedSupportCtrl.seedState({ draft: 'Need domain help' });
-    const st = await this.unifiedSupportCtrl.createBotConversationAndSend();
-    this.wpSupportRowLabels = st.rows.map((r: SupportConversationRow) => '#' + String(r.id) + ' ' + r.presentation + ' [' + r.status + ']');
-    this.wpSupportReply = st.selectedConversation ? ('Active bot #' + String(st.selectedConversation.id)) : 'Bot error';
-  }
-  private async openSitePicker(): Promise<void> {
-    this.page = 'wp-site-picker';
-    if (!SITE_PICKER_V2_ENABLED) {
-      this.wpPickerSections = ['Legacy flat list (24.6 baseline)'];
-      this.wpPickerRows = ['Primary Blog', 'Design Studio', 'Local Workshop'];
-      this.wpPickerPinnedText = 'Pinning unavailable in 24.6';
-      return;
-    }
-    this.sitePickerCtrl = new SitePickerController(true, fetchBenchSiteSummaries, createBenchSitePickerPersistence());
-    const st = await this.sitePickerCtrl.openPicker('default');
-    this.wpPickerSections = st.sections.map((s: SitePickerSection) => s.name + ': ' + s.localIds.join(','));
-    this.wpPickerRows = st.orderedRows.map((id: number) => 'Site #' + String(id));
-    this.wpPickerPinnedText = 'Pinned IDs: ' + st.persistedPinnedLocalIds.join(',');
-  }
-  private async toggleFirstSitePin(): Promise<void> {
-    if (!this.sitePickerCtrl || !SITE_PICKER_V2_ENABLED) return;
-    const st = await this.sitePickerCtrl.togglePin(1);
-    this.wpPickerSections = st.sections.map((s: SitePickerSection) => s.name + ': ' + s.localIds.join(','));
-    this.wpPickerRows = st.orderedRows.map((id: number) => 'Site #' + String(id));
-    this.wpPickerPinnedText = 'Pinned IDs: ' + st.persistedPinnedLocalIds.join(',');
-  }
-  private async openNewStats(): Promise<void> {
-    this.page = 'wp-new-stats';
-    if (!NEW_STATS_ENABLED) {
-      this.wpStatsChartState = 'legacy_stats_27_1';
-      this.wpStatsTotal = 0;
-      this.wpStatsViews = 2500;
-      this.wpStatsLocationsText = 'Legacy Jetpack Stats (27.1 baseline)';
-      return;
-    }
-    const prefs = new MemoryNewStatsConfigPersistence(123);
-    this.newStatsCtrl = new NewStatsController(true, 123, new BenchNewStatsService(), prefs);
-    this.newStatsCtrl.seed({
-      period: 'last_7_days',
-      selectedMetric: 'views',
-      totals: { views: 2500, visitors: 1200, likes: 106, comments: 23, posts: 3 },
-      currentPoints: [
-        { period: '2026-12-11', views: 1100, visitors: 520, likes: 44, comments: 9, posts: 1 },
-        { period: '2026-12-12', views: 1400, visitors: 680, likes: 62, comments: 14, posts: 2 },
-      ],
-      previousPoints: [
-        { period: '2026-12-04', views: 900, visitors: 400, likes: 30, comments: 5, posts: 1 },
-        { period: '2026-12-05', views: 1100, visitors: 500, likes: 40, comments: 8, posts: 1 },
-      ],
-      cachedViews: 2500,
-    });
-    const snap = await this.newStatsCtrl.selectMetric('views');
-    this.wpStatsMetric = String(snap['selectedMetric'] || 'views') as StatsMetricName;
-    this.wpStatsPeriod = String(snap['period'] || 'last_7_days') as StatsPeriodPreset;
-    this.wpStatsTotal = Number(snap['chartTotal'] || 2500);
-    this.wpStatsViews = Number(snap['views'] || 2500);
-    this.wpStatsChartState = String(snap['chartState'] || 'loaded');
-    this.wpStatsLocationsText = 'Countries ready';
-  }
-  private async selectNewStatsMetric(metric: StatsMetricName): Promise<void> {
-    if (!this.newStatsCtrl || !NEW_STATS_ENABLED) return;
-    const snap = await this.newStatsCtrl.selectMetric(metric);
-    this.wpStatsMetric = String(snap['selectedMetric'] || metric) as StatsMetricName;
-    this.wpStatsTotal = Number(snap['chartTotal'] || 0);
-    this.wpStatsChartState = String(snap['chartState'] || 'loaded');
-  }
-  private async selectNewStatsRegions(): Promise<void> {
-    if (!this.newStatsCtrl || !NEW_STATS_ENABLED) return;
-    const res = await this.newStatsCtrl.selectLocationType('regions', false);
-    this.wpStatsLocationsText = 'Regions state: plan_gated (explore_plans)';
-    if (res && res['selectedLocationType']) {
-      this.wpStatsLocationsText = 'Location: ' + String(res['selectedLocationType']) + ' | plan_gated';
+  private migrationCtrl: MigrationController | null = null;
+  private migrationOpening: Promise<void> | null = null;
+  @State private migrationReady: boolean = false;
+  private migrationOrigin: string = 'welcome';
+  @State private migrationRevision: number = 0;
+  @State private migrationInitialSection: string = 'sites';
+  private async openMigration(section: string): Promise<void> {
+    if (this.page !== 'migration') this.migrationOrigin = this.page;
+    this.migrationInitialSection = section;
+    this.error = '';
+    this.page = 'migration';
+    try {
+      if (this.migrationCtrl === null) {
+        if (this.migrationOpening === null) {
+          this.migrationOpening = (async (): Promise<void> => {
+            const context = getContext(this) as common.UIAbilityContext;
+            const controller = createMigration(context, (): void => { this.migrationRevision++; this.syncFullScope(); });
+            await controller.initialize();
+            this.migrationCtrl = controller;
+            this.migrationReady = true;
+            this.migrationRevision++;
+          })();
+        }
+        await this.migrationOpening;
+      }
+    } catch (error) {
+      this.error = (error as Error).message || 'Could not open workspace.';
+      this.migrationCtrl = null;
+      this.migrationReady = false;
+    } finally {
+      this.migrationOpening = null;
     }
   }
   aboutToAppear():void {
@@ -289,7 +409,7 @@ struct Index {
       await Runtime.refreshSites();
       this.sites=Runtime.sites;
       if(!Runtime.selected)return;
-      this.siteName=Runtime.selected.name;this.page='dashboard';Runtime.refreshUploadStatus();
+      this.siteName=Runtime.selected.name;void this.openFullShell();Runtime.refreshUploadStatus();
       Runtime.processUploadQueue().catch((error:Error)=>Runtime.uploadFailed(error));
     });
   }
@@ -297,7 +417,7 @@ struct Index {
     if(this.busy)return;this.busy=true;this.error='';this.notice='';
     try{await work();}catch(error){this.error=(error as Error).message || 'The request failed. Try again.';}finally{this.busy=false;}
   }
-  private async login():Promise<void> {await Runtime.login({endpoint:this.address,username:this.username,password:this.password});this.password='';this.sites=Runtime.sites;this.siteName=Runtime.selected!.name;this.page='dashboard';}
+  private async login():Promise<void> {await Runtime.login({endpoint:this.address,username:this.username,password:this.password});this.password='';this.sites=Runtime.sites;this.siteName=Runtime.selected!.name;await this.openFullShell();}
   private async loadJetpack():Promise<void> {
     this.page = 'jetpack';
     this.jetpack = null;
@@ -566,7 +686,7 @@ struct Index {
         const data=JSON.parse(reply.body) as Record<string,string>;
         if(typeof data['alt_text']==='string')return data['alt_text'];
       }
-    } catch (_) { /* The XML-RPC media fields are still available. */ }
+    } catch (_) {  }
     return null;
   }
   private openFileBatch():void {
@@ -688,7 +808,12 @@ struct Index {
     if(this.dirty)AlertDialog.show({title:'Leave the editor?',message:'Your changes are saved on this device. You can restore them when you return.',primaryButton:{value:'Keep editing',action:()=>{}},secondaryButton:{value:'Save and leave',action:()=>{this.action(async()=>{await Runtime.flushDraft();if(this.type==='page'&&this.pageFilter===1)this.localPageCopies=Runtime.localPageCopies();this.dirty=false;this.page='posts';});}}});
     else this.page='posts';
   }
-  onBackPress():boolean {if(this.page==='reader'){if(this.readerBack&&this.readerBack())return true;this.readerBack=null;this.page=Runtime.api?'dashboard':'login';return true;}if(this.page==='cloud-account'){if(this.cloudBack&&this.cloudBack())return true;this.cloudBack=null;this.siteName=Runtime.selected?.name||'WordPress';this.page=Runtime.api?'dashboard':'login';return true;}if(this.page==='domain-checkout'){this.action(()=>this.returnFromDomainCheckout(''));return true;}if(this.page==='domain-site-picker'){this.page='domain-purchase';return true;}if(this.page==='domain-purchase'){if(!this.busy){this.purchaseProposal=null;this.page='domain-search';}return true;}if(this.page==='domain-details'){this.page='domains';return true;}if(this.page==='domain-search'){this.domainSearch?.cancel();this.domainSearch=null;this.page='domains';return true;}if(this.page==='media-file-batch'){if(!this.busy)this.closeFileBatch();return true;}if(this.page==='media' && this.mediaForPost){this.mediaForPost=false;this.page='editor';return true;}if(this.page==='media-details'){this.leaveMedia();return true;}if(this.page==='block-editor'){this.action(()=>this.closeBlockEditor());return true;}if(this.page==='comment-editor'){this.leaveComment();return true;}if(this.page==='conflict'||this.page==='publish-schedule'){this.page='editor';return true;}if(this.page==='editor'){this.leaveEditor();return true;}if(this.page==='page-parent'){this.page='posts';return true;}if(this.page!=='dashboard'&&this.page!=='login'){this.page=this.siteName?'dashboard':'login';return true;}return false;}
+  onBackPress():boolean {
+    if(this.page==='captured-help'){this.page=this.helpOrigin;return true;}
+    if(this.page==='welcome')return this.welcomeBack?this.welcomeBack():false;
+    if(this.page==='migration'){this.page=this.migrationOrigin;this.syncFullScope();return true;} if(this.page==='full-feature'){this.page='full-shell';return true;} if(this.page==='full-shell'){this.page='welcome';return true;}
+    if(this.page==='login'){this.page='welcome';return true;}
+    if(this.page==='reader'){if(this.readerBack&&this.readerBack())return true;this.readerBack=null;this.page=this.fullOrigin==='full-shell'?'full-shell':Runtime.api?'dashboard':'login';return true;}if(this.page==='cloud-account'){if(this.cloudBack&&this.cloudBack())return true;this.cloudBack=null;this.siteName=Runtime.selected?.name||'WordPress';this.page=this.fullOrigin==='full-shell'?'full-shell':Runtime.api?'dashboard':'login';return true;}if(this.page==='domain-checkout'){this.action(()=>this.returnFromDomainCheckout(''));return true;}if(this.page==='domain-site-picker'){this.page='domain-purchase';return true;}if(this.page==='domain-purchase'){if(!this.busy){this.purchaseProposal=null;this.page='domain-search';}return true;}if(this.page==='domain-details'){this.page='domains';return true;}if(this.page==='domain-search'){this.domainSearch?.cancel();this.domainSearch=null;this.page='domains';return true;}if(this.page==='media-file-batch'){if(!this.busy)this.closeFileBatch();return true;}if(this.page==='media' && this.mediaForPost){this.mediaForPost=false;this.page='editor';return true;}if(this.page==='media-details'){this.leaveMedia();return true;}if(this.page==='block-editor'){this.action(()=>this.closeBlockEditor());return true;}if(this.page==='comment-editor'){this.leaveComment();return true;}if(this.page==='conflict'||this.page==='publish-schedule'){this.page='editor';return true;}if(this.page==='editor'){this.leaveEditor();return true;}if(this.page==='page-parent'){this.page='posts';return true;}if(this.page!=='dashboard'&&this.page!=='login'){this.page=this.siteName?'dashboard':'login';return true;}return false;}
   @Builder domainDirectory() {
     Scroll(this.pageScroller) {
       Column({space:12}) {
@@ -730,12 +855,12 @@ struct Index {
       }.width('100%').padding({bottom:24})
     }.width('100%').height('100%').align(Alignment.TopStart)
   }
-  build() {
-    Stack({alignContent:Alignment.TopStart}){
+  @Builder
+  private baselineShell() {
     Column({space:12}) {
       Row() {
         Text(this.page==='login'?'WordPress':this.siteName).fontSize(24).fontWeight(FontWeight.Bold).layoutWeight(1)
-        if(this.page==='login'){Button('? Help').id('wp-login-help').onClick(()=>{void this.openUnifiedSupport();})}
+        if(this.page==='login'){Button('? Help').id('wp-login-help').onClick(()=>this.showCapturedHelp())}
         if(this.page!=='login'&&this.page!=='dashboard'){Button('Back').id('page-back').onClick(()=>{this.onBackPress();}).enabled(!this.busy)}
       }.width('100%')
       if(this.busy){Progress({value:30,total:100,type:ProgressType.Linear}).width('100%')}
@@ -777,10 +902,11 @@ struct Index {
       }else{Scroll(this.pageScroller) {
         Column({space:12}) {
           if(this.page==='login') {
-            Button('Reader').id('guest-reader').onClick(()=>{this.page='reader';})
+            Button('Reader').id('guest-reader').onClick(()=>{this.fullOrigin='login';this.page='reader';})
             Button('Continue with WordPress.com').id('cloud-account-entry').enabled(!this.busy).onClick(()=>{
-              this.cloudForStats=false;this.siteName='WordPress.com';this.page='cloud-account';
+              this.fullOrigin='login';this.cloudForStats=false;this.siteName='WordPress.com';this.page='cloud-account';
             })
+            Button('Open workspace').id('login-workspace-entry').onClick(()=>{void this.openMigration('sites');})
             Button('Open My Site').id('wp-open-mysite').onClick(()=>{
               this.siteName='Primary Blog';this.page='dashboard';
             })
@@ -795,26 +921,27 @@ struct Index {
                 Text(this.siteName||'Primary Blog').fontSize(17).fontWeight(FontWeight.Bold)
                 Text('primary.wordpress.com').fontSize(12).fontColor('#50575E')
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              Button('Switch Site').id('wp-site-picker-entry').height(32).onClick(()=>{void this.openSitePicker();})
+              Button('Switch Site').id('wp-site-picker-entry').height(32).onClick(()=>{void this.openMigration('sites');})
             }.width('100%').padding(12).backgroundColor('#F0F6FC').borderRadius(8)
             ForEach(this.sites,(site:Site)=>{Button(site.name).onClick(()=>{Runtime.select(site);this.siteName=site.name;})},(site:Site)=>site.endpoint+':'+site.id)
+            Button('Workspace').id('wp-dashboard-workspace').onClick(()=>{void this.openMigration('sites');})
             Button('Posts').id('posts').onClick(()=>this.action(async()=>{this.type='post';await this.loadPosts();}))
-            Button('Pages').id('wp-pages-entry').onClick(()=>{
-              if(Runtime.api&&Runtime.selected){void this.action(async()=>{this.type='page';await this.loadPosts(false,0);});}
-              else{void this.openModernPages();}
-            })
-            Button('Stats').id('wp-new-stats-entry').onClick(()=>{void this.openNewStats();})
-            Button('Help & Support').id('wp-get-help-entry').onClick(()=>{void this.openUnifiedSupport();})
+            Button('Pages').id('wp-pages-entry').onClick(()=>{void this.openMigration('pages');})
+            if(Runtime.api&&Runtime.selected){
+              Button('Site page editor').id('site-page-editor').onClick(()=>this.action(async()=>{this.type='page';await this.loadPosts(false,0);}))
+            }
+            Button('Stats').id('wp-new-stats-entry').onClick(()=>{void this.openMigration('stats');})
+            Button('Help & Support').id('wp-get-help-entry').onClick(()=>{void this.openMigration('support');})
             Button('Comments').id('comments').onClick(()=>this.action(()=>this.loadComments()))
             Button('Media').id('media').onClick(()=>this.action(async()=>{this.mediaForPost=false;await this.loadMedia();}))
             if (JETPACK_REST_CONNECTION) {
               Button('Jetpack connection').id('jetpack-connection').enabled(!this.busy).onClick(()=>this.action(()=>this.loadJetpack()))
             }
             if (ACCOUNT_DOMAIN_DIRECTORY_ROUTE) {
-              Button('Domains').id('account-domains').enabled(!this.busy).onClick(()=>this.action(()=>this.loadDomains()))
+              Button('Domains').id('account-domains').enabled(!this.busy).onClick(()=>{void this.openMigration('domains');})
             }
-            Button('WordPress.com account').id('cloud-account-entry').onClick(()=>{
-              this.cloudForStats=false;this.siteName='WordPress.com';this.page='cloud-account';
+            Button('WordPress.com account').id('dashboard-cloud-account-entry').onClick(()=>{
+              this.fullOrigin='dashboard';this.cloudForStats=false;this.siteName='WordPress.com';this.page='cloud-account';
             })
             Button('Stats').id('mysite-stats').onClick(()=>{
               this.cloudForStats=true;this.siteName='WordPress.com';this.page='cloud-account';
@@ -831,7 +958,7 @@ struct Index {
               this.page = 'support';
             })
             Button('Reader').id('mysite-reader').onClick(()=>{
-              this.page = 'reader';
+              this.fullOrigin='dashboard';this.page = 'reader';
             })
             Button('Notifications').id('mysite-notifications').onClick(()=>{
               this.notesList = filterNotes([{ noteId: 'n1', type: 'comment', title: 'New comment', body: 'Activity notifications appear here when connected.', read: false, timestampMs: Date.now() }], 'all');
@@ -848,6 +975,9 @@ struct Index {
             }, (plan: PlanTierSummary) => plan.slug)
           } else if(this.page==='prefs') {
             Text('App settings').id('prefs-title').fontSize(22)
+            Button('Contact support').id('prefs-contact-support').onClick(()=>{void this.openMigration('support');})
+            Button('Help center').id('prefs-help-center').onClick(()=>{void this.openMigration('faq');})
+            Button('Application logs').id('prefs-application-logs').onClick(()=>{void this.openMigration('logs');})
             Text('Media storage: ' + this.storageQuota.formattedSummary).id('prefs-storage-summary')
             Row({space:8}) {
               Toggle({ type: ToggleType.Switch, isOn: this.appPrefs.gutenbergDefaultForNewPosts }).id('prefs-gutenberg-toggle')
@@ -1097,46 +1227,95 @@ struct Index {
             Button('Save changes').id('media-save').enabled(this.mediaDirty&&!this.busy).onClick(()=>this.action(()=>this.saveMedia()))
             Button('Delete permanently').id('media-delete').onClick(()=>AlertDialog.show({title:'Delete this media permanently?',message:'This file may be used in posts. Deleting it removes the file from the site.',primaryButton:{value:'Cancel',action:()=>{}},secondaryButton:{value:'Delete permanently',action:()=>this.action(async()=>{await Runtime.api!.deletePost(Runtime.selected!.id,this.selectedMedia.id);this.mediaDirty=false;await this.loadMedia();})}}))
           }
-          if(this.page==='wp-modern-pages'){
-            ModernPagesView({
-              currentTab: this.wpModernTab,
-              rowLabels: this.wpModernRowLabels,
-              feedbackText: this.wpModernFeedback,
-              onSelectTab: (tab: ModernPageTab): void => { void this.switchModernPagesTab(tab); },
-            })
-          }
-          if(this.page==='wp-unified-support'){
-            UnifiedSupportView({
-              rowLabels: this.wpSupportRowLabels,
-              statusText: this.wpSupportReply,
-              onAskBot: (): void => { void this.startUnifiedSupportBot(); },
-            })
-          }
-          if(this.page==='wp-site-picker'){
-            SitePickerView({
-              sections: this.wpPickerSections,
-              rows: this.wpPickerRows,
-              pinnedText: this.wpPickerPinnedText,
-              onPinPrimary: (): void => { void this.toggleFirstSitePin(); },
-            })
-          }
-          if(this.page==='wp-new-stats'){
-            NewStatsView({
-              metric: this.wpStatsMetric,
-              period: this.wpStatsPeriod,
-              total: this.wpStatsTotal,
-              views: this.wpStatsViews,
-              chartState: this.wpStatsChartState,
-              locationsText: this.wpStatsLocationsText,
-              onSelectMetric: (metric: StatsMetricName): void => { void this.selectNewStatsMetric(metric); },
-              onSelectRegions: (): void => { void this.selectNewStatsRegions(); },
-            })
-          }
         }.width('100%').padding({bottom:24})
       }.layoutWeight(1).width('100%').align(Alignment.TopStart).enabled(!this.busy)
       }
     }.width('100%').height('100%').padding({left:20,right:20,top:36,bottom:20}).backgroundColor('#ffffff')
+  }
+  build() {
+    Stack({alignContent:Alignment.TopStart}){
+    if(this.page==='welcome'||(this.page==='captured-help'&&this.helpOrigin==='welcome')){
+      CapturedLogin({
+        onBackReady:(handler:()=>boolean):void=>{this.welcomeBack=handler;},
+        onHelp:():void=>this.showCapturedHelp(),
+        onSite:(address:string):void=>{this.address=address;this.page='login';},
+        onOffline:():void=>{void this.openFullShell();},
+        onLogin:():void=>{this.cloudForStats=false;this.page='cloud-account';},
+        onSignup:():void=>{this.cloudForStats=false;this.page='cloud-account';}
+      }).visibility(this.page==='welcome'?Visibility.Visible:Visibility.None)
+    }
+    if(this.page==='captured-help'){
+      CapturedHelp({onBack:():void=>{this.page=this.helpOrigin;},onAction:(key:string):void=>this.helpAction(key)})
+    }else if(this.page==='full-shell'){
+      if(this.migrationCtrl!==null && this.fullCtrl!==null){
+        FullShell({controller:this.migrationCtrl,revision:this.migrationRevision,
+          initialTab:this.fullTab,modeLabel:this.fullModeLabel(),
+          connectedName:Runtime.api && Runtime.selected ? Runtime.selected.name : '',
+          onConnected:(key:string):void=>this.openConnected(key),
+          onTabChanged:(key:string):void=>{this.fullTab=key;},
+          onOpenFeature:(key:string,params:string):void=>this.openFeature(key,params),
+          onOpenLegacy:(section:string):void=>this.openLegacy(section),
+          onOpenReader:():void=>this.openFullReader(),
+          onOpenAccount:():void=>this.openFullAccount(),
+          onOpenHelp:():void=>this.showCapturedHelp(),
+          onAddSite:():void=>{this.address='';this.page='login';},
+          onScopeChanged:():void=>this.syncFullScope()})
+      }else{Column(){Text(this.error||'Loading My Site');Button('Retry').onClick(()=>{void this.openFullShell();})}}
+    }else if(this.page==='full-feature'){
+      Column() {
+        Row({ space: 12 }) {
+          Button('Back to tabs').id('full-feature-back').onClick(() => this.page = 'full-shell')
+          Text(this.fullModeLabel()).fontSize(12).fontColor('#245b99').layoutWeight(1)
+        }
+          .width('100%').padding(8).justifyContent(FlexAlign.Start)
+        if ((this.fullFeatureKey === 'posts' || this.fullFeatureKey === 'media') &&
+          this.postsPort !== null && this.mediaPort !== null) {
+          FullEditorialPanel({posts:this.postsPort,media:this.mediaPort,feature:this.fullFeatureKey,initialPostId:this.fullFeatureParams,
+            onBack:():void=>{this.page='full-shell';}}).layoutWeight(1)
+        } else if ((this.fullFeatureKey === 'comments' || this.fullFeatureKey === 'notifications') &&
+          this.commentsPort !== null && this.notificationsPort !== null) {
+          FullEngagementPanel({comments:this.commentsPort,notifications:this.notificationsPort,
+            onCreatePostDraft:(title:string,body:string):Promise<boolean>=>this.answerPrompt(title,body),
+            onLikePost:(articleId:string):Promise<boolean>=>this.likeFromNotice(articleId),
+            feature:this.fullFeatureKey,onBack:():void=>{this.page='full-shell';}}).layoutWeight(1)
+        } else if (this.fullFeatureKey === 'mysite' && this.mySitePort !== null) {
+          FullSite({port:this.mySitePort,siteName:this.fullSiteName(),
+            scopeKey:this.fullScopeToken(this.fullRevision),dashboardSummary:this.dashboardSummary(this.fullRevision),
+            onCheckDomain:(host:string):Promise<string>=>this.checkSiteDomain(host),
+            siteHost:this.fullSiteHost(),
+            initialView:this.fullFeatureParams,
+            onFeature:(key:string):void=>this.openFeature(key),
+            onLegacy:(section:string):void=>this.openLegacy(section),
+            onCreateSite:(name:string,host:string,design:string,purpose:string):Promise<boolean>=>
+              this.createControlledSite(name,host,design,purpose)}).layoutWeight(1)
+        } else if (this.fullFeatureKey === 'admin' && this.adminPort !== null) {
+          FullAdmin({port:this.adminPort,scopeKey:this.fullScopeToken(this.fullRevision),initialSection:this.fullFeatureParams}).layoutWeight(1)
+        } else if (this.fullFeatureKey === 'reader' && this.readerPort !== null) {
+          FullReaderTools({port:this.readerPort,scopeKey:this.fullScopeToken(this.fullRevision),onOpenReader:():void=>this.openFullReader()}).layoutWeight(1)
+        } else if (this.fullFeatureKey === 'jetpack' && this.jetpackPort !== null) {
+          FullJetpack({port:this.jetpackPort,scopeKey:this.fullScopeToken(this.fullRevision)}).layoutWeight(1)
+        } else {
+          Text('Feature unavailable').id('full-feature-unavailable')
+        }
+      }.width('100%').height('100%')
+    }else if(this.page==='migration'){
+      if(this.migrationReady && this.migrationCtrl!==null){
+        MigrationWorkspace({controller:this.migrationCtrl,revision:this.migrationRevision,initialSection:this.migrationInitialSection,
+          onAddSite:():void=>{this.address='';this.page='login';},
+          onClose:():void=>{this.page=this.migrationOrigin;}})
+      }else{
+        Column(){Text(this.error||'Loading workspace');if(this.error){Button('Retry').onClick(()=>{void this.openMigration(this.migrationInitialSection);})}Button('Back').onClick(()=>{this.page=this.migrationOrigin;})}
+      }
+    }else if(this.page!=='welcome'){
+      this.baselineShell()
+    }
       ReaderPreloadHost()
     }.width('100%').height('100%')
   }
 }
+
+
+
+
+
+
