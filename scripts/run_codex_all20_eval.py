@@ -485,6 +485,11 @@ def _stage_task_base(task: dict[str, str], dst: Path) -> None:
     tid = task["taskId"]
     src = ROOT / "clients" / proj / "harmony"
     shutil.copytree(src, dst, ignore=lambda _d, names: {n for n in names if n in IGNORED_DIRS})
+    for om_rel in ("oh_modules", "entry/oh_modules"):
+        om_src = src / om_rel
+        om_dst = dst / om_rel
+        if om_src.is_dir() and not om_dst.exists():
+            shutil.copytree(om_src, om_dst, symlinks=True)
 
     mode = task["stripMode"]
     if mode == "ex_050":

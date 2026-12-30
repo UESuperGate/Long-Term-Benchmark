@@ -1,0 +1,35 @@
+export interface RouteArgs {
+  accountProviderInput?: Object
+  accountProvider?: Object
+  avatarUrl?: Object
+  callIntent?: Object
+  currentSessionId?: Object
+  eventId?: Object
+  focusTopic?: Object
+  fromPinnedEvents?: Object
+  isAccountCreation?: Object
+  isEncrypted?: Object
+  isSpace?: Object
+  kind?: Object
+  loginParams?: Object
+  mode?: Object
+  mustChooseAccountProvider?: Object
+  name?: Object
+  permalinkData?: Object
+  pollEventId?: Object
+  roomDescription?: Object
+  roomId?: Object
+  roomIdOrAlias?: Object
+  roomName?: Object
+  sessionId?: Object
+  shareIntentData?: Object
+  source?: Object
+  spaceId?: Object
+  topic?: Object
+  trigger?: Object
+  uri?: Object
+  url?: Object
+  userId?: Object
+  username?: Object
+  viaParameters?: Object
+}

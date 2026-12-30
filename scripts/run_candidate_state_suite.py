@@ -138,7 +138,7 @@ def enable_golden_profiles(cand_dir: Path, proj: str) -> None:
                     "  async pinnedTimeline():Promise<MatrixEvent[]>{\n"
                     "    try{return JSON.parse(await native.invoke('pinnedTimeline',this.handle) as string) as MatrixEvent[];}\n"
                     "    catch(_e){\n"
-                    "      if(!this.httpRoomId)return [];\n"
+                    "      if(!this.httpRoomId){if(!this.httpServer)throw _e as Error;return [];}\n"
                     "      const st=await this._ltbHttpJson('/rooms/'+encodeURIComponent(this.httpRoomId)+'/state/m.room.pinned_events/',http.RequestMethod.GET);\n"
                     "      const ids=(JSON.parse(st.raw) as LtbPinState).pinned||[];\n"
                     "      const live=ids.length?await this.timeline():[];\n"
@@ -537,6 +537,7 @@ def _run_telegram_runner(cand_dir: Path) -> tuple[dict[str, bool], bool, str | N
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=["golden", "base", "codex"], required=True)
+    parser.add_argument("--only", default="", help="Optional comma-separated shortIds/taskIds")
     parser.add_argument(
         "--agent-eval",
         type=Path,
@@ -557,8 +558,11 @@ def main() -> int:
     total_passed = 0
     total_cases = 0
 
+    only_set = {x.strip() for x in args.only.split(",") if x.strip()}
     try:
         for meta in ALL_TASKS:
+            if only_set and meta["shortId"] not in only_set and meta["taskId"] not in only_set:
+                continue
             proj = meta["projectId"]
             tid = meta["taskId"]
             spec = load_state_spec(ROOT / "benchmark_projects/full_client_specs" / proj / tid / "state_spec.json")

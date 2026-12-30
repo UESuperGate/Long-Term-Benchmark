@@ -1611,7 +1611,7 @@ def _score_single_task(
         shutil.copytree(
             ROOT / "clients" / proj / "harmony",
             cand_dir,
-            ignore=shutil.ignore_patterns(".git", "build", ".hvigor", "oh_modules"),
+            ignore=shutil.ignore_patterns(".git", "build", ".hvigor"),
         )
         enable_golden_profiles(cand_dir, proj)
     else:
