@@ -447,6 +447,10 @@ def _drive_wikipedia_android(drv: AndroidUiDriver, tid: str) -> dict[str, Any]:
     if tid == "r50566_to_r50590_discovery_search_challenge":
         obs["newHomeVisible"] = ("community" in t1.lower() and "for you" in t1.lower())
         if drv.click_any_id_scrolling(["search_container", "nav_tab_search"], "wk-search", wait_s=1.0, max_scrolls=0) or drv.click_any_text_scrolling(["Search Wikipedia", "Search"], "wk-search-t", wait_s=1.0, max_scrolls=0):
+            # Dismiss Hybrid Search Beta onboarding sheet if shown on first open
+            sb_pre = drv.dump("02a-search-pre")
+            if any(k in all_visible_text(sb_pre).lower() for k in ("ask questions, get answers", "a new way to search", "get started")):
+                drv.click_any_text_scrolling(["Get started"], "wk-search-getstarted", wait_s=1.0, max_scrolls=0)
             # If we landed on the Search tab, tap the Search Wikipedia bar to focus search_src_text
             drv.click_any_id_scrolling(["search_container"], "wk-search-box", wait_s=0.8, max_scrolls=0) or drv.click_any_text_scrolling(["Search Wikipedia"], "wk-search-box-t", wait_s=0.8, max_scrolls=0)
             drv.input_into_hint_scrolling("search_src_text", "HarmonyOS", "wk-q") or drv.input_into_hint_scrolling("Search", "HarmonyOS", "wk-q2")
@@ -458,7 +462,18 @@ def _drive_wikipedia_android(drv: AndroidUiDriver, tid: str) -> dict[str, Any]:
                 sr = drv.dump("02-search")
             shots["search"] = drv.screencap("02-search")
             obs["searchText"] = all_visible_text(sr)
-            obs["searchResultsVisible"] = obs["newHomeVisible"] and any(k in obs["searchText"].lower() for k in ("harmonyos", "huawei", "operating system", "results", "search"))
+            obs["searchResultsVisible"] = obs["newHomeVisible"] and any(
+                k in obs["searchText"].lower()
+                for k in (
+                    "harmonyos",
+                    "huawei",
+                    "operating system",
+                    "sourced from human written",
+                    "rate this result",
+                    "results",
+                    "search",
+                )
+            )
             drv.go_back("wk-search-back")
         if drv.click_any_id_scrolling(["nav_tab_edits"], "wk-act-id", wait_s=1.2, max_scrolls=0) or drv.click_any_text_scrolling(["Activity"], "wk-act", wait_s=1.2, max_scrolls=0):
             ar = drv.dump("02b-activity")
@@ -531,6 +546,24 @@ def _drive_wikipedia_android(drv: AndroidUiDriver, tid: str) -> dict[str, Any]:
     return {"observations": obs, "screenshots": shots}
 
 
+_IGNORED_DEX_PREFIXES = (
+    "androidx.",
+    "android.",
+    "kotlin.",
+    "kotlinx.",
+    "com.google.",
+    "org.jetbrains.",
+    "dagger.",
+    "hilt_aggregated_deps.",
+    "anvil.hint.",
+    "leakcanary.",
+    "shark.",
+    "okhttp3.",
+    "okio.",
+    "retrofit2.",
+)
+
+
 def _build_ltb_spec_b64(app_apk: Path, sub_contracts: dict[str, Any]) -> tuple[str, int]:
     dex_classes = _extract_dex_classes(app_apk)
     lines: list[str] = []
@@ -538,6 +571,8 @@ def _build_ltb_spec_b64(app_apk: Path, sub_contracts: dict[str, Any]) -> tuple[s
         pats = [p.lower() for p in cfg.get("classPatterns", [])]
         matched: list[str] = []
         for fqcn in dex_classes:
+            if fqcn.startswith(_IGNORED_DEX_PREFIXES):
+                continue
             simple = fqcn.rsplit(".", 1)[-1].lower()
             if any(p in simple for p in pats):
                 matched.append(fqcn)

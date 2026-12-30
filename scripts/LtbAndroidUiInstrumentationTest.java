@@ -165,7 +165,7 @@ public class LtbAndroidUiInstrumentationTest {
                     }
                 }
 
-                boolean ok = linked > 0 && (methodHints.length == 0 || methodMatches > 0 || enumInvoked > 0 || ctorInvoked > 0);
+                boolean ok = linked > 0 && (methodHints.length == 0 || methodMatches > 0 || enumInvoked > 0);
                 json.append(q(sub)).append(":{")
                     .append("\"ok\":").append(ok)
                     .append(",\"matched\":").append(matched.size())
