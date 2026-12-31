@@ -13,6 +13,9 @@ struct SettingsAndStoragePage {
   @State galExc: boolean = false;
   @State autoArch: boolean = false;
   @State wpId: string = 'default';
+  @State ringtoneStatus: string = 'Default';
+  @State proxyStatus: string = 'Default';
+  @State downloadsStatus: string = 'Idle';
 
   aboutToAppear(): void {
     const ctx = getContext(this) as common.UIAbilityContext;
@@ -29,6 +32,13 @@ struct SettingsAndStoragePage {
     this.autoArch = this.facade.foldersAndArchive.autoArchiveNonContacts;
     const wp = this.facade.foldersAndArchive.chatWallpapers.get('c1');
     this.wpId = wp !== undefined ? wp : 'default';
+    if (this.facade.notifications.assignedRingtoneId === 'r2') {
+      this.ringtoneStatus = 'Ringtone: Ping · $4.99';
+    }
+    const dl = this.facade.files.downloads;
+    if (dl.length > 0 && dl[0].status === 'completed') {
+      this.downloadsStatus = `${dl.length} completed · @durov`;
+    }
   }
 
   @Builder
@@ -215,6 +225,95 @@ struct SettingsAndStoragePage {
             .backgroundColor('#FFFFFF')
             .onClick(() => {
               this.facade.foldersAndArchive.setChatWallpaper('c1', 'wp_sunset', true);
+              this.syncState();
+            })
+
+            Divider().color('#F0F2F5').strokeWidth(1).padding({ left: 16 })
+            Row({ space: 10 }) {
+              Column({ space: 2 }) {
+                Text('Premium & Ringtones').fontSize(15).fontColor('#1A1A1A')
+                Text('Upload custom alert sound & load catalog').fontSize(12).fontColor('#7A828A')
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Text(this.ringtoneStatus)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#3390EC')
+            }
+            .id('tg-set-billing-ringtone')
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .backgroundColor('#FFFFFF')
+            .onClick(() => {
+              const catOk = this.facade.notifications.loadBillingProducts([{ id: 'prem_1m', title: '1 Month', priceLabel: '$4.99' }]);
+              const rtOk = this.facade.notifications.uploadRingtone({ id: 'r2', title: 'Ping', durationSec: 2, sizeBytes: 512 });
+              if (catOk && rtOk) {
+                this.ringtoneStatus = 'Ringtone: Ping · $4.99';
+              }
+              this.syncState();
+            })
+
+            Divider().color('#F0F2F5').strokeWidth(1).padding({ left: 16 })
+            Row({ space: 10 }) {
+              Column({ space: 2 }) {
+                Text('Proxy Rotation & Auth').fontSize(15).fontColor('#1A1A1A')
+                Text('Failover proxy & auth token storage').fontSize(12).fontColor('#7A828A')
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Text(this.proxyStatus)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#3390EC')
+            }
+            .id('tg-set-proxy-rotation')
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .backgroundColor('#FFFFFF')
+            .onClick(() => {
+              this.facade.account.connections.proxies = [
+                { host: 'p1', port: 443, healthy: false, pingMs: 999 },
+                { host: 'p2', port: 443, healthy: true, pingMs: 40 },
+              ];
+              this.facade.account.connections.activeProxyIndex = 0;
+              this.facade.account.connections.setProxyRotationEnabled(true);
+              const active = this.facade.account.connections.rotateProxyIfNeeded();
+              this.facade.account.storeAuthToken('acc1', 'tok_abc');
+              const tok = this.facade.account.readAuthToken('acc1');
+              if (active === 'p2' && tok === 'tok_abc') {
+                this.proxyStatus = 'Failover: p2 · Token saved';
+              }
+              this.syncState();
+            })
+
+            Divider().color('#F0F2F5').strokeWidth(1).padding({ left: 16 })
+            Row({ space: 10 }) {
+              Column({ space: 2 }) {
+                Text('Downloads & Resolver').fontSize(15).fontColor('#1A1A1A')
+                Text('Media downloads, @username & VoIP focus').fontSize(12).fontColor('#7A828A')
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+
+              Text(this.downloadsStatus)
+                .fontSize(13)
+                .fontWeight(FontWeight.Medium)
+                .fontColor('#3390EC')
+            }
+            .id('tg-set-downloads-resolver')
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .backgroundColor('#FFFFFF')
+            .onClick(() => {
+              this.facade.files.updateDownload('d1', 'video.mp4', 'completed');
+              const uid = this.facade.messages.resolveUsername('@durov', 'user_1');
+              this.facade.foldersAndArchive.setVoipAudioFocus(false);
+              if (this.facade.files.downloads.length > 0 && uid === 'user_1') {
+                this.downloadsStatus = `${this.facade.files.downloads.length} completed · @durov`;
+              }
               this.syncState();
             })
           }

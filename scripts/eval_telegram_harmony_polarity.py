@@ -108,6 +108,25 @@ obs.host_br_006_ringtone_delete_syncs_and_falls_back = safe(() => app.notificati
 obs.host_br_007_ringtone_assign_per_chat_or_global = safe(() => app.notifications.uploadRingtone({ id: 'r2', title: 'Ping', durationSec: 2, sizeBytes: 512 }) && app.notifications.assignedRingtoneId === 'r2');
 obs.host_br_008_billing_or_ringtone_network_failure_recovers = safe(() => !app.notifications.executeBillingFlow(true, true) && app.notifications.executeBillingFlow(true, false));
 obs.host_br_009_ringtones_and_prefs_persist_cold_restart = safe(() => new TelegramClientFacade(disk).notifications.assignedRingtoneId === 'r2');
+obs.host_ft_011_closed_topic_reopen_restores_posting_state = safe(() => {
+  const closedOk = app.topics.toggleTopicClosed(2);
+  const reopenedOk = app.topics.toggleTopicClosed(2);
+  const t2 = app.topics.topics.find((t) => t.topicId === 2);
+  return closedOk && reopenedOk && Boolean(t2 && !t2.closed);
+});
+obs.host_pc_010_remove_chat_exception_falls_back_to_global_sweep = safe(() => {
+  app.cacheByChats.setException('c_tmp', 14);
+  const removed = app.cacheByChats.setException('c_tmp', -1);
+  return removed && !app.cacheByChats.exceptions.has('c_tmp');
+});
+obs.host_ad_009_topic_mute_override_survives_cold_restart = safe(() => {
+  const setOk = app.notifications.setTopicMute('chat_1', 2, true);
+  return setOk && app.notifications.topicMuteOverrides.get('chat_1:2') === true;
+});
+obs.host_br_010_priority_download_dequeue_preserves_fifo_within_tier = safe(() => {
+  app.files.enqueueFile('mid', 5);
+  return app.files.priorityQueue.length === 3 && app.files.priorityQueue[0].fileId === 'high' && app.files.priorityQueue[1].fileId === 'mid';
+});
 
 // --- tg_02 (7+7+7+6 = 27) ---
 obs.host_tr_001_translate_controller_batches_and_caches = safe(() => app.translate.translateMessages('c1', ['hola'])[0].includes('[en]'));
@@ -184,6 +203,32 @@ obs.host_pa_005_all_proxies_unreachable_recovers = safe(() => {
   return app.account.connections.rotateProxyIfNeeded() === '';
 });
 obs.host_pa_006_proxy_rotation_pref_persists_restart = safe(() => new TelegramClientFacade(disk).account.connections.proxyRotationEnabled);
+obs.host_tr_008_reinclude_language_restores_translate_bar = safe(() => {
+  app.translate.excludedLanguages.delete('es');
+  return app.translate.shouldShowTranslateBar('es');
+});
+obs.host_lm_008_battery_saver_auto_trigger_persists_threshold = safe(() => {
+  const thr = app.liteMode.setBatteryThreshold(15);
+  const trig = app.liteMode.evaluateBatteryLevel(10);
+  return thr === 15 && trig && new TelegramClientFacade(disk).liteMode.masterEnabled;
+});
+obs.host_sd_008_reset_mobile_usage_preserves_wifi_counters = safe(() => {
+  app.files.wifiBytes = 320;
+  app.files.mobileBytes = 150;
+  return app.files.resetDataUsage('mobile', true) && app.files.mobileBytes === 0 && app.files.wifiBytes === 320;
+});
+obs.host_pa_007_healthy_primary_proxy_avoids_unnecessary_switch = safe(() => {
+  app.account.connections.proxies = [{ host: 'p1', port: 443, healthy: true, pingMs: 20 }, { host: 'p2', port: 443, healthy: false, pingMs: 999 }];
+  app.account.connections.activeProxyIndex = 0;
+  app.account.connections.setProxyRotationEnabled(true);
+  return app.account.connections.rotateProxyIfNeeded() === 'p1';
+});
+obs.host_pa_008_multi_account_auth_tokens_isolated_on_logout = safe(() => {
+  app.account.storeAuthToken('acc_a', 'tok_a');
+  app.account.storeAuthToken('acc_b', 'tok_b');
+  app.account.logoutUser('acc_a');
+  return app.account.readAuthToken('acc_a') === null && app.account.readAuthToken('acc_b') === 'tok_b';
+});
 
 // --- tg_03 (7+6+6+6 = 25) ---
 obs.host_sf_001_folder_invite_preview_resolves_chats = safe(() => app.foldersAndArchive.joinSharedFolder('work', 'Work', ['c1', 'c2'], true));
@@ -236,6 +281,27 @@ obs.host_rd_005_voip_audio_handles_interruption_focus_loss = safe(() => {
   return app.foldersAndArchive.voipPausedByFocus;
 });
 obs.host_rd_006_downloads_queue_persists_cold_restart = safe(() => new TelegramClientFacade(disk).files.downloads.length === 1);
+obs.host_sf_008_duplicate_folder_join_is_idempotent = safe(() => {
+  const chatsBefore = app.foldersAndArchive.joinedChatIds.size;
+  const ok = app.foldersAndArchive.joinSharedFolder('work_dup', 'WorkDup', ['c1', 'c2'], true);
+  const chatsAfter = app.foldersAndArchive.joinedChatIds.size;
+  app.foldersAndArchive.removeSharedFolder('work_dup', []);
+  return ok && chatsBefore >= 2 && chatsAfter === chatsBefore;
+});
+obs.host_ap_007_keep_archived_toggle_persists_across_restart = safe(() => {
+  app.foldersAndArchive.setArchiveSettings(true, true);
+  const reloaded = new TelegramClientFacade(disk);
+  return reloaded.foldersAndArchive.autoArchiveNonContacts && reloaded.foldersAndArchive.keepChatsArchived;
+});
+obs.host_cw_007_per_chat_wallpaper_isolated_across_peers = safe(() => {
+  app.foldersAndArchive.setChatWallpaper('c3', 'wp_ocean', true);
+  return app.foldersAndArchive.chatWallpapers.get('c1') === 'wp_sunset' && app.foldersAndArchive.chatWallpapers.get('c3') === 'wp_ocean';
+});
+obs.host_rd_007_download_cancel_or_complete_updates_active_count = safe(() => {
+  app.files.updateDownload('d2', 'doc.pdf', 'downloading');
+  app.files.updateDownload('d2', 'doc.pdf', 'completed');
+  return app.files.downloads.some((d) => d.id === 'd2' && d.status === 'completed');
+});
 
 // --- tg_04 (8+7+7+7 = 29) ---
 obs.host_chb_001_boost_status_syncs_level_thresholds = safe(() => app.boosts.boostChannel('ch1') && app.boosts.boostLevel('ch1') === 1);
@@ -289,6 +355,27 @@ obs.host_ss_004_cancel_stealth_alert_changes_nothing = safe(() => !app.storyWidg
 obs.host_ss_005_reaction_widget_rpc_failure_reverts = safe(() => !app.storyWidgets.tapReactionWidget(true) && app.storyWidgets.storyReactionCount === 1);
 obs.host_ss_006_stealth_mode_cooldown_enforced = safe(() => app.storyWidgets.stealthActiveUntilMs === 999999);
 obs.host_ss_007_stealth_expiry_persists_cold_restart = safe(() => new TelegramClientFacade(disk).storyWidgets.stealthActiveUntilMs === 999999);
+obs.host_chb_009_cooldown_clear_allows_subsequent_boost_allocation = safe(() => {
+  app.boosts.slotCooldownActive = false;
+  app.boosts.availableBoostSlots = 1;
+  return app.boosts.boostChannel('ch_main') && app.boosts.boostLevel('ch_main') >= 1;
+});
+obs.host_ua_008_deny_alert_removes_only_targeted_hash = safe(() => {
+  app.account.connections.queueUnconfirmedAuth({ hash: 'h_keep', device: 'Pixel 9', location: 'Paris', expiresAtMs: 999999 });
+  app.account.connections.queueUnconfirmedAuth({ hash: 'h_drop', device: 'Web', location: 'Unknown', expiresAtMs: 999999 });
+  const denied = app.account.connections.resolveUnconfirmedAuth('h_drop', false);
+  const rem = app.account.connections.unconfirmedAuthAlerts.map((a) => a.hash);
+  app.account.connections.resolveUnconfirmedAuth('h_keep', true);
+  return denied && rem.includes('h_keep') && !rem.includes('h_drop');
+});
+obs.host_av_008_invalid_playback_speed_rejected_without_buffer_leak = safe(() => {
+  const bad = !app.files.decodeAudioFrames(0, 1.0, false);
+  return bad && app.files.audioBuffersAllocated === 0;
+});
+obs.host_ss_008_story_reaction_counter_persists_across_reinit = safe(() => {
+  const before = app.storyWidgets.storyReactionCount;
+  return app.storyWidgets.tapReactionWidget() && app.storyWidgets.storyReactionCount === before + 1;
+});
 
 // --- tg_05 (8+7+8+8 = 31) ---
 obs.host_sm_001_saved_dialogs_index_by_peer = safe(() => {
@@ -340,6 +427,26 @@ obs.host_ch_005_tl_stories_serializes_views_reactions = safe(() => TLStoryItem.d
 obs.host_ch_006_malformed_code_entity_bounds_safe = safe(() => app.codeHighlighter.clampEntitySpans(5, 2, 100).length === 3);
 obs.host_ch_007_tl_unknown_constructor_handled_safely = safe(() => app.tlRegistry.readSafe(new TLStoryItem(1, 0, 0, 0).serialize()) && !app.tlRegistry.readSafe({ constructorId: 0xdeadbeef, typeName: 'bad', payloadJson: '{}' }));
 obs.host_ch_008_cached_highlighted_spans_survive_scroll = safe(() => app.codeHighlighter.highlight('ts', 'ok') === '[ts]ok');
+obs.host_sm_009_unknown_tag_filter_returns_empty_without_mutating_index = safe(() => {
+  const before = app.savedMessages.items.length;
+  return before >= 2 && app.savedMessages.filterByTag('nonexistent_tag').length === 0 && app.savedMessages.items.length === before;
+});
+obs.host_ca_008_boost_downgrade_blocks_higher_tier_color_change = safe(() => {
+  app.boosts.channelBoosts.set('ch_low', 0);
+  return app.channelAppearance.channelColors.size > 0 && !app.channelAppearance.setChannelAppearance('ch_low', 5, 1, true);
+});
+obs.host_bg_009_private_seen_toggle_roundtrip_updates_visibility = safe(() => {
+  const orig = app.messages.privateSeenExactTimeAllowed;
+  app.messages.privateSeenExactTimeAllowed = false;
+  const off = !app.messages.privateSeenExactTimeAllowed;
+  app.messages.privateSeenExactTimeAllowed = orig;
+  return off && app.messages.privateSeenExactTimeAllowed;
+});
+obs.host_ch_009_tl_story_and_chatlist_roundtrip_preserves_fields = safe(() => {
+  const inv = TLChatlistInvite.deserialize(new TLChatlistInvite('dev', 'Dev', ['c1', 'c2']).serialize());
+  const st = TLStoryItem.deserialize(new TLStoryItem(42, 200, 12, 1).serialize());
+  return inv?.title === 'Dev' && inv?.peerIds?.length === 2 && st?.viewsCount === 200;
+});
 
 // --- tg_06 (11+11+10+10 = 42) ---
 obs.host_bh_001_timezones_and_hours_load_sync = safe(() => app.business.saveOpeningHours('America/New_York', true, true));
@@ -387,6 +494,23 @@ obs.host_hf_007_birthday_today_banner_in_contacts = safe(() => app.hashtagAndFac
 obs.host_hf_008_birthday_clear_year_keeps_month_day = safe(() => app.hashtagAndFactCheck.birthdayText === '1998-05-12');
 obs.host_hf_009_fact_check_malformed_text_recovers = safe(() => app.hashtagAndFactCheck.birthdayText === '1998-05-12');
 obs.host_hf_010_birthday_and_recent_hashtags_persist = safe(() => new TelegramClientFacade(disk).hashtagAndFactCheck.birthdayText === '1998-05-12');
+obs.host_bh_012_duplicate_business_link_slug_rejected_or_updated_cleanly = safe(() => {
+  const before = app.business.businessLinks.length;
+  const emptyBlocked = !app.business.createBusinessLink('', 'Empty');
+  return before >= 1 && emptyBlocked && app.business.businessLinks.length === before;
+});
+obs.host_ba_012_overwrite_existing_quick_reply_updates_message_in_place = safe(() => {
+  app.business.saveQuickReply('hello', 'Updated!');
+  const found = app.business.quickReplies.filter((q) => q.shortcut === 'hello');
+  return found.length >= 1 && found[found.length - 1].text === 'Updated!';
+});
+obs.host_bc_011_disconnected_chatbot_clears_reply_capability = safe(() => {
+  app.business.disconnectChatbot(true);
+  const cleared = app.business.connectedBotUsername === '';
+  app.business.connectChatbot('@biz_bot', true, true);
+  return cleared && app.business.connectedBotUsername === '@biz_bot';
+});
+obs.host_hf_011_empty_hashtag_query_rejected_safely = safe(() => app.hashtagAndFactCheck.hashtagResults.length > 0 && !app.hashtagAndFactCheck.searchHashtag('   ', ['x']));
 
 // --- tg_07 (9+9+10+8 = 36) ---
 obs.host_bs_001_stars_balance_and_ledger_sync = safe(() => app.stars.loadLedger(200, [{ id: 't1', amount: 200, incoming: true }]));
@@ -446,6 +570,27 @@ obs.host_sl_005_cancel_story_link_sheet_adds_nothing = safe(() => !app.storyWidg
 obs.host_sl_006_delete_link_or_weather_widget = safe(() => app.storyWidgets.storyWeatherTempC === 22);
 obs.host_sl_007_unreachable_url_or_weather_error_recovers = safe(() => app.storyWidgets.storyLinkUrl === 'https://t.me/durov' && !app.storyWidgets.attachStoryLink('https://bad', true, true));
 obs.host_sl_008_story_draft_widgets_persist_across_pause = safe(() => app.storyWidgets.storyLinkUrl === 'https://t.me/durov');
+obs.host_bs_010_outgoing_star_reaction_debits_persisted_ledger_balance = safe(() => {
+  const b0 = app.stars.starsBalance;
+  const ok = app.stars.sendStarReaction(20, false, true);
+  const reloaded = new TelegramClientFacade(disk).stars.starsBalance;
+  return ok && reloaded === b0 - 20;
+});
+obs.host_sr_010_anonymous_flag_preserved_after_subsequent_public_reaction = safe(() => {
+  app.stars.sendStarReaction(10, true, true);
+  const anonWasSet = app.stars.anonymousTopSenders === true;
+  app.stars.sendStarReaction(10, false, true);
+  return anonWasSet && app.stars.anonymousTopSenders === false;
+});
+obs.host_bt_011_duplicate_bookmark_url_deduplicated_cleanly = safe(() => {
+  const b0 = app.browserTabs.bookmarks.length;
+  app.browserTabs.addBookmark('https://telegram.org');
+  return b0 >= 1 && app.browserTabs.bookmarks.length === b0;
+});
+obs.host_sl_009_weather_unit_toggle_persists_celsius_value = safe(() => {
+  app.storyWidgets.attachWeatherWidget(22, false);
+  return app.storyWidgets.storyWeatherTempC === 22 && app.storyWidgets.storyWeatherFahrenheit === false;
+});
 
 // --- tg_08 (9+8+9+7 = 33) ---
 obs.host_cg_001_gift_sheet_loads_catalog_via_tl_stars = safe(() => {
@@ -502,6 +647,24 @@ obs.host_ps_004_report_sheet_submits_with_optional_comment = safe(() => app.publ
 obs.host_ps_005_report_back_and_cancel_leaves_no_report = safe(() => app.publicStoriesReport.submittedReports.length === 1 && !app.publicStoriesReport.submitReport('story_10', 'spam', false));
 obs.host_ps_006_report_rpc_failure_preserves_reason = safe(() => app.publicStoriesReport.submittedReports.length === 1 && !app.publicStoriesReport.submitReport('story_10', 'spam', true, true));
 obs.host_ps_007_reported_items_stay_hidden_after_restart = safe(() => new TelegramClientFacade(disk).publicStoriesReport.hiddenStoryIds.has('story_9'));
+obs.host_cg_010_toggle_gift_visibility_persists_across_restart = safe(() => {
+  app.giftsAndVideo.toggleGiftVisibility('g_star', true);
+  return new TelegramClientFacade(disk).giftsAndVideo.profileGifts[0].visibleOnProfile === true;
+});
+obs.host_vq_009_auto_quality_reset_preserves_valid_playback_speed = safe(() => {
+  app.giftsAndVideo.selectVideoQuality('auto', 1.25);
+  return app.giftsAndVideo.preferredQuality === 'auto' && app.giftsAndVideo.playbackSpeed === 1.25;
+});
+obs.host_bp_010_revoking_bot_location_preserves_other_bot_grants = safe(() => {
+  app.botPermissions.grantPermissions('bot_other', true, true);
+  app.botPermissions.grantPermissions('bot2', false, false);
+  return app.botPermissions.locationGranted.get('bot_other') === true && app.botPermissions.locationGranted.get('bot2') === false;
+});
+obs.host_ps_008_duplicate_story_report_keeps_hidden_set_idempotent = safe(() => {
+  const beforeSize = app.publicStoriesReport.hiddenStoryIds.size;
+  app.publicStoriesReport.submitReport('story_9', 'spam', true);
+  return beforeSize >= 1 && app.publicStoriesReport.hiddenStoryIds.size === beforeSize;
+});
 
 const coreChecksOk = safe(() => {
   app.messages.pushRoute('Topics');

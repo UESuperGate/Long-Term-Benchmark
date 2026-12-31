@@ -24,6 +24,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from ltb_mock_server import MockServerHandle  # noqa: E402
 from ltb_paths import hdc_bin  # noqa: E402
+from ltb_physical_task_stripper import MIGRATED_PROJECTS, strip_migrated_task_physically  # noqa: E402
 from ltb_ui_primitives import (  # noqa: E402
     HarmonyUiDriver,
     hdc_targets as _hdc_targets,
@@ -215,8 +216,17 @@ struct Index {
 """,
         encoding="utf-8",
     )
-    (dst / "entry/src/main/resources/base/profile/main_pages.json").write_text(
-        json.dumps({"src": ["pages/Index"]}, indent=2) + "\n",
+    mp_path = dst / "entry/src/main/resources/base/profile/main_pages.json"
+    mp_src = json.loads(mp_path.read_text(encoding="utf-8")).get("src", ["pages/Index"]) if mp_path.is_file() else ["pages/Index"]
+    removed_pages = {
+        "pages/ChatTimelinePage",
+        "pages/SettingsAndStoragePage",
+        "pages/BusinessSuitePage",
+        "pages/StarsAndGiftsPage",
+        "pages/InAppBrowserPage",
+    }
+    mp_path.write_text(
+        json.dumps({"src": [p for p in mp_src if p not in removed_pages]}, indent=2) + "\n",
         encoding="utf-8",
     )
     for page in ("ChatTimelinePage.ets", "SettingsAndStoragePage.ets", "BusinessSuitePage.ets", "StarsAndGiftsPage.ets", "InAppBrowserPage.ets"):
@@ -489,53 +499,24 @@ def _stage_task_base(task: dict[str, str], dst: Path) -> None:
         om_src = src / om_rel
         om_dst = dst / om_rel
         if om_src.is_dir() and not om_dst.exists():
-            shutil.copytree(om_src, om_dst, symlinks=True)
+            shutil.copytree(om_src, om_dst, symlinks=False)
 
     mode = task["stripMode"]
-    if mode == "ex_050":
-        _strip_element_x_for_task(dst)
-    elif mode == "ex_bench":
-        p = dst / "entry/src/main/ets/core/ElementBenchProfile.ts"
-        p.write_text(re.sub(r":\s*boolean\s*=\s*false;", ": boolean = true;", p.read_text(encoding="utf-8")), encoding="utf-8")
-    elif mode == "signal_bench":
-        p = dst / "entry/src/main/ets/core/SignalBenchProfile.ts"
-        p.write_text(re.sub(r":\s*boolean\s*=\s*false;", ": boolean = true;", p.read_text(encoding="utf-8")), encoding="utf-8")
-    elif mode in ("tg_01", "tg_06"):
-        _strip_telegram_for_task(dst, mode)
-        if mode == "tg_01":
-            for fname in ("TopicsController.ts", "CacheByChatsController.ts"):
-                _strip_core_module_to_stub(dst / "entry/src/main/ets/core" / fname)
-        elif mode == "tg_06":
-            for fname in ("BusinessSuiteController.ts", "HashtagAndFactCheckController.ts"):
-                _strip_core_module_to_stub(dst / "entry/src/main/ets/core" / fname)
-    elif mode in ("tg_02", "tg_03", "tg_04", "tg_05", "tg_07", "tg_08"):
-        _strip_telegram_pre_v86(dst)
-        _strip_telegram_controllers(dst, mode)
-    elif mode == "wp_profile":
-        p = dst / "entry/src/main/ets/core/ProductProfile.ts"
-        txt = p.read_text(encoding="utf-8")
-        for flag in ("MODERN_PAGES_ENABLED", "UNIFIED_SUPPORT_ENABLED", "SITE_PICKER_V2_ENABLED", "NEW_STATS_ENABLED"):
-            txt = re.sub(rf"(export const {flag}\s*:\s*boolean\s*=\s*)false;", r"\1true;", txt)
-        p.write_text(txt, encoding="utf-8")
-    elif mode == "wiki_profile":
-        p = dst / "entry/src/main/ets/core/ProductProfile.ts"
-        txt = re.sub(
-            r"(export const DEFAULT_PRODUCT_PROFILE\s*:\s*ProductProfileId\s*=\s*)'[^']+';",
-            r"\1'later_ref';",
-            p.read_text(encoding="utf-8"),
-        )
-        p.write_text(txt, encoding="utf-8")
-        pc = dst / "entry/src/main/ets/core/ProductProfileConfig.ts"
-        if pc.is_file():
-            pct = re.sub(
-                r"(export const PRODUCT_PROFILE_ID\s*:\s*ProductProfileId\s*=\s*)'[^']+';",
-                r"\1'later_ref';",
-                pc.read_text(encoding="utf-8"),
-            )
-            pc.write_text(pct, encoding="utf-8")
+    if proj in MIGRATED_PROJECTS:
+        strip_migrated_task_physically(proj, tid, mode, dst)
+    else:
+        if mode == "signal_bench":
+            p = dst / "entry/src/main/ets/core/SignalBenchProfile.ts"
+            p.write_text(re.sub(r":\s*boolean\s*=\s*false;", ": boolean = true;", p.read_text(encoding="utf-8")), encoding="utf-8")
+        elif mode == "wp_profile":
+            p = dst / "entry/src/main/ets/core/ProductProfile.ts"
+            txt = p.read_text(encoding="utf-8")
+            for flag in ("MODERN_PAGES_ENABLED", "UNIFIED_SUPPORT_ENABLED", "SITE_PICKER_V2_ENABLED", "NEW_STATS_ENABLED"):
+                txt = re.sub(rf"(export const {flag}\s*:\s*boolean\s*=\s*)false;", r"\1true;", txt)
+            p.write_text(txt, encoding="utf-8")
 
-    for rel in TASK_TARGET_CORE_FILES.get(tid, []):
-        _strip_core_module_to_stub(dst / rel)
+        for rel in TASK_TARGET_CORE_FILES.get(tid, []):
+            _strip_core_module_to_stub(dst / rel)
 
     if tid == "v740_to_v830_rich_media_and_stickers":
         inc_p = dst / "entry/src/main/ets/platform/IncomingMessages.ets"

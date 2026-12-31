@@ -11,6 +11,7 @@ struct StarsAndGiftsPage {
   @State postStars: number = 0;
   @State boostLevel: number = 0;
   @State chColor: number = 0;
+  @State giveawaysCount: number = 0;
   @State giftsCount: number = 0;
 
   aboutToAppear(): void {
@@ -28,6 +29,7 @@ struct StarsAndGiftsPage {
     this.boostLevel = this.facade.boosts.boostLevel('ch_main');
     const c = this.facade.channelAppearance.channelColors.get('ch_main');
     this.chColor = c !== undefined ? c : 0;
+    this.giveawaysCount = this.facade.boosts.activeGiveaways;
     this.giftsCount = this.facade.giftsAndVideo.profileGifts.length;
   }
 
@@ -141,6 +143,26 @@ struct StarsAndGiftsPage {
           .backgroundColor('#FFFFFF')
           .onClick(() => {
             this.facade.channelAppearance.setChannelAppearance('ch_main', 3, 1, true);
+            this.syncState();
+          })
+
+          Divider().color('#F0F2F5').strokeWidth(1).padding({ left: 16 })
+
+          Row({ space: 10 }) {
+            Column({ space: 2 }) {
+              Text('Launch Giveaway').fontSize(15).fontColor('#1A1A1A')
+              Text('Distribute Premium gifts for channel boosts').fontSize(12).fontColor('#7A828A')
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            Text(this.giveawaysCount > 0 ? `${this.giveawaysCount} active giveaway` : 'Create').fontSize(13).fontWeight(FontWeight.Medium).fontColor('#3390EC')
+          }
+          .id('tg-stars-giveaway-cell')
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+          .backgroundColor('#FFFFFF')
+          .onClick(() => {
+            this.facade.boosts.launchGiveaway('ch_main', 2, true);
             this.syncState();
           })
 

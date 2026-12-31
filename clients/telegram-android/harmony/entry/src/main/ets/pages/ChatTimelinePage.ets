@@ -14,6 +14,8 @@ struct ChatTimelinePage {
   @State selectedQuality: string = 'auto';
   @State playbackSpeed: number = 1.0;
   @State stealthOn: boolean = false;
+  @State storyReactionCount: number = 0;
+  @State audioDecoded: boolean = false;
   @State reportsCount: number = 0;
   @State wpId: string = 'default';
   @State composerText: string = '';
@@ -31,6 +33,7 @@ struct ChatTimelinePage {
     this.selectedQuality = this.facade.giftsAndVideo.preferredQuality;
     this.playbackSpeed = this.facade.giftsAndVideo.playbackSpeed;
     this.stealthOn = this.facade.storyWidgets.stealthActiveUntilMs > 0;
+    this.storyReactionCount = this.facade.storyWidgets.storyReactionCount;
     this.reportsCount = this.facade.publicStoriesReport.hiddenStoryIds.size;
     const wp = this.facade.foldersAndArchive.chatWallpapers.get('c1');
     this.wpId = wp !== undefined ? wp : 'default';
@@ -156,6 +159,18 @@ struct ChatTimelinePage {
                 this.syncState();
               })
 
+            Text(this.storyReactionCount > 0 ? `♥ ${this.storyReactionCount}` : '♥ Story')
+              .id('tg-story-react-btn')
+              .fontSize(11)
+              .fontColor(this.storyReactionCount > 0 ? '#FFFFFF' : '#3B6D96')
+              .backgroundColor(this.storyReactionCount > 0 ? '#E53935' : '#FFFFFF')
+              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+              .borderRadius(12)
+              .onClick(() => {
+                this.facade.storyWidgets.tapReactionWidget();
+                this.syncState();
+              })
+
             Text(this.reportsCount > 0 ? `Reported (${this.reportsCount})` : 'Report Spam')
               .id('tg-report-btn')
               .fontSize(11)
@@ -229,12 +244,18 @@ struct ChatTimelinePage {
               .fontWeight(FontWeight.Medium)
               .fontColor('#1A1A1A')
             Row({ space: 8 }) {
-              Text('▶ 0:24')
+              Text(this.audioDecoded ? '▶ 1.5x PCM' : '▶ 0:24')
+                .id('tg-audio-play-btn')
                 .fontSize(12)
                 .fontColor('#FFFFFF')
                 .backgroundColor('#3390EC')
                 .padding({ left: 8, right: 8, top: 3, bottom: 3 })
                 .borderRadius(10)
+                .onClick(() => {
+                  if (this.facade.files.decodeAudioFrames(48000, 1.5, false)) {
+                    this.audioDecoded = true;
+                  }
+                })
 
               Text(this.selectedQuality === '720p' ? `720p · ${this.playbackSpeed}x` : 'Quality: Auto')
                 .id('tg-video-quality-btn')

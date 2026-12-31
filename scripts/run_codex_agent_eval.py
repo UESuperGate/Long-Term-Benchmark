@@ -247,10 +247,8 @@ def _stage_candidate(task: dict[str, str], dst: Path) -> None:
         rmtree_force(dst)
     src = ROOT / task["baseSource"]
     shutil.copytree(src, dst, ignore=lambda _d, names: {n for n in names if n in IGNORED_DIRS})
-    if task["stripMode"] == "ex_050":
-        _strip_element_x_for_task(dst)
-    elif task["stripMode"] != "none":
-        _strip_telegram_for_task(dst, task["stripMode"])
+    from ltb_physical_task_stripper import strip_migrated_task_physically
+    strip_migrated_task_physically(task["projectId"], task["taskId"], task["stripMode"], dst)
 
     inputs = dst / "_benchmark_inputs"
     inputs.mkdir(parents=True, exist_ok=True)

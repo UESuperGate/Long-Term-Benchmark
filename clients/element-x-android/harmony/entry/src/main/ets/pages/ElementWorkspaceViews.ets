@@ -14,6 +14,51 @@ import {
   runExUserStatusBench,
   runExUserVerificationBench,
 } from '../core/ElementBenchServices';
+import { EX_LINK_NEW_DEVICE_ENABLED } from '../core/ElementBenchProfile';
+import { LinkDeviceClient, LinkNewDevice } from '../platform/LinkNewDevice';
+
+class BenchLinkDeviceClient implements LinkDeviceClient {
+  async canLinkNewDevice(): Promise<boolean> { return true; }
+  async startLinkMobile(): Promise<string> { return 'bench-mob-1'; }
+  async scanLinkDesktop(_bytes: Uint8Array): Promise<string> { return 'bench-desk-1'; }
+  async linkDeviceState(_attempt: string): Promise<string> {
+    return JSON.stringify({ step: 'showing_qr', qrCodeHex: 'abc123', checkCode: '42', verificationUri: '', error: '' });
+  }
+  async cancelLinkDevice(_attempt: string): Promise<void> {}
+  async sendLinkCheckCode(_attempt: string, _code: string): Promise<void> {}
+  async confirmLinkAuthorization(_attempt: string): Promise<void> {}
+  async logoutAfterPinLockout(): Promise<void> {}
+}
+
+async function runExLinkNewDeviceBench(): Promise<ElementBenchActionResult> {
+  try {
+    if (!EX_LINK_NEW_DEVICE_ENABLED) {
+      throw new Error('link_new_device_disabled');
+    }
+    const qr = LinkNewDevice.createFallbackTestQrBytes('matrix:link:emulator');
+    const lnd = new LinkNewDevice(new BenchLinkDeviceClient());
+    await lnd.begin('mobile');
+    const p1 = await lnd.refresh();
+    await lnd.cancel();
+    const p2 = await lnd.refresh();
+    if (qr.length !== 20 || p2.step !== 'cancelled') {
+      throw new Error('link_new_device_unexpected_state');
+    }
+    return {
+      taskKey: '05_link_new_device',
+      enabled: true,
+      statusTag: 'FINAL_ACTIVE',
+      summary: 'LinkNewDevice qr=' + String(qr.length) + ' step=' + p1.step + ' cancel=' + p2.step,
+    };
+  } catch (_err) {
+    return {
+      taskKey: '05_link_new_device',
+      enabled: false,
+      statusTag: 'BASE_LEGACY',
+      summary: 'v26.05.0 base (link new device absent)',
+    };
+  }
+}
 
 @Component
 export struct ElementRoomWorkspace {
@@ -253,6 +298,7 @@ export struct ElementHomeWorkspace {
   @State spaceSummary: string = 'All Chats';
   @State joinSummary: string = 'Join room by Matrix address';
   @State mediaQualitySummary: string = 'Upload quality: Standard';
+  @State linkingSummary: string = 'Link another device with QR';
 
   build() {
     if (this.inRoom) {
@@ -434,6 +480,28 @@ export struct ElementHomeWorkspace {
                 .onClick(() => {
                   const res: ElementBenchActionResult = runExMediaUploadQualityBench();
                   this.mediaQualitySummary = res.summary;
+                })
+            }
+            .width('100%')
+            .padding(14)
+            .backgroundColor('#FFFFFF')
+            .borderRadius(10)
+
+            Row({ space: 10 }) {
+              Column({ space: 2 }) {
+                Text('Link New Device').fontSize(14).fontWeight(FontWeight.Medium).fontColor('#17191C')
+                Text(this.linkingSummary).id('ex05-linking-status').fontSize(12).fontColor('#5E6670')
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+              Button('Link New Device')
+                .id('ex05-linking-btn')
+                .height(30)
+                .fontSize(11)
+                .fontColor('#FFFFFF')
+                .backgroundColor('#0DBD8B')
+                .onClick(() => {
+                  runExLinkNewDeviceBench().then((res: ElementBenchActionResult) => {
+                    this.linkingSummary = res.summary;
+                  });
                 })
             }
             .width('100%')
