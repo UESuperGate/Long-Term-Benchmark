@@ -1,0 +1,19 @@
+export class SiteSettingsRecord {
+  localSiteId: number = 0;
+  title: string = '';
+  tagline: string = '';
+  address: string = '';
+  blogPublic: number = 1;
+  language: string = '';
+  timezone: string = '';
+  dateFormat: string = '';
+  timeFormat: string = '';
+  defaultCategory: number = 0;
+  defaultPostFormat: string = '';
+  postsPerPage: number = 10;
+  weekStartsOn: number = 1;
+  allowComments: boolean = true;
+  allowPingbacks: boolean = true;
+  apiRestUsername: string = '';
+  apiRestPassword: string = '';
+}
